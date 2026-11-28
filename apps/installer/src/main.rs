@@ -1417,6 +1417,7 @@ fn guide_owner_enrollment(
     existing_identity_options(&mut bootstrap, directory)?;
     if interactive
         && cliclack::confirm("Generate a first-owner setup code if this server still needs one?")
+            .initial_value(true)
             .interact()?
     {
         if let Ok(output) = bootstrap.bounded_output()
