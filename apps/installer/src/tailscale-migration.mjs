@@ -5,101 +5,111 @@ import { networkInterfaces } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const [engine, mode, endpoint, provider] = process.argv.slice(1);
-const modes = ['loopback', 'private-lan', 'tailscale'];
-if (!modes.includes(mode) || !['docker', 'podman'].includes(engine)) throw Error('Invalid network migration options.');
-const { checkPublication, discoverTailscaleIdentity, tailscaleProgram } =
+if (!['loopback', 'private-lan', 'tailscale'].includes(mode) || !['docker', 'podman'].includes(engine)) {
+  throw Error('Invalid network options.');
+}
+const compose = readFileSync('compose.test.yaml', 'utf8');
+const deployment = readFileSync('lib/test-install.mjs', 'utf8');
+if (!compose.includes('VAULTS_ENDPOINT_ALIASES:') || !deployment.includes('VAULTS_ADDITIONAL_BINDINGS')) {
+  throw Error('Upgrade the installed server to a bundle that supports additional network routes before using this command.');
+}
+const { checkPublication, discoverTailscaleIdentity, inspectTailnetForward, tailscaleProgram } =
   await import(pathToFileURL(join(process.cwd(), 'lib/private-network.mjs')));
-const env = { ...process.env, VAULTS_ENGINE: engine };
-const route = ['--tcp=12780', 'tcp://127.0.0.1:12780'];
-const serveStatus = () => JSON.parse(execFileSync(tailscaleProgram(), ['serve', 'status', '--json'],
-  { encoding: 'utf8', timeout: 10000, maxBuffer: 1048576 }));
-const isPrivateForward = value => value?.TCPForward === '127.0.0.1:12780' && !value.TerminateTLS && !value.HTTPS;
-const old = readFileSync('.env', 'utf8');
-const field = name => new RegExp(`^${name}=([^\r\n]+)\r?$`, 'm').exec(old)?.[1];
+const original = readFileSync('.env', 'utf8');
+const field = name => new RegExp('^' + name + '=([^\r\n]+)', 'm').exec(original)?.[1];
 const privateDir = field('VAULTS_TLS_DIR');
-const originalMode = field('VAULTS_ACCESS_MODE');
-if (field('VAULTS_ENDPOINT_ALIASES')) throw Error('This network switch replaces the current endpoint and cannot change a server with additional endpoints.');
-if (!privateDir || !isAbsolute(privateDir) || !modes.includes(originalMode) ||
+const primary = field('VAULTS_ENDPOINT_HOST');
+const primaryMode = field('VAULTS_ACCESS_MODE');
+const primaryBind = field('VAULTS_PUBLISH_ADDRESS');
+if (!privateDir || !isAbsolute(privateDir) || !primary || !primaryBind ||
+    !['loopback', 'private-lan', 'tailscale'].includes(primaryMode) ||
     ![undefined, '12780'].includes(field('VAULTS_PUBLISH_PORT'))) {
-  throw Error('This migration requires a recorded server on port 12780.');
+  throw Error('An initialized port-12780 vault is required.');
 }
-if (mode === originalMode && (mode !== 'private-lan' || endpoint === field('VAULTS_NETWORK_ADDRESS'))) {
-  console.log('The server is already configured for this network.'); process.exit(0);
-}
+const aliases = new Set(field('VAULTS_ENDPOINT_ALIASES')?.split(',') ?? []);
+const bindings = new Set(field('VAULTS_ADDITIONAL_BINDINGS')?.split(',') ?? []);
+let tailnet = field('VAULTS_ADDITIONAL_TAILNET');
+let newTailnet = false;
 let address = '127.0.0.1';
 if (mode === 'private-lan') {
-  const local = Object.values(networkInterfaces()).flat().some(entry => entry?.family === 'IPv4' && !entry.internal && entry.address === endpoint);
+  const local = Object.values(networkInterfaces()).flat().some(entry =>
+    entry?.family === 'IPv4' && !entry.internal && entry.address === endpoint);
   if (!local || !/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(endpoint)) {
-    throw Error('Set --endpoint to a private IPv4 address assigned to this server computer.');
+    throw Error('Set --endpoint to a private IPv4 address assigned to this computer.');
   }
   address = endpoint;
-  if (field('VAULTS_PUBLISH_ADDRESS') !== address) await checkPublication(address, 12780);
+  const previousLan = primaryMode === 'private-lan' ? primaryBind : [...bindings].find(bind => bind !== '127.0.0.1');
+  if (previousLan && previousLan !== address) throw Error('A different home-network listener already exists.');
 }
-if (mode !== 'loopback' && field('VAULTS_LOCAL_ADMIN') !== '1') await checkPublication('127.0.0.1', 12781);
-if (mode === 'tailscale' || originalMode === 'tailscale') {
-  const identity = await discoverTailscaleIdentity();
-  if (mode === 'tailscale') address = identity.address;
-  if (originalMode === 'tailscale' && field('VAULTS_NETWORK_ADDRESS') !== identity.address) {
-    throw Error('Tailscale identity differs from the configured server.');
-  }
-  const before = serveStatus();
-  const originalRoute = before.TCP?.['12780'];
-  if (Object.values(before.AllowFunnel ?? {}).some(Boolean) ||
-      (originalRoute && (originalMode !== 'tailscale' || !isPrivateForward(originalRoute)))) {
-    throw Error('Tailscale port 12780 is occupied or Funnel is enabled. Resolve that on the host before migrating.');
+if (mode === 'tailscale') {
+  address = (await discoverTailscaleIdentity()).address;
+  const previous = primaryMode === 'tailscale' ? field('VAULTS_NETWORK_ADDRESS') : tailnet;
+  if (previous && previous !== address) throw Error('The Tailscale address differs from the recorded route.');
+  if (!previous) {
+    const status = await inspectTailnetForward(address);
+    tailnet = address;
+    newTailnet = !status.alreadyConfigured;
   }
 }
+if (address === primary || aliases.has(address)) {
+  console.log('This vault address is already configured.');
+  process.exit(0);
+}
+const bind = mode === 'tailscale' ? '127.0.0.1' : address;
+if (bind !== primaryBind && !bindings.has(bind)) {
+  await checkPublication(bind, 12780);
+  bindings.add(bind);
+}
+if (field('VAULTS_LOCAL_ADMIN') !== '1') await checkPublication('127.0.0.1', 12781);
+aliases.add(address);
+
 const options = ['--private-dir', privateDir, ...(engine === 'docker' ? ['--docker'] : []),
   ...(provider ? ['--compose-provider', provider] : [])];
-const server = (...args) => execFileSync(process.execPath, ['server.mjs', ...args], { env, stdio: 'inherit', timeout: 600000 });
+const server = (args, env = process.env) => execFileSync(process.execPath, ['server.mjs', ...args],
+  { env: { ...env, VAULTS_ENGINE: engine }, stdio: 'inherit', timeout: 600000 });
+const updates = { VAULTS_ENDPOINT_ALIASES: [...aliases].join(','), VAULTS_ADDITIONAL_BINDINGS: [...bindings].join(','),
+  VAULTS_ADDITIONAL_TAILNET: tailnet ?? '', VAULTS_LOCAL_ADMIN: '1' };
+const next = original.split(/\r?\n/).filter(line => !Object.hasOwn(updates, line.split('=', 1)[0])).join('\n') +
+  '\n' + Object.entries(updates).map(([name, value]) => name + '=' + value + '\n').join('');
+const replaceEnv = content => {
+  writeFileSync('.env.network-migration', content, { flag: 'wx', mode: 0o600 });
+  renameSync('.env.network-migration', '.env');
+};
 const journal = join(privateDir, 'network-migration');
 const live = join(privateDir, 'live');
 const prior = join(journal, 'live');
 if (!lstatSync(live).isDirectory()) throw Error('The current TLS directory is unavailable.');
-const updates = { VAULTS_ACCESS_MODE: mode, VAULTS_ENDPOINT_HOST: address, VAULTS_NETWORK_ADDRESS: address,
-  VAULTS_PUBLISH_ADDRESS: mode === 'private-lan' ? address : '127.0.0.1', VAULTS_LOCAL_ADMIN: mode === 'loopback' ? '0' : '1' };
-const next = old.split(/\r?\n/).filter(line => !Object.hasOwn(updates, line.split('=', 1)[0])).join('\n') +
-  '\n' + Object.entries(updates).map(([key, value]) => `${key}=${value}\n`).join('');
-const replaceEnv = content => {
-  const staged = '.env.network-migration';
-  writeFileSync(staged, content, { flag: 'wx', mode: 0o600 });
-  renameSync(staged, '.env');
-};
-const removeTailnetRoute = () => {
-  const current = serveStatus().TCP?.['12780'];
-  if (!current) return;
-  if (!isPrivateForward(current)) throw Error('The Tailscale route changed during migration.');
-  execFileSync(tailscaleProgram(), ['serve', ...route, 'off'], { timeout: 15000, stdio: 'inherit' });
-  if (serveStatus().TCP?.['12780']) throw Error('Tailscale did not remove the old route.');
-};
 mkdirSync(journal, { mode: 0o700 });
-let stopped = false, moved = false, changed = false;
+let moved = false;
+let changed = false;
 try {
-  writeFileSync(join(journal, 'original.env'), old, { flag: 'wx', mode: 0o600 });
-  stopped = true;
-  server('install', 'stop', ...options);
-  if (originalMode === 'tailscale') removeTailnetRoute();
+  writeFileSync(join(journal, 'original.env'), original, { flag: 'wx', mode: 0o600 });
   renameSync(live, prior);
   moved = true;
-  server('tls', 'renew', address, privateDir, '--local-admin');
+  server(['tls', 'renew', primary, privateDir, '--local-admin'],
+    { ...process.env, VAULTS_ENDPOINT_ALIASES: updates.VAULTS_ENDPOINT_ALIASES });
   replaceEnv(next);
   changed = true;
-  server('install', 'start', ...options);
+  server(['install', 'start', ...options]);
 } catch (error) {
   try {
-    if (changed) server('install', 'stop', ...options);
-    if (changed && mode === 'tailscale') removeTailnetRoute();
-    if (changed) replaceEnv(old);
+    if (changed && newTailnet) {
+      const status = await inspectTailnetForward(address);
+      if (status.alreadyConfigured) execFileSync(tailscaleProgram(),
+        ['serve', '--tcp=12780', 'tcp://127.0.0.1:12780', 'off'], { timeout: 15000, stdio: 'inherit' });
+    }
+    if (changed) replaceEnv(original);
     if (moved) {
       rmSync(live, { recursive: true, force: true });
       renameSync(prior, live);
     }
-    if (stopped) server('install', 'start', ...options);
+    if (changed) server(['install', 'start', ...options]);
     rmSync(journal, { recursive: true });
   } catch {
-    throw Error(`Network change failed and automatic rollback could not finish. Recovery files are in ${journal}.`, { cause: error });
+    throw Error('Network change rollback could not finish. Recovery files are in ' + journal, { cause: error });
   }
-  throw Error('Network change failed. The original server configuration was restored.', { cause: error });
+  throw Error('Adding vault access failed. The original configuration was restored.', { cause: error });
 }
 rmSync(journal, { recursive: true });
-console.log(`Vault: https://${address}:12780/\nServer Admin: https://127.0.0.1:${mode === 'loopback' ? 12780 : 12781}/admin/\nDownload a new connection file from Server Admin. In your trusted Desktop profile, choose Change server, import the file, and unlock online. Browsers at the new vault URL need device approval.`);
+console.log('Original vault: https://' + primary + ':12780/\nAdditional vault: https://' + address +
+  ':12780/\nUse your trusted device at the original URL to approve enrollment at the additional URL.');

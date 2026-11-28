@@ -132,7 +132,23 @@ async function runCompose(args, options) {
   const smtp = /^SMTP_HOST=(.+)$/m.test(content);
   const files = ['-f', 'compose.test.yaml', ...(smtp ? ['-f', 'compose.smtp.yaml'] : []),
     ...(/^VAULTS_LOCAL_ADMIN=1\r?$/m.test(content) ? ['-f', 'compose.local-admin.yaml'] : [])];
-  return run(engine, ['compose', '-p', project, ...files, ...args], options);
+  const extra = /^VAULTS_ADDITIONAL_BINDINGS=([^\r\n]+)$/m.exec(content)?.[1];
+  if (!extra) return run(engine, ['compose', '-p', project, ...files, ...args], options);
+  const addresses = extra.split(',');
+  if (addresses.length > 2 || addresses.some(address => isIP(address) !== 4 ||
+    !/^(?:127\.0\.0\.1$|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(address))) {
+    throw Error('Invalid additional vault listener addresses.');
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'vaults-network-'));
+  const override = join(directory, 'compose.json');
+  try {
+    await writeFile(override, JSON.stringify({ services: { relay: {
+      ports: addresses.map(address => `${address}:12780:12780`),
+    } } }));
+    return await run(engine, ['compose', '-p', project, ...files, '-f', override, ...args], options);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 async function initialize() {
   if (existsSync('.env')) throw Error('.env already exists; preserving installation identity.');
@@ -322,10 +338,17 @@ else {
     }
     await runCompose(['up', '-d', '--no-build']);
     if (/^VAULTS_ACCESS_MODE=tailscale$/m.test(content)) await enableTailnetForward(configuredAddress);
+    const extraTailnet = /^VAULTS_ADDITIONAL_TAILNET=([^\r\n]+)$/m.exec(content)?.[1];
+    if (extraTailnet) await enableTailnetForward(extraTailnet);
     const publicationPort = /^VAULTS_PUBLISH_PORT=(\d+)$/m.exec(content)?.[1] || '12780';
     const ca = await readFile(join(privateDir, 'ca/ca.crt'));
-    await waitForReadiness({ origin: `https://${configuredEndpoint}:${publicationPort}`, ca,
-      token: (await readFile(join(privateDir, 'runtime/readiness-token'), 'utf8')).trim() });
+    const token = (await readFile(join(privateDir, 'runtime/readiness-token'), 'utf8')).trim();
+    await waitForReadiness({ origin: `https://${configuredEndpoint}:${publicationPort}`, ca, token });
+    const aliases = /^VAULTS_ENDPOINT_ALIASES=([^\r\n]+)$/m.exec(content)?.[1];
+    for (const alias of aliases?.split(',') ?? []) {
+      if (isIP(alias) !== 4) throw Error('Invalid vault alias address.');
+      await waitForReadiness({ origin: `https://${alias}:${publicationPort}`, ca, token });
+    }
     if (/^VAULTS_LOCAL_ADMIN=1\r?$/m.test(content)) {
       await waitForReadiness({ origin: 'https://127.0.0.1:12781', ca, pathname: '/admin/' });
       console.log('Local administration: https://127.0.0.1:12781/admin/ (on the server computer).');
