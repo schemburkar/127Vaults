@@ -101,4 +101,4 @@ try {
   throw Error('Network change failed. The original server configuration was restored.', { cause: error });
 }
 rmSync(journal, { recursive: true });
-console.log(`Vault: https://${address}:12780/\nServer Admin: https://127.0.0.1:${mode === 'loopback' ? 12780 : 12781}/admin/\nDownload a new connection file from Server Admin.`);
+console.log(`Vault: https://${address}:12780/\nServer Admin: https://127.0.0.1:${mode === 'loopback' ? 12780 : 12781}/admin/\nDownload a new connection file from Server Admin. In your trusted Desktop profile, choose Change server, import the file, and unlock online. Browsers at the new vault URL need device approval.`);

@@ -168,6 +168,7 @@ function settings() {
     <div id="network-access-change" hidden><p>Choose one access mode, then run the displayed command with the current meta-installer on the server computer. Tailscale requires a signed-in Tailscale app and CLI. Home network requires this computer’s private IPv4 address.</p>
     <label>New access mode <select id="network-access-mode"><option value="this-computer">This computer only</option><option value="home-network">Home network</option><option value="tailscale">Tailscale</option></select></label>
     <label id="network-lan-field" hidden>Private IPv4 address <input id="network-lan-address" inputmode="decimal" maxlength="15"></label>
+    <p><strong>Before switching:</strong> A different vault URL has separate browser device storage. Keep a trusted Desktop profile and confirm you can unlock it before switching. After the switch, download a fresh connection file, use Desktop’s Change server option, and unlock online. Then use your trusted device to approve the browser at the new URL.</p>
     <pre><code id="network-access-command"></code></pre>
     <p>The vault uses port 12780 in every mode. With home-network or Tailscale access, Server Admin uses the server computer’s loopback address on port 12781. In this-computer-only mode, Admin shares port 12780.</p>
     </div></section>${licenseSummary(state.overview.data.license)}`;
