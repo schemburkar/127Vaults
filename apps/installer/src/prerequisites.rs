@@ -33,7 +33,9 @@ pub fn preview(server: bool, engine: Option<&str>) -> Vec<String> {
 
 pub fn run(command: &mut Command) -> Result<()> {
     let label = command.get_program().to_string_lossy().into_owned();
-    let status = command.status()?;
+    let status = command
+        .status()
+        .map_err(|error| format!("Could not start {label}: {error}"))?;
     if cfg!(windows) && matches!(status.code(), Some(3010 | 1641)) {
         return Err("A prerequisite requires a restart. Restart Windows, then rerun this installer to resume; do not reset your server.".into());
     }

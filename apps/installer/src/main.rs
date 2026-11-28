@@ -1238,6 +1238,16 @@ fn finish_license(
     if license.len() > 65536 {
         return Err("Unexpected license size".into());
     }
+    // Complete entitlement downloads before changing the local license.
+    let subscription = if release.subscription {
+        let settings = api.request("subscription", None)?.bytes()?;
+        if settings.len() > 4096 {
+            return Err("Unexpected subscription settings size".into());
+        }
+        Some(settings)
+    } else {
+        None
+    };
     let path = directory.join(format!("trial-license-{}.json", uuid::Uuid::new_v4()));
     fs::write(&path, license)?;
     let result = (|| -> Result<()> {
@@ -1249,11 +1259,7 @@ fn finish_license(
         add_options(&mut install, args, engine, false);
         existing_identity_options(&mut install, directory)?;
         prerequisites::run(&mut install)?;
-        if release.subscription {
-            let settings = api.request("subscription", None)?.bytes()?;
-            if settings.len() > 4096 {
-                return Err("Unexpected subscription settings size".into());
-            }
+        if let Some(settings) = subscription {
             let subscription_path =
                 directory.join(format!("subscription-{}.json", uuid::Uuid::new_v4()));
             let mut options = OpenOptions::new();
@@ -1432,7 +1438,7 @@ fn guide_owner_enrollment(
                 cliclack::note(
                     "Create your vault owner",
                     format!(
-                        "After trusting the CA, open this private setup link within 60 minutes:\n{setup_url}\nIf the vault asks for a code, enter {code}. Keep the link and code private."
+                        "After trusting the CA, open this private setup link within 60 minutes:\n{setup_url}\nIf the vault asks for a setup or invitation code, enter {code}. Use this local code for owner registration. The Manage link is for the installer. Keep both private."
                     ),
                 )?;
                 return Ok(());
