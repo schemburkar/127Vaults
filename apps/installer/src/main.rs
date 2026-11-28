@@ -29,6 +29,7 @@ enum LocalServerAction {
     Setup,
     Status,
     Start,
+    Tailscale,
 }
 
 #[derive(Parser)]
@@ -1421,6 +1422,20 @@ fn manage_local_server(
     args.compose_provider.clone_from(&record.provider);
     prerequisites::engine(engine, &mut args.compose_provider, &root, false)?;
     let node = prerequisites::node(&root, false)?;
+    if matches!(action, LocalServerAction::Tailscale) {
+        let mut command = Command::new(node);
+        command.current_dir(&record.directory).args([
+            "--input-type=module",
+            "-e",
+            include_str!("tailscale-migration.mjs"),
+            "--",
+            engine,
+        ]);
+        if let Some(provider) = &record.provider {
+            command.arg(provider);
+        }
+        return prerequisites::run(&mut command);
+    }
     if matches!(action, LocalServerAction::Setup) {
         return guide_server_owner(&root, &node, &record.directory, args, engine, true);
     }
