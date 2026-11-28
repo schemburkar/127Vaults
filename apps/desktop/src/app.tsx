@@ -1294,10 +1294,11 @@ function DesktopApp() {
     setTrustBusy(true);
     setStatus("Verifying the server certificate…");
     try {
-      await invoke("import_server_connection", { source: serverConnection.source });
+      const changeAddress = Boolean(desktopInfo?.registrationUrl);
+      await invoke("import_server_connection", { source: serverConnection.source, changeAddress });
       setDesktopInfo(await invoke<DesktopInfo>("desktop_info"));
       setServerConnection(null);
-      setStatus("Server connection saved. Sign in with your vault account and register this desktop.");
+      setStatus(changeAddress ? "Server address updated. Unlock online to check the connection." : "Server connection saved. Sign in with your vault account and register this desktop.");
     } catch (error) { setStatus(friendlyError(error)); }
     finally { setTrustBusy(false); }
   };
@@ -1477,8 +1478,8 @@ function DesktopApp() {
               </div>
               <ol aria-label="Setup progress" className="mb-5 flex flex-wrap gap-3 text-xs"><li>{desktopInfo?.registrationUrl ? "✓" : "1"} Connect server</li><li>{desktopInfo?.deviceId ? "✓" : "2"} Account and approval</li><li>3 Unlock vault</li></ol>
               <div className="grid gap-5">
-                {!desktopInfo?.registrationUrl && <section className="rounded-2xl border border-amber-300/20 bg-amber-300/5 p-5">
-                  <h2 className="font-bold">Connect to your private server</h2>
+                <section className="rounded-2xl border border-amber-300/20 bg-amber-300/5 p-5">
+                  <h2 className="font-bold">{desktopInfo?.registrationUrl ? "Change server address" : "Connect to your private server"}</h2>
                   <p className="mb-3 mt-1 text-sm text-slate-400">Ask your administrator for a server connection file. Receive it through a channel you trust, then import it here. The same file works across supported desktop platforms.</p>
                   <input ref={connectionInput} type="file" accept=".127vaults-server,.json" className="hidden" aria-label="Server connection file" onChange={event => void readServerConnection(event.target.files?.[0])} />
                   <Button className="mb-3 w-full" disabled={trustBusy} onClick={() => connectionInput.current?.click()}>Import server connection</Button>
@@ -1489,7 +1490,7 @@ function DesktopApp() {
                     <Button className="mt-3" disabled={trustBusy} onClick={() => void importServerConnection()}>{trustBusy ? "Checking server…" : "Verify and connect"}</Button>
                     <Button className="ml-2 mt-3" variant="secondary" disabled={trustBusy} onClick={() => setServerConnection(null)}>Cancel</Button>
                   </section>}
-                  <details><summary className="mb-3 cursor-pointer">Enter connection details manually</summary>
+                  {!desktopInfo?.registrationUrl && <details><summary className="mb-3 cursor-pointer">Enter connection details manually</summary>
                   <p className="mb-3 mt-1 text-sm text-slate-400">Get the exact HTTPS address, installation ID, public CA certificate file, and SHA-256 CA fingerprint from your server operator. The certificate must match before trust is saved.</p>
                   <Button variant="secondary" className="mb-3" onClick={() => void invoke<{name:string;address:string}[]>("tailscale_peers").then(peers => { setTailnetPeers(peers); setStatus(peers.length ? "Choose your server, then verify its installation ID and CA." : "No online Tailscale peers found."); }).catch(error => setStatus(friendlyError(error)))}>Find Tailscale servers</Button>
                   {tailnetPeers.length > 0 && <select aria-label="Tailscale server" className="mb-3 w-full rounded-xl bg-slate-900 p-3" value={trustUrl} onChange={event => setTrustUrl(event.target.value)}><option value="">Choose your server</option>{tailnetPeers.map(peer => <option key={peer.address} value={`https://${peer.address}:12780`}>{peer.name}</option>)}</select>}
@@ -1499,8 +1500,8 @@ function DesktopApp() {
                     <Input aria-label="Public CA certificate path" placeholder="Path to ca.crt" value={trustCaPath} onChange={event => setTrustCaPath(event.target.value)} />
                     <Input aria-label="Expected CA SHA-256 fingerprint" placeholder="64-character SHA-256 fingerprint" value={trustFingerprint} onChange={event => setTrustFingerprint(event.target.value)} />
                   </div>
-                  <Button className="mt-3 w-full" disabled={trustBusy || !trustUrl || !trustServerId || !trustCaPath || !trustFingerprint} onClick={() => void configureTrust()}>{trustBusy ? "Checking server…" : "Verify and save server trust"}</Button></details>
-                </section>}
+                  <Button className="mt-3 w-full" disabled={trustBusy || !trustUrl || !trustServerId || !trustCaPath || !trustFingerprint} onClick={() => void configureTrust()}>{trustBusy ? "Checking server…" : "Verify and save server trust"}</Button></details>}
+                </section>
                 {!desktopInfo?.registrationUrl && <section className="rounded-2xl border border-white/8 bg-white/3 p-5">
                   <details><summary className="font-bold cursor-pointer">Connect to an existing Cloud family vault</summary>
                   <p className="mb-3 mt-1 text-sm text-slate-400">Copy the address from Settings → Devices in your web vault. It includes your family name after /t/.</p>

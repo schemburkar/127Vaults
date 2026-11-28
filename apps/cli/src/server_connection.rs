@@ -101,6 +101,18 @@ impl ServerConnection {
     /// # Errors
     /// Fails on unavailable Tailscale peers, invalid TLS, filesystem failures or differing saved trust.
     pub fn establish(&self, config: &Path) -> Result<String, String> {
+        self.apply(config, false)
+    }
+
+    /// Verify and update a self-hosted profile address with the same CA and server ID.
+    ///
+    /// # Errors
+    /// Fails closed for identity, certificate, endpoint, or filesystem mismatches.
+    pub fn change_address(&self, config: &Path) -> Result<String, String> {
+        self.apply(config, true)
+    }
+
+    fn apply(&self, config: &Path, change_address: bool) -> Result<String, String> {
         let url = Url::parse(&self.server_url).map_err(|_| "Invalid server address".to_owned())?;
         let host = url.host_str().unwrap_or_default();
         let tailnet = host.ends_with(".ts.net")
@@ -123,14 +135,17 @@ impl ServerConnection {
         let result = (|| {
             fs::write(&ca, &self.ca_certificate)
                 .map_err(|_| "Could not read public certificate".to_owned())?;
-            super::establish_trust(&super::TrustArgs {
-                url: self.server_url.clone(),
-                ca,
-                server_id: self.installation_id.clone(),
-                tailscale_name: host.ends_with(".ts.net").then(|| host.to_owned()),
-                tailscale_ip: tailnet,
-                config_dir: config.to_path_buf(),
-            })
+            super::save_verified_trust(
+                &super::TrustArgs {
+                    url: self.server_url.clone(),
+                    ca,
+                    server_id: self.installation_id.clone(),
+                    tailscale_name: host.ends_with(".ts.net").then(|| host.to_owned()),
+                    tailscale_ip: tailnet,
+                    config_dir: config.to_path_buf(),
+                },
+                change_address,
+            )
         })();
         let _ = fs::remove_file(temporary.join("ca.crt"));
         let _ = fs::remove_dir(&temporary);

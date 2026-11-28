@@ -873,6 +873,10 @@ fn write_new_or_equal(path: &std::path::Path, bytes: &[u8]) -> Result<(), String
 /// # Errors
 /// Fails closed for TLS, HTTP, filesystem, or existing-profile mismatches.
 pub fn establish_trust(args: &TrustArgs) -> Result<String, String> {
+    save_verified_trust(args, false)
+}
+
+fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String, String> {
     namespace::Namespace::current()?.prepare_profile(&args.config_dir)?;
     let validation = validate_trust(args)?;
     let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
@@ -900,8 +904,27 @@ pub fn establish_trust(args: &TrustArgs) -> Result<String, String> {
     fs::create_dir_all(&args.config_dir)
         .map_err(|_| "could not create trust profile directory".to_owned())?;
     let profile = trust_profile(args, &ca)?;
-    write_new_or_equal(&args.config_dir.join("installation-ca.pem"), &ca)?;
-    write_new_or_equal(&args.config_dir.join("trust.conf"), &profile)?;
+    let ca_path = args.config_dir.join("installation-ca.pem");
+    let trust_path = args.config_dir.join("trust.conf");
+    if change_address {
+        if profile_value(&args.config_dir, "version")? != "1"
+            || profile_value(&args.config_dir, "server_id")? != args.server_id
+            || fs::read(&ca_path).map_err(|_| "Could not read the existing server CA")? != ca
+        {
+            return Err(
+                "The connection file must match this profile’s installation ID and CA".into(),
+            );
+        }
+        let mut output = atomic_write_file::AtomicWriteFile::open(&trust_path)
+            .map_err(|_| "Could not open the trust profile for an atomic update")?;
+        output
+            .write_all(&profile)
+            .and_then(|()| output.commit())
+            .map_err(|_| "Could not update the server address".to_owned())?;
+    } else {
+        write_new_or_equal(&ca_path, &ca)?;
+        write_new_or_equal(&trust_path, &profile)?;
+    }
     Ok(format!(
         "{validation}\nprofile={}\nhttps_probe=ok\ntrust_profile=persisted",
         args.config_dir.display()

@@ -280,12 +280,21 @@ fn initial_server_connection() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn import_server_connection(source: String) -> Result<String, String> {
+async fn import_server_connection(
+    source: String,
+    change_address: Option<bool>,
+) -> Result<String, String> {
     let file = vaults_cli::server_connection::ServerConnection::parse(&source)?;
     let directory = config_directory()?;
-    tauri::async_runtime::spawn_blocking(move || file.establish(&directory))
-        .await
-        .map_err(|_| "Server verification did not complete".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        if change_address == Some(true) {
+            file.change_address(&directory)
+        } else {
+            file.establish(&directory)
+        }
+    })
+    .await
+    .map_err(|_| "Server verification did not complete".to_owned())?
 }
 
 #[tauri::command]
