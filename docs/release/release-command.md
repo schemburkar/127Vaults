@@ -34,6 +34,10 @@ missing required capability, and verify the fix before resuming.
    before creating the GitHub tag/release, fetch remote `main`, confirm local
    `main` and remote `main` have identical commit IDs and zero unpushed commits,
    and confirm the exact package source commit is reachable from remote `main`.
+   After publication, synchronized `main` may contain later commits. Tag the
+   verified package source and confirm its versioned notes match the GitHub
+   release notes file on the current checkout. Build and site-only publication
+   entry points still require the exact dispatched checkout.
    Confirm no intended release changes remain uncommitted. Stop tag/release
    creation until this verification passes; no additional user approval is needed.
 6. Use `scripts/release/github.mjs` with the release output root to create or

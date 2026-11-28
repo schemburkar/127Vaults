@@ -80,12 +80,12 @@ try {
         if(git status --porcelain){throw 'Tracked or untracked work appeared during release. Preserve and review it before tagging.'}
         Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main')
         Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin','main')
-        Invoke-ReleaseStep 'Exact source and zero-unpushed-commits gate' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
+        Invoke-ReleaseStep 'Reachable package source and zero-unpushed-commits gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
         Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot)
         Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot)
         Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main')
         Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin','main')
-        Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
+        Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
         # Make the normal local publish default point to this fully verified release.
         Copy-Item -LiteralPath (Join-Path $runRoot 'latest-release-set.json') -Destination (Join-Path $repository '.cloudflare-deploy/latest-release-set.json') -Force
         $record.siteNotes="$($active.origin)/downloads#version-$($Version.Replace('.','-'))"

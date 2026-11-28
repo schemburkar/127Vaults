@@ -2,14 +2,23 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-export function assertMainSynchronized(revision, directory = process.cwd()) {
+export function assertMainSynchronized(revision, directory = process.cwd(), { tagVersion } = {}) {
   if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Expected the exact 40-character release source.');
   const git = args => execFileSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true }).trim();
   if (git(['branch','--show-current']) !== 'main') throw Error('Release requires local main.');
   if (git(['status','--porcelain'])) throw Error('Commit intended release work; preserve unrelated edits before publishing.');
   const head = git(['rev-parse','HEAD']), remote = git(['rev-parse','refs/remotes/origin/main']);
-  if (head !== revision || head !== remote || git(['rev-list','--count','origin/main..main']) !== '0') throw Error('Fetch and synchronize local main and origin/main before creating a release.');
-  git(['merge-base','--is-ancestor',revision,'origin/main']);
+  if (head !== remote || git(['rev-list','--count','origin/main..main']) !== '0') throw Error('Fetch and synchronize local main and origin/main before creating a release.');
+  if (tagVersion === undefined && head !== revision) throw Error('The synchronized main checkout does not match the dispatched source.');
+  if (tagVersion !== undefined) {
+    if (!/^\d+\.\d+\.\d+$/.test(tagVersion)) throw Error('Expected a coordinated X.Y.Z release version.');
+    try { git(['merge-base','--is-ancestor',revision,'origin/main']); }
+    catch { throw Error('The package source is not reachable from origin/main.'); }
+    const notes = `docs/release/${tagVersion}.md`;
+    if (git(['rev-parse',`${revision}:${notes}`]) !== git(['rev-parse',`HEAD:${notes}`])) {
+      throw Error('The GitHub release notes differ from the package source.');
+    }
+  }
   return { sourceRevision: revision, localMain: head, remoteMain: remote, unpushedCommits: 0 };
 }
 export async function checkReleaseNotes(version, directory = process.cwd()) {
@@ -24,8 +33,12 @@ export async function checkReleaseNotes(version, directory = process.cwd()) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [action,value] = process.argv.slice(2);
-    const result = action === 'sync' ? assertMainSynchronized(value) : action === 'notes' ? await checkReleaseNotes(value) : (() => { throw Error('Use workflow-gates.mjs sync REVISION | notes VERSION'); })();
+    const [action, value, version] = process.argv.slice(2);
+    let result;
+    if (action === 'sync' && version === undefined) result = assertMainSynchronized(value);
+    else if (action === 'tag' && version !== undefined) result = assertMainSynchronized(value, process.cwd(), { tagVersion: version });
+    else if (action === 'notes' && version === undefined) result = await checkReleaseNotes(value);
+    else throw Error('Use workflow-gates.mjs sync REVISION | tag REVISION VERSION | notes VERSION');
     console.log(JSON.stringify(result));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

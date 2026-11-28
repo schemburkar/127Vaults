@@ -9,6 +9,16 @@ installer generation, verification and Cloudflare publication. If a repeated tas
 is missing from those scripts, extend and test the scripts rather than repeat a
 manual workaround. Run the scripted workflow and retain its verification receipts.
 
+## Dev and publication regression checks
+
+For every change, review its effect on the local dev launcher (`dev.ps1` and
+`scripts/dev.mjs`) and on both publication workflows
+(`.github/workflows/sites-publish.yml` and `.github/workflows/release-publish.yml`).
+At minimum, verify syntax for affected entry points and review the workflow
+commands, arguments, configuration and receipts that the change can affect.
+Run the relevant launcher or publication regression tests when behavior changes.
+Use static checks, tests or a dry run for verification without publishing.
+
 ## Security definition of done
 
 - Reuse reviewed cryptographic helpers. Trace every new or changed production
