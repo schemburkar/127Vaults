@@ -141,7 +141,7 @@ pub fn prepare(record: &Recovery, node: &Path, bundle: &Path) -> Result<()> {
     cliclack::note(
         "Backup and recovery",
         format!(
-            "Backup key: {}\nEncrypted backups: {}\nSaved settings: {}\nKeep a safe copy of the key separate from your backups. It is needed to restore them. Never upload or share the key.",
+            "Backup key: {}\nFolder for future encrypted backups: {}\nSaved settings: {}\nSetup creates the key and settings. Create an encrypted backup from Server Admin. Keep a safe copy of the key separate from your backups. It is needed to restore them. Never upload or share the key.",
             record.key_file.display(),
             record.backup_root.display(),
             record.metadata.display()

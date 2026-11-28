@@ -759,7 +759,8 @@ fn execute(mut args: Args) -> Result<()> {
                     &record.directory,
                     &args,
                     &engine,
-                )?;
+                )
+                .map_err(|error| format!("Could not resume server license setup: {error}"))?;
             }
             cliclack::log::success(format!("{} is current", product.name()))?;
             continue;
@@ -888,7 +889,8 @@ fn execute(mut args: Args) -> Result<()> {
                     let record = backups::plan(&home, &directory, args.backup_key_file.as_deref())?;
                     backups::prepare(&record, node, &directory)?;
                 }
-                finish_license(&api, &release, node, &directory, &args, &engine)?;
+                finish_license(&api, &release, node, &directory, &args, &engine)
+                    .map_err(|error| format!("Could not finish server license setup: {error}"))?;
                 server_directory = Some(directory.clone());
             }
             Product::Desktop => {
@@ -1216,7 +1218,13 @@ fn finish_license(
         .args(["server.mjs", "install", "identify"]);
     add_options(&mut identify, args, engine, false);
     existing_identity_options(&mut identify, directory)?;
-    let output = identify.output()?;
+    let output = identify.output().map_err(|error| {
+        format!(
+            "Could not run server identity check with {} in {}: {error}",
+            node.display(),
+            directory.display()
+        )
+    })?;
     if !output.status.success() {
         return Err("Cannot read the running installation identity; restore server health before binding a license".into());
     }
@@ -1299,7 +1307,13 @@ fn finish_license(
 }
 
 fn existing_identity_options(command: &mut Command, directory: &Path) -> Result<()> {
-    let config = fs::read_to_string(directory.join(".env"))?;
+    let config_path = directory.join(".env");
+    let config = fs::read_to_string(&config_path).map_err(|error| {
+        format!(
+            "Could not read server configuration {}: {error}",
+            config_path.display()
+        )
+    })?;
     let private = config
         .lines()
         .find_map(|line| line.strip_prefix("VAULTS_TLS_DIR="))
@@ -1471,6 +1485,7 @@ fn guide_local_admin(
     if operator_file.try_exists()?
         || !interactive
         || !cliclack::confirm("Set up the local administration console on this computer?")
+            .initial_value(true)
             .interact()?
     {
         return Ok(());
