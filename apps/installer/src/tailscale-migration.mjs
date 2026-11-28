@@ -18,6 +18,7 @@ const old = readFileSync('.env', 'utf8');
 const field = name => new RegExp(`^${name}=([^\r\n]+)\r?$`, 'm').exec(old)?.[1];
 const privateDir = field('VAULTS_TLS_DIR');
 const originalMode = field('VAULTS_ACCESS_MODE');
+if (field('VAULTS_ENDPOINT_ALIASES')) throw Error('This network switch replaces the current endpoint and cannot change a server with additional endpoints.');
 if (!privateDir || !isAbsolute(privateDir) || !modes.includes(originalMode) ||
     ![undefined, '12780'].includes(field('VAULTS_PUBLISH_PORT'))) {
   throw Error('This migration requires a recorded server on port 12780.');

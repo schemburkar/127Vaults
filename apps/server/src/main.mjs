@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createSecureContext } from 'node:tls';
 import pg from 'pg';
 import { requireSchema, schemaVersion } from './schema.mjs';
-import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig } from './transport.mjs';
+import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports } from './transport.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { AuthService } from './auth-service.mjs';
@@ -50,10 +50,12 @@ const telemetry = createOpsTelemetry();
 function fail(message) { throw new Error(message); }
 if (env.VAULTS_EXPERIMENTAL !== '1') fail('Set VAULTS_EXPERIMENTAL=1; use disposable data only.');
 const transport = transportConfig(env);
-const { bind: host, port, authority } = transport;
+const { bind: host, port } = transport;
+const transports = vaultTransports(transport, env.VAULTS_ENDPOINT_ALIASES);
 const certPath = env.VAULTS_TLS_CERT ?? '/run/secrets/tls/server.crt';
 const keyPath = env.VAULTS_TLS_KEY ?? '/run/secrets/tls/server.key';
-const localAdmin = env.VAULTS_LOCAL_ADMIN === '1' && transport.mode !== 'loopback';
+const localAdmin = env.VAULTS_LOCAL_ADMIN === '1' && (transport.mode !== 'loopback' || transports.size > 1);
+if (transports.size > 1 && !localAdmin) fail('Additional vault endpoints require a separate local administration listener.');
 const adminTransport = transportConfig({ PORT: '12781' });
 let tls, tlsExpiresAt, adminTls;
 try {
@@ -62,6 +64,9 @@ try {
   const certificate = new X509Certificate(cert);
   tlsExpiresAt = new Date(certificate.validTo).toISOString();
   if (localAdmin && !certificate.checkIP('127.0.0.1')) throw Error('Local admin certificate requires loopback identity.');
+  for (const alias of transports.values()) {
+    if (alias !== transport && !certificate.checkIP(alias.endpoint)) fail('Certificate is missing a vault endpoint alias.');
+  }
   const context = createSecureContext({ cert, key, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3' });
   tls = { cert, key, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3', SNICallback(name, callback) {
     if (!sniAllowed(name, transport)) callback(new Error('Unrecognized TLS name'));
@@ -97,8 +102,6 @@ if(!setup){setup=Buffer.from(Bridge.server_setup());const tenant=(await pool.que
 const publicKey=Buffer.from(Bridge.server_public_key(setup));
 const authService=new AuthService({store:new PgAuthStore(pool,tokenKey,publicKey),opaque});
 const installation=(await pool.query('SELECT id FROM vaults.installation WHERE singleton=true')).rows[0].id;
-const registration=new RegistrationAdapter({opaque,setup,installation,serverPublicKey:publicKey,tokenKey,origin:transport.origin,authorizeStart:input=>onboardingService.authorizeRegistration(input)});
-const authHandler=createAuthHandler(authService,transport.origin);
 let mailer;
 if (env.SMTP_HOST) {
   const password = readSecretFile(env.SMTP_PASSWORD_FILE, 'SMTP password', /^[\x21-\x7e]{1,512}$/,
@@ -110,19 +113,10 @@ const loadEntitlement = async (tenantId, now) => loadLicenseStatus({licenseFile:
   publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,
   installationId:tenantId,now,clock:licenseClock});
 const onboardingService=new OnboardingService({store:new PgOnboardingStore(pool,{loadEntitlement}),mailer,tokenKey});
-const onboardingHandler=createOnboardingHandler(onboardingService,createRegistrationCompletion(opaque,registration),transport.origin,token=>authService.authenticate(token),registration);
 const authenticate=token=>authService.authenticate(token);
 const syncStore=new PgSignedSyncStore(pool,checkpointPrivateKey);
-const privateVaultHandler=createPrivateVaultHandler(new PgPrivateVaultStore(pool,syncStore),authenticate,transport.origin);
-const vaultSettingsHandler=createVaultSettingsHandler(new PgVaultSettingsStore(pool),authenticate,transport.origin);
-const vaultRemovalHandler=createVaultRemovalHandler(new PgVaultRemovalStore(pool),authenticate,transport.origin);
-const syncHandler=createSignedSyncHandler(syncStore,authenticate,transport.origin,{checkpointPublicKey});
 const deviceStore=new PgDeviceLifecycleStore(pool);
-const deviceLifecycleHandler=createDeviceLifecycleHandler(deviceStore,authenticate,transport.origin);
-const credentialRotationHandler=createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin:transport.origin,registration,opaque});
-const deviceEnrollmentHandler=createDeviceEnrollmentHandler(deviceStore,authenticate,transport.origin);
 const adminManagement=new PgAdminManagement(pool,{tokenKey,loadEntitlement});
-const ownershipHandler=createOwnershipHandler(adminManagement,authenticate,transport.origin);
 const adminOptions={pool,operators:loadOperators(env.VAULTS_ADMIN_OPERATORS_FILE,{allowVirtualizedPermissions:env.VAULTS_ALLOW_VIRTUALIZED_SECRET_PERMISSIONS==='1'}),schemaVersion,management:adminManagement,loadEntitlement,
   clientDownloads:()=>delegateClientDownloads(env.VAULTS_SUBSCRIPTION_FILE),
   connection: async () => serverConnection({ serverUrl: transport.origin, installationId: installation,
@@ -131,14 +125,33 @@ const adminOptions={pool,operators:loadOperators(env.VAULTS_ADMIN_OPERATORS_FILE
   smtpConfigured:Boolean(env.SMTP_HOST),subscriptionRefreshConfigured:Boolean(env.VAULTS_SUBSCRIPTION_FILE),tlsExpiresAt,
   backupStatus: env.VAULTS_ADMIN_BACKUP_STATUS_DIR ?
     now => readAdminBackupStatus(env.VAULTS_ADMIN_BACKUP_STATUS_DIR, installation, now) : undefined};
-const adminHandler=createAdminHandler({...adminOptions,origin:transport.origin,localOnly:transport.mode==='loopback'});
-const licenseHandler=createLicenseHandler({pool,authenticate,origin:transport.origin,licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
-const setupHandler=createSetupHandler({pool,origin:transport.origin,licenseFile:env.VAULTS_LICENSE_FILE,
-  publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,
-  smtpConfigured:Boolean(env.SMTP_HOST),clock:licenseClock});
-const licenseWriteGuard=createLicenseWriteGuard({pool,authenticate,origin:transport.origin,
-  licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,
-  revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
+function handlersFor(config) {
+  const registration=new RegistrationAdapter({opaque,setup,installation,serverPublicKey:publicKey,tokenKey,origin:config.origin,authorizeStart:input=>onboardingService.authorizeRegistration(input)});
+  const authHandler=createAuthHandler(authService,config.origin);
+  const onboardingHandler=createOnboardingHandler(onboardingService,createRegistrationCompletion(opaque,registration),config.origin,token=>authService.authenticate(token),registration);
+  const privateVaultHandler=createPrivateVaultHandler(new PgPrivateVaultStore(pool,syncStore),authenticate,config.origin);
+  const vaultSettingsHandler=createVaultSettingsHandler(new PgVaultSettingsStore(pool),authenticate,config.origin);
+  const vaultRemovalHandler=createVaultRemovalHandler(new PgVaultRemovalStore(pool),authenticate,config.origin);
+  const syncHandler=createSignedSyncHandler(syncStore,authenticate,config.origin,{checkpointPublicKey});
+  const deviceLifecycleHandler=createDeviceLifecycleHandler(deviceStore,authenticate,config.origin);
+  const credentialRotationHandler=createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin:config.origin,registration,opaque});
+  const deviceEnrollmentHandler=createDeviceEnrollmentHandler(deviceStore,authenticate,config.origin);
+  const ownershipHandler=createOwnershipHandler(adminManagement,authenticate,config.origin);
+  const adminHandler=createAdminHandler({...adminOptions,origin:config.origin,localOnly:config === transport && transport.mode === 'loopback' && !localAdmin});
+  const licenseHandler=createLicenseHandler({pool,authenticate,origin:config.origin,licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
+  const setupHandler=createSetupHandler({pool,origin:config.origin,licenseFile:env.VAULTS_LICENSE_FILE,
+    publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,
+    smtpConfigured:Boolean(env.SMTP_HOST),clock:licenseClock});
+  const licenseWriteGuard=createLicenseWriteGuard({pool,authenticate,origin:config.origin,
+    licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,
+    revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
+  return {
+    beforeAssets: [adminHandler, ownershipHandler, setupHandler],
+    afterAssets: [authHandler, licenseWriteGuard, onboardingHandler, licenseHandler, deviceEnrollmentHandler,
+      credentialRotationHandler, deviceLifecycleHandler, syncHandler, privateVaultHandler, vaultRemovalHandler, vaultSettingsHandler]
+  };
+}
+const handlers = new Map([...transports].map(([authority, config]) => [authority, handlersFor(config)]));
 const webFiles=new Map([
   ['/brand-mark.svg',['../../web/dist/brand-mark.svg','image/svg+xml']],
   ['/wordmark.svg',['../../web/dist/wordmark.svg','image/svg+xml']],
@@ -179,14 +192,14 @@ const server = createServer(tls, containRequestErrors(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  if (!requestAllowed(req, transport)) {
+  const config = transports.get(req.headers.host);
+  if (!config || !requestAllowed(req, config)) {
     reply(403, { error: 'forbidden' }); return;
   }
   if (stopping) { reply(503, { status: 'unavailable' }); return; }
-  if(await adminHandler(req,res))return;
-  if(await ownershipHandler(req,res))return;
-  if(await setupHandler(req,res))return;
-  const webUrl = new URL(req.url, transport.origin);
+  const { beforeAssets, afterAssets } = handlers.get(config.authority);
+  for (const handle of beforeAssets) if (await handle(req, res)) return;
+  const webUrl = new URL(req.url, config.origin);
   const asset=webFiles.get(webUrl.pathname === '/' ? '/' : req.url);
   if(asset&&['GET','HEAD'].includes(req.method)){
     try{const bytes=await readFile(new URL(asset[0],import.meta.url));res.writeHead(200,{
@@ -196,17 +209,7 @@ const server = createServer(tls, containRequestErrors(async (req, res) => {
       'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()'
     });res.end(req.method==='HEAD'?undefined:bytes)}catch{reply(503,{error:'web_assets_unavailable'})}return;
   }
-  if(await authHandler(req,res))return;
-  if(await licenseWriteGuard(req,res))return;
-  if(await onboardingHandler(req,res))return;
-  if(await licenseHandler(req,res))return;
-  if(await deviceEnrollmentHandler(req,res))return;
-  if(await credentialRotationHandler(req,res))return;
-  if(await deviceLifecycleHandler(req,res))return;
-  if(await syncHandler(req,res))return;
-  if(await privateVaultHandler(req,res))return;
-  if(await vaultRemovalHandler(req,res))return;
-  if(await vaultSettingsHandler(req,res))return;
+  for (const handle of afterAssets) if (await handle(req, res)) return;
   if (req.method !== 'GET') { reply(405, { error: 'method_not_allowed' }); return; }
   if (req.url === '/health/live') { reply(200, { status: 'ok' }); return; }
   if (req.url !== '/health/ready') { reply(404, { error: 'not_found' }); return; }

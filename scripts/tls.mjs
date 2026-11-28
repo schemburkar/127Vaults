@@ -29,7 +29,12 @@ const target = resolve(targetArg);
 const current = resolve(target, 'live/server.crt');
 const localAdmin = argv.includes('--local-admin') || (action === 'renew' && existsSync(current)
   && new X509Certificate(readFileSync(current)).checkIP('127.0.0.1'));
-const san = certificateSan(endpoint) + (localAdmin && endpoint !== '127.0.0.1' ? ',IP:127.0.0.1' : '');
+const aliases = process.env.VAULTS_ENDPOINT_ALIASES || '';
+if (aliases.length > 47 || (aliases && aliases.split(',').some(address => isIP(address) !== 4))) {
+  throw new Error('Certificate endpoint aliases must be IPv4 addresses.');
+}
+const names = new Set([endpoint, ...(localAdmin ? ['127.0.0.1'] : []), ...(aliases ? aliases.split(',') : [])]);
+const san = [...names].map(certificateSan).join(',');
 const fromRepo = relative(resolve('.'), target);
 if (fromRepo === '' || (!fromRepo.startsWith('..') && !fromRepo.includes(':'))) throw new Error('TLS private directory must be outside the repository.');
 mkdirSync(target, { recursive: true, mode: 0o700 });

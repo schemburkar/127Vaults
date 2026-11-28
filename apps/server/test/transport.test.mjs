@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig } from '../src/transport.mjs';
+import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports } from '../src/transport.mjs';
+
+test('additional private endpoints preserve the original origin and forbid cross-origin requests', () => {
+  const primary = transportConfig({});
+  const transports = vaultTransports(primary, '192.168.1.20,100.64.0.10');
+  assert.equal(transports.get(primary.authority), primary);
+  for (const config of transports.values()) {
+    const request = { url: '/', rawHeaders: ['Host', config.authority], headers: { host: config.authority, origin: config.origin } };
+    assert.equal(requestAllowed(request, config), true);
+    for (const other of transports.values()) {
+      if (other !== config) assert.equal(requestAllowed({ ...request, headers: { ...request.headers, origin: other.origin } }, config), false);
+    }
+  }
+  for (const aliases of ['8.8.8.8', '0.0.0.0', '127.0.0.1', '100.128.0.1', '192.168.1.20,', 'vault.example.com']) {
+    assert.throws(() => vaultTransports(primary, aliases));
+  }
+});
 
 test('separate admin listener requires the trusted relay, exact loopback authority and origin', () => {
   const admin = transportConfig({ PORT: '12781' });

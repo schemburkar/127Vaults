@@ -209,7 +209,8 @@ export async function maintenanceWizard(directory,{ask,run=localRun,log=console.
       const certificate=new X509Certificate(await readFile(join(privateDir,'live/server.crt')));
       log('Certificate expires '+certificate.validTo+'. Renewal preserves the CA and installation identity. A server restart causes brief downtime.');
       await confirm('Renew the leaf certificate using the existing CA, then restart?');
-      await run(process.execPath,['server.mjs','tls','renew',endpoint,privateDir],directory,{env:{...process.env,VAULTS_ENGINE:engine}});
+      const aliases = /^VAULTS_ENDPOINT_ALIASES=([^\r\n]*)/m.exec(source)?.[1] ?? '';
+      await run(process.execPath,['server.mjs','tls','renew',endpoint,privateDir],directory,{env:{...process.env,VAULTS_ENGINE:engine,VAULTS_ENDPOINT_ALIASES:aliases}});
       if(hash(await readFile(caPath))!==before)throw Error('CA changed unexpectedly. Server restart refused; preserve identity files and inspect the TLS operation.');
       await run(process.execPath,['server.mjs','install','stop',...(engine==='docker'?['--docker']:[])],directory);
       await run(process.execPath,['server.mjs','install','start',...(engine==='docker'?['--docker']:[])],directory);log('Certificate renewed; existing CA trust is preserved.');

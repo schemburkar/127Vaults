@@ -54,6 +54,25 @@ export function sniAllowed(servername, config) {
   return servername === '' ? config.ipEndpoint : servername === config.endpoint;
 }
 
+export function vaultTransports(primary, aliases = '') {
+  const transports = new Map([[primary.authority, primary]]);
+  if (!aliases) return transports;
+  if (aliases.length > 47) throw Error('Too many vault endpoint aliases.');
+  const endpoints = aliases.split(',');
+  if (endpoints.length > 3) throw Error('Too many vault endpoint aliases.');
+  for (const endpoint of endpoints) {
+    const [first, second] = endpoint.split('.').map(Number);
+    const tailnet = isIP(endpoint) === 4 && first === 100 && second >= 64 && second <= 127;
+    if (endpoint !== '127.0.0.1' && !privateV4(endpoint) && !tailnet) {
+      throw Error('Vault endpoint aliases must be loopback, private LAN or tailnet IPv4 addresses.');
+    }
+    const authority = `${endpoint}:${primary.port}`;
+    if (transports.has(authority)) throw Error('Duplicate vault endpoint.');
+    transports.set(authority, { endpoint, authority, origin: `https://${authority}`, ipEndpoint: true });
+  }
+  return transports;
+}
+
 export function localAdminRequestAllowed(req, config, relayPeer) {
   return isIP(relayPeer) === 4 && req.socket.remoteAddress === relayPeer && requestAllowed(req, config);
 }
