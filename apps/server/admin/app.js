@@ -158,7 +158,14 @@ function settings() {
     <div><dt>Enrollment email (SMTP)</dt><dd>${configured(configuration.smtpConfigured)}</dd></div>
     <div><dt>Subscription refresh</dt><dd>${configured(configuration.subscriptionRefreshConfigured)}</dd></div>
     </dl><p>Enrollment uses email verification. To set up enrollment email, run the installer on the server computer, select Server and choose enrollment email. Have your provider’s SMTP hostname, username, password and verified sender address ready.</p>
-    <p class="muted">Edit deployment settings and operator credentials from the server host. Apply changes using the installation runbook.</p></section>${licenseSummary(state.overview.data.license)}`;
+    <p class="muted">Edit deployment settings and operator credentials from the server host. Apply changes using the installation runbook.</p></section>
+    <section class="panel"><h2>Network access</h2><p id="network-access-status" role="status">Checking the configured server address…</p>
+    <dl class="details-list">
+      <div><dt>This computer only</dt><dd>Use the vault on the server computer.</dd></div>
+      <div><dt>Home network</dt><dd>Connect from devices that can reach your server’s private network address.</dd></div>
+      <div><dt>Tailscale</dt><dd>Connect from devices with access to your server on your tailnet.</dd></div>
+    </dl>
+    <p>Changing access on an existing installation is not available here yet.</p></section>${licenseSummary(state.overview.data.license)}`;
 }
 function connectDevices() {
   return '<section class="panel"><h2>Share server connection</h2><button class="button primary" id="add-person">Add a person</button><p id="connection-readiness" role="status">Checking the configured address and certificate…</p><p>Download one connection file and send it through a trusted channel, such as Signal, WhatsApp or email. The same file works with Windows and Linux Desktop, and is designed for future macOS support.</p><p>Recipients install Desktop, choose <strong>Import server connection</strong>, select this file and confirm your server. They then sign in and approve their device. New users still need an account invitation.</p><p>The file contains the server address, installation ID and public certificate. It grants no account or vault access. Recipients must be able to reach your server over your private network or Tailscale.</p><p>A loopback-only server address works only on the server computer. Configure a reachable private-network address before sharing with another computer.</p><button class="button primary" id="download-connection">Download connection file</button><button class="button" id="download-public-ca">Download public CA and fingerprint</button><output id="public-ca-fingerprint"></output><p id="connection-status" role="status" aria-live="polite"></p></section>';
@@ -209,6 +216,15 @@ function render({ focus = '' } = {}) {
     showManagementAction(root,state.session,{action:'invitation.create',label:'Add a person',detail:'Step 1: invite their email. Step 2: confirm with your operator password. Step 3: share their joining kit. Account creation and device approval happen on the private server.'},null,()=>{state.invitations.data=null;},event.currentTarget);
   });
   if(state.section==='connect') api('connection-check').then(value=>{const target=document.querySelector('#connection-readiness');if(target)target.textContent=value.sharing+' Certificate: '+value.certificateState+'. '+value.browserTrust;}).catch(()=>{const target=document.querySelector('#connection-readiness');if(target)target.textContent='Cannot verify the configured address or public certificate. Check server TLS settings before sharing.';});
+  if (state.section === 'settings' && document.querySelector('#network-access-status')) {
+    api('connection-check').then(value => {
+      const target = document.querySelector('#network-access-status');
+      if (target) target.textContent = `${value.serverUrl} — ${value.sharing}`;
+    }).catch(() => {
+      const target = document.querySelector('#network-access-status');
+      if (target) target.textContent = 'The configured server address could not be verified.';
+    });
+  }
   document.querySelector('#download-connection')?.addEventListener('click', async event => {
     const button = event.currentTarget, status = document.querySelector('#connection-status');
     button.disabled = true;
