@@ -4221,6 +4221,10 @@ mod tests {
     fn online_address_change_preserves_tenant_and_requires_success_before_persisting() {
         let dir = std::env::temp_dir().join(format!("vaults-address-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
+        crate::namespace::Namespace::current()
+            .unwrap()
+            .prepare_profile(&dir)
+            .unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let original = TenantBinding {
             version: 1,
