@@ -227,6 +227,9 @@ pub fn engine(
     allow_install: bool,
 ) -> Result<()> {
     if !probe(Command::new(name).arg("--version")) {
+        if cfg!(target_os = "macos") && name == "docker" {
+            return Err("Docker CLI is missing. Install and start Docker Desktop for Intel Mac, make its CLI available on PATH, then rerun".into());
+        }
         if !allow_install {
             return Err(format!("{name} is missing").into());
         }

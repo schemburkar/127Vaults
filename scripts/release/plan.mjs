@@ -51,7 +51,7 @@ export function targets(product, requested = 'native', host = process.platform, 
     return [product === 'server' ? 'linux-amd64' : 'chromium'];
   }
   if (host === 'darwin' && requested === 'native') {
-    if (product !== 'desktop' || !['arm64','x64'].includes(arch)) throw Error('Mac packaging currently prepares desktop only on Intel or Apple Silicon.');
+    if (!(product === 'desktop' && ['arm64','x64'].includes(arch)) && !(product === 'installer' && arch === 'x64')) throw Error('Mac packaging supports desktop on Intel and Apple Silicon, and installer on Intel.');
     return [`macos-${arch}`];
   }
   const native = host === 'win32' ? 'windows' : host === 'linux' ? 'linux' : null;

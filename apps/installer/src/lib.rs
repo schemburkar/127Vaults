@@ -148,7 +148,9 @@ pub fn select_artifact(
                 return false;
             }
             if product == Product::Server {
-                return a.id == "server" && arch == "x86_64" && ["windows", "linux"].contains(&os);
+                return a.id == "server"
+                    && arch == "x86_64"
+                    && ["windows", "linux", "macos"].contains(&os);
             }
             if a.product != product.name() {
                 return false;

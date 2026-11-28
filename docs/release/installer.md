@@ -1,5 +1,11 @@
 # 127Vaults installer
 
+For the internal Intel Mac server test, install and start Docker Desktop first
+and confirm that `docker info` and `docker compose version` work in Terminal.
+Run `./127vaults-install --components server --docker` with a fresh test setup
+link. This uses the existing Linux amd64 server package. Connect the separately
+built development desktop app to the resulting server.
+
 `127vaults-install` is a standalone Rust app with its own version, independent of downloaded server and client versions. Component selection happens before prerequisite work. No Rust, Node, pnpm or checkout is needed to start it.
 
 Sign in to Manage, open **Downloads and license** for your paid order or approved trial, download the Windows x64 or Linux x64 installer, verify its SHA-256, and extract it. Choose **Copy setup link**, then run the installer and paste the link into its hidden prompt. Paid customers generate their own setup link after payment confirmation. Each link is private.
