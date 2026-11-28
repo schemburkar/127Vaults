@@ -1295,15 +1295,7 @@ fn finish_license(
         return Err("Unexpected license size".into());
     }
     // Complete entitlement downloads before changing the local license.
-    let subscription = if release.subscription {
-        let settings = api.request("subscription", None)?.bytes()?;
-        if settings.len() > 4096 {
-            return Err("Unexpected subscription settings size".into());
-        }
-        Some(settings)
-    } else {
-        None
-    };
+    let subscription = download_subscription_settings(api, release.subscription)?;
     let path = directory.join(format!("trial-license-{}.json", uuid::Uuid::new_v4()));
     fs::write(&path, license)?;
     let result = (|| -> Result<()> {
@@ -1352,6 +1344,17 @@ fn finish_license(
     })();
     let _ = fs::remove_file(path);
     result
+}
+
+fn download_subscription_settings(api: &transport::Api, needed: bool) -> Result<Option<Vec<u8>>> {
+    if !needed {
+        return Ok(None);
+    }
+    let settings = api.request("subscription", None)?.bytes()?;
+    if settings.len() > 4096 {
+        return Err("Unexpected subscription settings size".into());
+    }
+    Ok(Some(settings.to_vec()))
 }
 
 fn existing_identity_options(command: &mut Command, directory: &Path) -> Result<()> {
