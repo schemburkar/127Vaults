@@ -491,12 +491,13 @@ async fn unlock(
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["retired"] != true).or_else(|| rows.first()))
             .and_then(|row| row["vaultId"].as_str())
-            .map(str::to_owned).ok_or("no local vault is available")?;
+            .map(str::to_owned).unwrap_or_default();
         let settings = session.vault_settings();
         let default_view = settings["defaultView"].clone();
         let has_active_vault = vaults.as_array().is_some_and(|rows| rows.iter().any(|row| row["retired"] != true));
         let view_kind = if has_active_vault { default_view["kind"].as_str().unwrap_or("all") } else { "all" };
         let (items, collection_id) = match view_kind {
+            "all" if vault.is_empty() => (json!([]), None),
             "all" => (session.item_list_all()?, None),
             "collection" => {
                 let id = default_view["id"].as_str().ok_or("default collection is invalid")?;
