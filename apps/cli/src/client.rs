@@ -152,6 +152,51 @@ fn persist_tenant_binding(config_dir: &Path, expected: &TenantBinding) -> Result
     }
 }
 
+// Address changes are accepted only by online authentication. Offline unlock
+// continues to require the exact origin saved by the last successful login.
+fn online_address_binding(
+    config_dir: &Path,
+    expected: &TenantBinding,
+) -> Result<Option<Vec<u8>>, String> {
+    if check_tenant_binding(config_dir, expected).is_ok() {
+        return Ok(None);
+    }
+    let bytes = fs::read(tenant_binding_path(config_dir))
+        .map_err(|_| "tenant binding is unavailable".to_owned())?;
+    let existing: TenantBinding =
+        serde_json::from_slice(&bytes).map_err(|_| "tenant binding is invalid".to_owned())?;
+    if crate::configured_cloud_trust(config_dir)?.is_some()
+        || expected.version != 1
+        || existing.version != 1
+        || existing.server_id != expected.server_id
+        || existing.tenant_id != expected.tenant_id
+        || expected.tenant_id != expected.server_id
+    {
+        return Err("trusted profile is bound to a different tenant".to_owned());
+    }
+    Ok(Some(bytes))
+}
+
+fn persist_online_binding(
+    config_dir: &Path,
+    expected: &TenantBinding,
+    previous: Option<&[u8]>,
+) -> Result<(), String> {
+    let Some(previous) = previous else {
+        return persist_tenant_binding(config_dir, expected);
+    };
+    let path = tenant_binding_path(config_dir);
+    if fs::read(&path).map_err(|_| "tenant binding is unavailable")? != previous {
+        return Err("tenant binding changed during authentication".to_owned());
+    }
+    let bytes = serde_json::to_vec(expected).map_err(|_| "tenant binding is invalid")?;
+    let mut file = atomic_write_file::AtomicWriteFile::open(path)
+        .map_err(|_| "could not update tenant binding")?;
+    file.write_all(&bytes)
+        .and_then(|()| file.commit())
+        .map_err(|_| "could not update tenant binding".to_owned())
+}
+
 fn offline_record_path(config_dir: &Path) -> std::path::PathBuf {
     config_dir.join("offline-unlock.json")
 }
@@ -516,7 +561,7 @@ fn unlock_with_rotation_device(
             "Cloud authentication identity changed; local replica was preserved".to_owned(),
         );
     }
-    check_tenant_binding(config_dir, &trusted_tenant)?;
+    let previous_binding = online_address_binding(config_dir, &trusted_tenant)?;
     let binding = Binding {
         origin: binding_origin.as_bytes(),
         installation,
@@ -609,7 +654,7 @@ fn unlock_with_rotation_device(
         session_cookie.clone(),
         csrf.clone(),
     );
-    persist_tenant_binding(config_dir, &trusted_tenant)?;
+    persist_online_binding(config_dir, &trusted_tenant, previous_binding.as_deref())?;
     if promote_rotation {
         credential_rotation::finish_local(
             config_dir,
@@ -4170,6 +4215,47 @@ mod tests {
         record.origin = None;
         record.server_id = None;
         assert!(record.matches_trust(origin, "regional-identity"));
+    }
+
+    #[test]
+    fn online_address_change_preserves_tenant_and_requires_success_before_persisting() {
+        let dir = std::env::temp_dir().join(format!("vaults-address-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let original = TenantBinding {
+            version: 1,
+            origin: "https://127.0.0.1:12780".into(),
+            server_id: id.clone(),
+            tenant_id: id,
+        };
+        persist_tenant_binding(&dir, &original).unwrap();
+        let next = TenantBinding {
+            origin: "https://192.168.1.20:12780".into(),
+            ..original
+        };
+        let previous = online_address_binding(&dir, &next).unwrap().unwrap();
+        assert!(check_tenant_binding(&dir, &next).is_err());
+        let other = TenantBinding {
+            version: 1,
+            origin: next.origin.clone(),
+            server_id: next.server_id.clone(),
+            tenant_id: uuid::Uuid::new_v4().to_string(),
+        };
+        assert!(online_address_binding(&dir, &other).is_err());
+        persist_online_binding(&dir, &next, Some(&previous)).unwrap();
+        check_tenant_binding(&dir, &next).unwrap();
+        assert!(persist_online_binding(&dir, &next, Some(&previous)).is_err());
+        fs::write(
+            dir.join("trust.conf"),
+            "mode=cloud\nserver_id=cloud\ncloud_server_key=key\ncloud_checkpoint_key=key\n",
+        )
+        .unwrap();
+        let cloud_change = TenantBinding {
+            origin: "https://cloud.example".into(),
+            ..next
+        };
+        assert!(online_address_binding(&dir, &cloud_change).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
