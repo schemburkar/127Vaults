@@ -542,8 +542,9 @@ async function setup() {
         "Username must be 5–64 ASCII letters, digits, dots, hyphens, or underscores; start with a letter, digit, or underscore.",
       );
     }
-    if (!displayName || !$("email").checkValidity()) {
-      ($("email").checkValidity() ? $("display") : $("email")).focus();
+    const validEmail = email && $("email").checkValidity();
+    if (!displayName || !validEmail) {
+      (validEmail ? $("display") : $("email")).focus();
       throw Error("Enter a display name and valid email address.");
     }
     let { secret, password } = credentials();
@@ -2660,7 +2661,7 @@ function advanceRegistration() {
   }
   if (
     registrationStep === 1 &&
-    (!$("display").value.trim() || !$("email").checkValidity())
+    (!$("display").value.trim() || !$("email").value.trim() || !$("email").checkValidity())
   ) {
     status("setup-status", "Enter a display name and valid email.", "error");
     return;

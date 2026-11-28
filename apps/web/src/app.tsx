@@ -540,7 +540,7 @@ function Registration() {
           <Input id="display" autoComplete="name" />
         </Field>
         <Field label="Email">
-          <Input id="email" type="email" autoComplete="email" />
+          <Input id="email" type="email" autoComplete="email" required />
         </Field>
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="secondary" className="registration-back">
