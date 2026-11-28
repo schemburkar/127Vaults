@@ -154,11 +154,21 @@ test('Dodo customer portal sessions can manage billing and cancel only their own
   assert.equal(cancelCalls, 1); assert.equal((await f.store.get(f.id)).trial.license, before);
   const grantResponse = await handleCustomerPortal(new Request(origin + '/api/customer/installer-link', { method: 'POST',
     headers: { Cookie: cookie }, body: JSON.stringify({ requestId: f.id }) }), env, f.store, now);
-  const grant = (await grantResponse.json()).link.split('.').at(-1);
+  const generated = await grantResponse.json();
+  const readLink = async at => (await handleCustomerPortal(new Request(origin + '/api/customer/installer-link', { method: 'POST',
+    headers: { Cookie: cookie }, body: JSON.stringify({ requestId: f.id, read: true }) }), env, f.store, at)).json();
+  assert.deepEqual(await readLink(now), generated);
+  assert.deepEqual(await readLink(now + 3600001), { ...generated, expired: true });
+  const grant = generated.link.split('.').at(-1);
   const installer = await handleCustomerPortal(new Request(origin + '/api/customer/invitation', { method: 'POST',
     body: JSON.stringify({ requestId: f.id, token: grant }) }), env, f.store, now);
   const restricted = new Request(origin + `/api/billing/${f.id}/cancel`, { method: 'POST', headers: { Cookie: installer.headers.get('set-cookie') }, body: '{}' });
   await assert.rejects(handleBilling(restricted, env, f.store, f.release, now, false, provider), /access_required/);
+  const replacement = await (await handleCustomerPortal(new Request(origin + '/api/customer/installer-link', {
+    method: 'POST', headers: { Cookie: cookie }, body: JSON.stringify({ requestId: f.id }),
+  }), env, f.store, now + 3600001)).json();
+  assert.notEqual(replacement.link, generated.link);
+  assert.deepEqual(await readLink(now + 3600001), replacement);
   await f.db.prepare('DELETE FROM customer_sessions').run();
   await assert.rejects(handleBilling(request('portal'), env, f.store, f.release, now, false, provider), /access_required/);
 });

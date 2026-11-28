@@ -20,58 +20,29 @@ test('paid setup opens its subscription action before rendering downloads', asyn
   assert.equal(links[0].textContent,'Manage subscription, invoices and payment methods');
 });
 
-test('recommended installer commands omit credentials and offer setup links for portal customers', () => {
-  const renderer = source.slice(source.indexOf('function showInstaller'), source.indexOf("\n$('copy-installer-invitation').addEventListener"));
-  for (const [artifacts, visible] of [[[{ product: 'installer', supporting: false }], true],
-    [[{ product: 'server' }], false], [[{ product: 'installer', supporting: true }], false]]) {
-    const nodes = { 'trial-installer': { hidden: true }, 'trial-manual': { open: true }, 'trial-installer-command': { textContent: '' }, 'trial-installer-command-help': { textContent: '' }, 'copy-installer-invitation': { hidden: true } };
-    const context = vm.createContext({ token: 'A'.repeat(43), match: [null, 'a'.repeat(64)],
-      location: { origin: 'https://vaults.example' }, $: id => nodes[id], record: { artifacts } });
-    vm.runInContext(`${renderer}\nshowInstaller(record);`, context);
-    assert.equal(nodes['trial-installer'].hidden, !visible);
-    assert.equal(nodes['trial-manual'].open, !visible);
-    if (visible) {
-      assert.doesNotMatch(nodes['trial-installer-command'].textContent, /https:|--invitation/);
-      assert.equal(nodes['copy-installer-invitation'].hidden, false);
-      assert.ok(nodes['trial-installer-command'].textContent.includes('.\\127vaults-install.exe'));
-      assert.ok(nodes['trial-installer-command'].textContent.includes('./127vaults-install'));
-      vm.runInContext('token = undefined; showInstaller(record);', context);
-      assert.equal(nodes['copy-installer-invitation'].hidden, false);
-    } else assert.equal(nodes['trial-installer-command'].textContent, '');
+test('installer offers setup link controls only when a package is available', () => {
+  const renderer = source.slice(source.indexOf('function showInstaller'), source.indexOf('let setupLinkTimer'));
+  for (const [artifacts, available] of [[[ { product: 'installer' } ], true], [[{ product: 'server' }], false]]) {
+    const nodes = new Map();
+    const node = id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); };
+    let reads = 0;
+    vm.runInNewContext(renderer + '\nshowInstaller(record);', { $: node, record: { artifacts }, loadInstallerLink: () => { reads++; } });
+    assert.equal(node('trial-installer').hidden, !available);
+    assert.equal(reads, Number(available));
   }
 });
 
-test('the copy button hands off the full private URL only on request', async () => {
+test('copying a setup link uses the displayed value without generating another', async () => {
   const start = source.indexOf("$('copy-installer-invitation').addEventListener");
   const handler = source.slice(start, source.indexOf('function showLicense', start));
   let click;
-  const copied = [], notice = {};
-  const token = 'A'.repeat(43), requestId = 'a'.repeat(64);
-  const nodes = {
-    'copy-installer-invitation': { addEventListener: (_event, callback) => { click = callback; } },
-    'installer-invitation-status': notice,
-  };
-  const context = vm.createContext({
-    token, requestId, match: [null, requestId], location: { origin: 'https://manage.example' }, $: id => nodes[id],
-    navigator: { clipboard: { writeText: async value => { copied.push(value); } } },
-  });
-  vm.runInContext(handler, context);
-  assert.deepEqual(copied, []);
+  const copied = [], field = { value: new URL('/trial', 'https://manage.example').href };
+  const nodes = { 'copy-installer-invitation': { addEventListener: (_, callback) => { click = callback; } },
+    'installer-setup-value': field, 'installer-invitation-status': {} };
+  vm.runInNewContext(handler, { $: id => nodes[id], navigator: { clipboard: { writeText: async value => copied.push(value) } } });
   await click();
-  assert.deepEqual(copied, [`https://manage.example/trial.html#${requestId}.${token}`]);
-  assert.doesNotMatch(notice.textContent, /https:/);
-  const paidContext = vm.createContext({
-    token: undefined, requestId, $: id => nodes[id],
-    portalApi: async (path, value) => {
-      assert.equal(path, 'installer-link');
-      assert.equal(value.requestId, requestId);
-      return { link: 'https://manage.example/trial#fresh-setup-link' };
-    },
-    navigator: { clipboard: { writeText: async value => { copied.push(value); } } },
-  });
-  vm.runInContext(handler, paidContext);
   await click();
-  assert.equal(copied.at(-1), 'https://manage.example/trial#fresh-setup-link');
+  assert.deepEqual(copied, [field.value, field.value]);
 });
 
 test('opening another invitation in the same tab reloads its document rather than retaining old packages', () => {

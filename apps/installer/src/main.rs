@@ -24,6 +24,13 @@ use std::{
 };
 use vaults_installer::{Artifact, Invitation, Product, Result, select_artifact};
 
+#[derive(Clone, Copy, Eq, PartialEq, clap::ValueEnum)]
+enum LocalServerAction {
+    Setup,
+    Status,
+    Start,
+}
+
 #[derive(Parser)]
 #[allow(clippy::struct_excessive_bools)] // Independent command-line switches.
 #[command(
@@ -32,6 +39,9 @@ use vaults_installer::{Artifact, Invitation, Product, Result, select_artifact};
     about = "Install and upgrade your licensed 127Vaults apps"
 )]
 struct Args {
+    /// Manage an installed server locally without a Manage setup link.
+    #[arg(long, value_enum, conflicts_with_all = ["invitation", "from", "plan"])]
+    local_server: Option<LocalServerAction>,
     /// Review the local remaining-setup checklist without a setup link.
     #[arg(long)]
     review_setup: bool,
@@ -330,6 +340,44 @@ fn execute(mut args: Args) -> Result<()> {
     }
     cliclack::intro("127Vaults · Setup")?;
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if let Some(action) = args.local_server {
+        return manage_local_server(&mut args, action, interactive);
+    }
+    if interactive
+        && !args.yes
+        && !args.plan
+        && args.invitation.is_none()
+        && args.intent.is_none()
+        && args.components.is_empty()
+        && args.from.is_none()
+        && local_installer_root(&args)
+            .and_then(|root| State::load(&root))?
+            .records
+            .iter()
+            .any(|record| record.product == Product::Server && record.complete)
+        && cliclack::confirm("Manage the server already installed on this computer?")
+            .initial_value(true)
+            .interact()?
+    {
+        let action = cliclack::select("What would you like to do?")
+            .item(
+                LocalServerAction::Setup,
+                "Finish local setup",
+                "Configure admin access or generate a first-owner code",
+            )
+            .item(
+                LocalServerAction::Status,
+                "Check server status",
+                "Check the local server and license",
+            )
+            .item(
+                LocalServerAction::Start,
+                "Start server",
+                "Start the recorded server with its existing license",
+            )
+            .interact()?;
+        return manage_local_server(&mut args, action, interactive);
+    }
     if args.components.is_empty() {
         if args.yes || !interactive {
             return Err(
@@ -1326,6 +1374,66 @@ fn existing_identity_options(command: &mut Command, directory: &Path) -> Result<
         command.arg("--tailscale");
     }
     Ok(())
+}
+
+fn local_installer_root(args: &Args) -> Result<PathBuf> {
+    args.directory
+        .clone()
+        .or_else(|| dirs::data_local_dir().map(|path| path.join("127Vaults/installer")))
+        .ok_or_else(|| "Local installation directory unavailable".into())
+}
+
+fn manage_local_server(
+    args: &mut Args,
+    action: LocalServerAction,
+    interactive: bool,
+) -> Result<()> {
+    if matches!(action, LocalServerAction::Setup) && !interactive {
+        return Err("Local setup requires an interactive terminal".into());
+    }
+    let root = local_installer_root(args)?;
+    let path = root.join("installer.lock");
+    let mut lock = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|error| format!("Could not lock the existing installation: {error}"))?;
+    let _lock = Lock(path);
+    writeln!(lock, "{}", std::process::id())?;
+    let state = State::load(&root)?;
+    if state.pending_upgrade.is_some() {
+        return Err("An interrupted upgrade needs recovery before local server maintenance".into());
+    }
+    let record = state
+        .records
+        .iter()
+        .find(|record| record.product == Product::Server && record.complete)
+        .ok_or("No completed server installation was recorded here")?;
+    namespace::Namespace::current()?.validate_profile(&record.directory)?;
+    let engine = record
+        .engine
+        .as_deref()
+        .filter(|name| matches!(*name, "docker" | "podman"))
+        .ok_or("The recorded server has no supported container engine")?;
+    args.compose_provider.clone_from(&record.provider);
+    prerequisites::engine(engine, &mut args.compose_provider, &root, false)?;
+    let node = prerequisites::node(&root, false)?;
+    if matches!(action, LocalServerAction::Setup) {
+        return guide_server_owner(&root, &node, &record.directory, args, engine, true);
+    }
+    let mut command = Command::new(node);
+    command.current_dir(&record.directory).args([
+        "server.mjs",
+        "install",
+        if matches!(action, LocalServerAction::Start) {
+            "start"
+        } else {
+            "status"
+        },
+    ]);
+    add_options(&mut command, args, engine, false);
+    existing_identity_options(&mut command, &record.directory)?;
+    prerequisites::run(&mut command)
 }
 
 fn guide_server_owner(

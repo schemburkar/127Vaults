@@ -170,15 +170,27 @@ export async function handleCustomerPortal(request, env, store, now) {
     return json(200,await issueClientLink(store,row,env,now,{revoke:input.revoke===true}));
   }
   if (path === '/api/customer/installer-link' && request.method === 'POST') {
-    const input = await body(request, ['requestId']);
-    if (!idPattern.test(input.requestId ?? '')) reject(400, 'invalid_request');
+    const input = await body(request, ['requestId', 'read']);
+    if (!idPattern.test(input.requestId ?? '') || (input.read !== undefined && input.read !== true)) reject(400, 'invalid_request');
     const row = await store.get(input.requestId);
-    if (!await customerCanAccess(request, env, store, row, now)) reject(404, 'not_found');
-    if (row.trial.kind === 'personal-purchase' && !paidPersonalAccess(row.trial, now)) reject(403, 'payment_required');
-    if (!personalTrialAccess(row.trial, env, now)) reject(403, 'payment_required');
+    if (principal.installationOnly || !await customerCanAccess(request, env, store, row, now)) reject(404, 'not_found');
+    const entitled = (row.trial.kind !== 'personal-purchase' || paidPersonalAccess(row.trial, now))
+      && personalTrialAccess(row.trial, env, now);
+    const origin = env.CUSTOMER_ORIGIN ?? env.PUBLIC_INTAKE_ORIGIN;
+    const label = `customer-installer-link:${row.id}`;
+    const describe = (value, expiresAt, expired) => ({ link: `${origin}/trial?open=1#${row.id}.${value}`, expiresAt: new Date(expiresAt).toISOString(), expired });
+    if (input.read) {
+      const saved = row.trial.portalInstallerSealed;
+      if (!saved) return json(200, { link: null });
+      const value = await unseal(saved, await portalKey(env), label);
+      if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) throw Error('Invalid saved installer link');
+      return json(200, describe(value, row.trial.portalInstallerUntil, !entitled || !await customerInstallerGrant(row, value, now)));
+    }
+    if (!entitled) reject(403, 'payment_required');
     const value = token(), expiresAt = Math.min(now + 3600000, principal.kind === 'invitation' ? principal.sessionExpiresAt : Infinity);
-    await store.save(row, { ...row.trial, portalInstallerHash: await hash(value), portalInstallerUntil: expiresAt, portalInstallerParent: row.trial.tokenHash });
-    return json(200, { link: `${env.CUSTOMER_ORIGIN ?? env.PUBLIC_INTAKE_ORIGIN}/trial?open=1#${row.id}.${value}`, expiresAt: new Date(expiresAt).toISOString() });
+    const portalInstallerSealed = await seal(value, await portalKey(env), label);
+    await store.save(row, { ...row.trial, portalInstallerSealed, portalInstallerHash: await hash(value), portalInstallerUntil: expiresAt, portalInstallerParent: row.trial.tokenHash });
+    return json(200, describe(value, expiresAt, false));
   }
   if (path === '/api/customer/me' && request.method === 'GET') {
     const rows = await store.list();

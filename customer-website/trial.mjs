@@ -35,29 +35,45 @@ function showInstaller(record) {
   $('trial-manual').open = !available;
   if (!available) return;
   $('trial-installer-command').textContent = '# Windows (PowerShell)\n.\\127vaults-install.exe\n\n# Linux\n./127vaults-install';
-  $('copy-installer-invitation').hidden = false;
+  void loadInstallerLink();
   $('trial-installer-command-help').textContent = 'Copy your setup link below, run the installer from the extracted folder, and paste the link when prompted. The link gives the installer access to your authorized downloads and license setup.';
 }
-$('copy-installer-invitation').addEventListener('click', async () => {
-  if (!requestId) return;
-  const notice = $('installer-invitation-status');
-  let link;
+let setupLinkTimer;
+function showSetupLink(result) {
+  const expired = result.expired || (result.expiresAt && Date.parse(result.expiresAt) <= Date.now());
+  $('installer-setup-value').value = result.link ?? '';
+  $('installer-setup-fallback').hidden = !result.link;
+  $('copy-installer-invitation').hidden = !result.link || Boolean(expired);
+  const button = $('generate-installer-link');
+  button.hidden = Boolean(result.link && !expired);
+  button.textContent = result.link ? 'Generate new setup link' : 'Generate setup link';
+  $('installer-invitation-status').textContent = expired ? 'Setup link expired or no longer valid.'
+    : result.expiresAt ? 'Expires at ' + new Date(result.expiresAt).toLocaleString() + '.' : '';
+  clearTimeout(setupLinkTimer);
+  if (result.expiresAt && !expired) setupLinkTimer = setTimeout(() => showSetupLink(result), Date.parse(result.expiresAt) - Date.now() + 1);
+}
+async function loadInstallerLink(generate = false) {
+  const button = $('generate-installer-link');
+  button.disabled = true;
   try {
-    if (token) link = `${location.origin}/trial.html#${requestId}.${token}`;
-    else {
-      const result = await portalApi('installer-link', { requestId });
-      link = result.link;
-    }
-    await navigator.clipboard.writeText(link);
-    notice.textContent = 'Setup link copied. Paste it into the installer. Keep this link private.';
+    showSetupLink(await portalApi('installer-link', generate ? { requestId } : { requestId, read: true }));
+  } catch (error) {
+    $('installer-invitation-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+$('generate-installer-link').addEventListener('click', () => loadInstallerLink(true));
+$('copy-installer-invitation').addEventListener('click', async () => {
+  const field = $('installer-setup-value');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    $('installer-invitation-status').textContent = 'Setup link copied. Keep it private.';
   } catch {
-    if (link) {
-      $('installer-setup-fallback').hidden = false;
-      $('installer-setup-value').value = link;
-      notice.textContent = 'Copy the setup link from the field above and paste it into the installer. Keep it private.';
-    } else notice.textContent = 'Could not create a setup link. Sign in to Manage and open Downloads and license again.';
+    field.select();
   }
 });
+
 function showLicense(record) {
   showInstaller(record);
   if (record.billingAvailable) {

@@ -10,6 +10,10 @@ built development desktop app to the resulting server.
 
 Sign in to Manage, open **Downloads and license** for your paid order or approved trial, download the Windows x64 or Linux x64 installer, verify its SHA-256, and extract it. Choose **Copy setup link**, then run the installer and paste the link into its hidden prompt. Paid customers generate their own setup link after payment confirmation. Each link is private.
 
+In Manage, generate a setup link once, then copy the displayed link. The same link stays visible across signed-in devices, including after expiry. Generate a replacement only when needed.
+
+After installing a server, reopen the installer and choose **Manage the server already installed on this computer**. **Finish local setup** configures local administration or generates a first-owner code while enrollment is open. Status and startup are also available. These actions use the recorded server and existing license without a Manage link. Use a Manage link for authorized package downloads or license activation.
+
 For automation, use `VAULTS_INSTALL_SETUP_LINK` in the process environment or `--setup-link`. The older `VAULTS_INSTALL_INVITATION` environment variable and `--invitation` option remain accepted. The installer keeps the link credential in memory and sends it only as an authorization header.
 
 ```powershell
