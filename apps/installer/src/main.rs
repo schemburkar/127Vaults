@@ -30,6 +30,8 @@ enum LocalServerAction {
     Status,
     Start,
     Tailscale,
+    HomeNetwork,
+    ThisComputer,
 }
 
 #[derive(Parser)]
@@ -1422,7 +1424,24 @@ fn manage_local_server(
     args.compose_provider.clone_from(&record.provider);
     prerequisites::engine(engine, &mut args.compose_provider, &root, false)?;
     let node = prerequisites::node(&root, false)?;
-    if matches!(action, LocalServerAction::Tailscale) {
+    let migration_mode = match action {
+        LocalServerAction::Tailscale => Some("tailscale"),
+        LocalServerAction::HomeNetwork => Some("private-lan"),
+        LocalServerAction::ThisComputer => Some("loopback"),
+        _ => None,
+    };
+    if let Some(mode) = migration_mode {
+        let endpoint = match (action, args.endpoint.as_deref()) {
+            (LocalServerAction::HomeNetwork, Some(value)) => value,
+            (LocalServerAction::HomeNetwork, None) => {
+                return Err(
+                    "Home network requires --endpoint with this computer's private IPv4 address"
+                        .into(),
+                );
+            }
+            (_, Some(_)) => return Err("--endpoint is only used for home-network migration".into()),
+            _ => "",
+        };
         let mut command = Command::new(node);
         command.current_dir(&record.directory).args([
             "--input-type=module",
@@ -1430,6 +1449,8 @@ fn manage_local_server(
             include_str!("tailscale-migration.mjs"),
             "--",
             engine,
+            mode,
+            endpoint,
         ]);
         if let Some(provider) = &record.provider {
             command.arg(provider);
