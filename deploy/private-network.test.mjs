@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tailscaleSelf, enableTailnetForward, tailscaleProgram, discoverTailscaleIdentity, verifyHostnameAddress, checkPublication } from './private-network.mjs';
+import { tailscaleSelf, inspectTailnetForward, enableTailnetForward, tailscaleProgram, discoverTailscaleIdentity, verifyHostnameAddress, checkPublication } from './private-network.mjs';
 import { createServer } from 'node:net';
 
 test('MagicDNS discovery returns the full node name and keeps the verified address', async () => {
@@ -26,6 +26,17 @@ test('occupied publication port fails before any identity can be created', async
 });
 
 const self = JSON.stringify({BackendState:'Running',Self:{Online:true,TailscaleIPs:['100.64.0.10','fd7a:115c:a1e0::1']}});
+test('tailnet preflight reports route ownership using read-only commands', async () => {
+  for (const alreadyConfigured of [false, true]) {
+    const results = [self, JSON.stringify(alreadyConfigured ? {TCP:{12780:{TCPForward:'127.0.0.1:12780'}}} : {})];
+    const calls = [];
+    assert.deepEqual(await inspectTailnetForward('100.64.0.10', async (_program, args) => {
+      calls.push(args);
+      return {stdout:results.shift()};
+    }), {destination:'127.0.0.1:12780', alreadyConfigured});
+    assert.deepEqual(calls, [['status','--json'], ['serve','status','--json']]);
+  }
+});
 test('Tailscale discovery uses the online native node identity, never a visitor-supplied address', () => {
   assert.equal(tailscaleSelf(self),'100.64.0.10');
   for (const source of ['{}','{',JSON.stringify({BackendState:'Stopped',Self:{Online:true,TailscaleIPs:['100.64.0.10']}}),

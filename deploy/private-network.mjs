@@ -47,7 +47,7 @@ export async function discoverTailscaleIdentity(run = execute) {
   const hostname = JSON.parse(stdout).Self?.DNSName?.replace(/\.$/, '').toLowerCase();
   return { address, hostname: validServerHostname(hostname) && hostname.endsWith('.ts.net') ? hostname : null };
 }
-export async function enableTailnetForward(endpoint, run = execute) {
+export async function inspectTailnetForward(endpoint, run = execute) {
   if (!tailscaleIPv4(endpoint) || await discoverTailscale(run) !== endpoint) throw Error('Tailscale identity differs from the configured installation.');
   // Refuse to replace an operator's other routes, or to share a node configured
   // for public Funnel. Never run reset, funnel, or change tailnet policy.
@@ -56,7 +56,11 @@ export async function enableTailnetForward(endpoint, run = execute) {
   if (Object.values(status.AllowFunnel ?? {}).some(Boolean)) throw Error('Public Funnel is enabled on this device; private setup refused.');
   const existing = status.TCP?.['12780'];
   if (existing && (existing.TCPForward !== '127.0.0.1:12780' || existing.TerminateTLS || existing.HTTPS)) throw Error('Tailscale port 12780 is already used by another route.');
-  await run(tailscaleProgram(), ['serve', '--bg', '--tcp=12780', 'tcp://127.0.0.1:12780'], { windowsHide: true, timeout: 15000, maxBuffer: 1048576 });
+  return { destination: '127.0.0.1:12780', alreadyConfigured: Boolean(existing) };
+}
+export async function enableTailnetForward(endpoint, run = execute) {
+  const { destination } = await inspectTailnetForward(endpoint, run);
+  await run(tailscaleProgram(), ['serve', '--bg', '--tcp=12780', `tcp://${destination}`], { windowsHide: true, timeout: 15000, maxBuffer: 1048576 });
   const { stdout: after } = await run(tailscaleProgram(), ['serve', 'status', '--json'], { windowsHide: true, timeout: 10000, maxBuffer: 1048576 });
   const configured = JSON.parse(after);
   const route = configured.TCP?.['12780'];
