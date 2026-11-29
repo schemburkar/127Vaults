@@ -652,6 +652,11 @@ fn dispatch(
 }
 
 fn read_agent_request(stream: &TcpStream) -> Result<Request, String> {
+    // Accepted sockets can inherit the listener's nonblocking mode on macOS.
+    // Request reads must wait for data within the deadline below.
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| "local agent failed")?;
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .map_err(|_| "local agent failed")?;
@@ -980,11 +985,13 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
+        let capability = uuid::Uuid::new_v4().to_string();
+        let worker_capability = capability.clone();
         let worker = std::thread::spawn(move || {
             super::serve_loop(
                 session,
                 listener,
-                "fixture-capability",
+                &worker_capability,
                 true,
                 std::time::Duration::from_secs(30),
                 None,
@@ -994,6 +1001,12 @@ mod tests {
             use std::io::{BufRead, Read, Write};
             let mut stream = std::net::TcpStream::connect(address).unwrap();
             stream.set_nodelay(true).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            // Let the agent accept before any bytes arrive. This exercises
+            // inherited nonblocking sockets instead of relying on a fast write.
+            std::thread::sleep(std::time::Duration::from_millis(50));
             // Match call(): serialize first and send one buffered line. Display
             // formatting otherwise performs many tiny writes against the
             // agent's three-second request deadline on Windows.
@@ -1013,7 +1026,7 @@ mod tests {
             "{\"ok\":false,\"value\":\"local agent authorization failed\"}\n"
         );
         assert_eq!(
-            send("fixture-capability"),
+            send(&capability),
             "{\"ok\":true,\"value\":{\"loggedOut\":true}}\n"
         );
         assert!(worker.join().unwrap().is_ok());
