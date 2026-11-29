@@ -613,7 +613,7 @@ pub fn run() -> Result<(), String> {
 mod tests {
     #[test]
     fn invalid_connector_pointer_never_falls_back_to_another_profile() {
-        let root = std::env::temp_dir().join(format!(
+        let root = crate::test_support::temp_dir().join(format!(
             "127v-connector-pointer-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4()

@@ -4063,7 +4063,8 @@ mod tests {
 
     #[test]
     fn removal_journal_preserves_exact_retry_request() {
-        let dir = std::env::temp_dir().join(format!("127vaults-removal-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_support::temp_dir()
+            .join(format!("127vaults-removal-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let journal = VaultRemovalJournal {
             source_vault_id: uuid::Uuid::new_v4().to_string(),
@@ -4269,8 +4270,8 @@ mod tests {
 
     #[test]
     fn tenant_binding_is_create_only_and_rejects_profile_retargeting() {
-        let dir =
-            std::env::temp_dir().join(format!("127vaults-tenant-binding-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_support::temp_dir()
+            .join(format!("127vaults-tenant-binding-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let binding = TenantBinding {
             version: 1,

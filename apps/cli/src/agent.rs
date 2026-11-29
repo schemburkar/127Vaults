@@ -1150,7 +1150,8 @@ mod tests {
 
     #[test]
     fn adopted_profiles_have_independent_capabilities_and_aliases_share_their_identity() {
-        let root = std::env::temp_dir().join(format!("127vaults-agent-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_support::temp_dir()
+            .join(format!("127vaults-agent-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let first = root.join("cli");
         let second = root.join("desktop");

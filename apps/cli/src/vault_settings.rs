@@ -275,8 +275,8 @@ mod tests {
         let mut data = SettingsData::empty();
         data.names.insert(id, "Banking".to_owned());
         let envelope = encrypt(&core, root, &data).unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("127vaults-settings-test-{}", uuid::Uuid::new_v4()));
+        let directory = crate::test_support::temp_dir()
+            .join(format!("127vaults-settings-test-{}", uuid::Uuid::new_v4()));
         let store = SettingsStore::new(&directory);
         let record = SettingsRecord {
             version: 1,

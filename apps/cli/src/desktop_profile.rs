@@ -38,20 +38,26 @@ mod tests {
 
     #[test]
     fn explicit_profile_does_not_fall_back_to_another_user_profile() {
-        let explicit = std::env::temp_dir().join("127vaults-fixture-profile");
+        let explicit = crate::test_support::temp_dir().join("127vaults-fixture-profile");
         assert_eq!(
             resolve_profile(Some(explicit.clone().into_os_string()), None).unwrap(),
             explicit
         );
         assert!(
-            resolve_profile(Some("relative-profile".into()), Some(std::env::temp_dir())).is_err()
+            resolve_profile(
+                Some("relative-profile".into()),
+                Some(crate::test_support::temp_dir())
+            )
+            .is_err()
         );
-        assert!(resolve_profile(Some(OsString::new()), Some(std::env::temp_dir())).is_err());
+        assert!(
+            resolve_profile(Some(OsString::new()), Some(crate::test_support::temp_dir())).is_err()
+        );
     }
 
     #[test]
     fn default_profile_remains_in_the_os_configuration_directory() {
-        let root = std::env::temp_dir();
+        let root = crate::test_support::temp_dir();
         assert_eq!(
             resolve_profile(None, Some(root.clone())).unwrap(),
             root.join("127Vaults")

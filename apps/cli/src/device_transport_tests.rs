@@ -837,8 +837,8 @@ pub(crate) fn session(origin: &str) -> Session {
         .unwrap()
         .handle
         .unwrap();
-    let directory =
-        std::env::temp_dir().join(format!("127vaults-device-test-{}", uuid::Uuid::new_v4()));
+    let directory = crate::test_support::temp_dir()
+        .join(format!("127vaults-device-test-{}", uuid::Uuid::new_v4()));
     let session = Session {
         client: Client::builder()
             .timeout(Duration::from_secs(10))

@@ -2619,10 +2619,13 @@ pub fn run(cli: Cli) -> Result<String, String> {
 }
 
 #[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn namespace_commands_reject_an_explicit_foreign_profile() {
-        let directory = std::env::temp_dir().join(format!(
+        let directory = crate::test_support::temp_dir().join(format!(
             "vaults-command-namespace-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -2913,7 +2916,7 @@ mod tests {
     }
     #[test]
     fn status_is_redacted() {
-        let profile = std::env::temp_dir().join("127vaults-status-unit-profile");
+        let profile = crate::test_support::temp_dir().join("127vaults-status-unit-profile");
         let output = run(Cli::parse_from([
             "127vaults",
             "status",
@@ -2928,7 +2931,8 @@ mod tests {
 
     #[test]
     fn trust_files_are_create_only_and_idempotent() {
-        let root = std::env::temp_dir().join(format!("127vaults-cli-test-{}", std::process::id()));
+        let root = crate::test_support::temp_dir()
+            .join(format!("127vaults-cli-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         let path = root.join("trust.conf");
@@ -2941,8 +2945,8 @@ mod tests {
 
     #[test]
     fn reads_trust_and_device_profiles_from_their_own_files() {
-        let root =
-            std::env::temp_dir().join(format!("127vaults-cli-profile-test-{}", std::process::id()));
+        let root = crate::test_support::temp_dir()
+            .join(format!("127vaults-cli-profile-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         fs::write(root.join("trust.conf"), "server_id=installation\n").unwrap();

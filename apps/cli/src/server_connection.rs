@@ -187,8 +187,8 @@ mod tests {
     }
     #[test]
     fn invalid_certificate_never_persists_a_trust_profile() {
-        let config =
-            std::env::temp_dir().join(format!("127v-connection-test-{}", uuid::Uuid::new_v4()));
+        let config = crate::test_support::temp_dir()
+            .join(format!("127v-connection-test-{}", uuid::Uuid::new_v4()));
         assert!(
             ServerConnection::parse(&file().to_string())
                 .unwrap()

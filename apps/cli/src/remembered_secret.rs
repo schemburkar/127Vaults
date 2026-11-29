@@ -118,8 +118,8 @@ mod tests {
     #[test]
     #[ignore = "uses a disposable entry in the real OS credential store"]
     fn os_store_remember_expire_and_forget_never_creates_a_secret_file() {
-        let directory =
-            std::env::temp_dir().join(format!("127v-secret-cache-{}", uuid::Uuid::new_v4()));
+        let directory = crate::test_support::temp_dir()
+            .join(format!("127v-secret-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         std::fs::write(
             directory.join("trust.conf"),

@@ -303,8 +303,8 @@ mod tests {
     use super::*;
 
     fn temporary_store() -> (PathBuf, ReplicaStore) {
-        let root =
-            std::env::temp_dir().join(format!("127vaults-replica-test-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_support::temp_dir()
+            .join(format!("127vaults-replica-test-{}", uuid::Uuid::new_v4()));
         (root.clone(), ReplicaStore::new(&root))
     }
 
