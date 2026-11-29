@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.1.25",
+    "date": "2026-11-29",
+    "summary": "Mac packages in Manage and Admin downloads.",
+    "changes": [
+      "Include experimental Intel Mac Desktop and meta-installer packages in the same protected catalogue used by Manage and Admin.",
+      "Let the Mac meta-installer select and open the Desktop ZIP package.",
+      "Move Mac installation and approval instructions into the setup guide and shorten GitHub release notes."
+    ]
+  },
+  {
     "version": "0.1.24",
     "date": "2026-11-29",
     "summary": "More server access options and experimental Intel Mac packages.",

@@ -25,7 +25,9 @@ export async function verifyEmbeddedAgreements(directories, settings, run = exec
           actual = await run('wsl.exe', ['-d', settings.wslDistro, ...(settings.wslUser ? ['-u', settings.wslUser] : []), '--exec', 'python3', '-c', python, linuxPath, agreement], { capture: true, quiet: true });
         } else {
           const stem = manifest.product === 'extension' ? '127vaults-extension' : basename(asset.name).replace(/\.(?:zip|tar\.gz)$/, '');
-          actual = await run('tar', ['-xOf', archive, `${stem}/${agreement}`], { capture: true, quiet: true });
+          const member = manifest.product === 'desktop' && manifest.platform === 'macos-x64'
+            ? `127Vaults Desktop.app/Contents/Resources/${agreement}` : `${stem}/${agreement}`;
+          actual = await run('tar', ['-xOf', archive, member], { capture: true, quiet: true });
         }
         // execute() trims terminal output; preserve content and normalize platform line endings.
         assert.equal(text(actual).trim(), text(expected).trim(), `Embedded agreement differs: ${asset.name}/${agreement}`);

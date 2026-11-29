@@ -9,6 +9,7 @@ import { verifyRelease } from './verify-release.mjs';
 import { verifyEmbeddedAgreements, verifyLiveDelivery } from './verify-set.mjs';
 import { checkLocalCatalogue } from '../cloudflare/artifacts.mjs';
 import { catalogueIdentity } from '../../apps/public-intake/cloudflare/catalogue.mjs';
+import { experimentalMacAssets } from './github.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const revision = 'a'.repeat(40);
@@ -25,7 +26,10 @@ async function fixture(t) {
   async function release(directory, product, platform, version) {
     await mkdir(directory, { recursive: true });
     const extension = { server: 'tar.gz', extension: 'zip', cli: 'zip', desktop: 'exe', installer: 'zip' }[product];
-    const name = `127vaults-${product}-${version}-${platform}.${extension}`;
+    const name = platform === 'macos-x64' ? product === 'desktop'
+      ? `127vaults-desktop-${version}-macos-x64-experimental.zip`
+      : `127vaults-installer-${version}-macos-x64.tar.gz`
+      : `127vaults-${product}-${version}-${platform}.${extension}`;
     const files = [];
     for (const [file, bytes] of [[name, Buffer.from(name)], ['LICENSE.md', Buffer.from('Source terms\n')], ['COMMERCIAL-LICENSE.md', Buffer.from('Commercial terms\n')]]) {
       await writeFile(join(directory, file), bytes); files.push({ name: file, sizeBytes: bytes.length, sha256: sha(bytes) });
@@ -33,6 +37,7 @@ async function fixture(t) {
     await writeFile(join(directory, 'SHA256SUMS'), files.map(f => `${f.sha256}  ${f.name}\n`).join(''));
     await save(join(directory, 'release.json'), { schemaVersion: 1, status: 'complete', channel: 'private-test', signed: false,
       product, platform, packageVersion: version, sourceRevision: revision, requestedSourceRevision: revision,
+      ...(platform === 'macos-x64' ? { experimentalMac: true } : {}),
       inputFingerprint: 'b'.repeat(64), files, ...(product === 'server' ? { issuerPublicKeys: issuer } : {}) });
   }
   async function catalogue({ releaseDirectories }) {
@@ -55,16 +60,20 @@ async function fixture(t) {
   await save(active.catalogueFile, baseline); await mkdir(active.stateDirectory); await save(join(active.stateDirectory, 'state.json'), { databaseId: 'fixture' });
   await mkdir(active.secretsDirectory); await writeFile(join(active.secretsDirectory, 'r2-upload.json'), JSON.stringify({ R2_ACCESS_KEY_ID: 'fixture-access', R2_SECRET_ACCESS_KEY: 'fixture-secret' }));
   const settings = { cacheRoot: join(root, 'cache'), outputRoot: join(root, 'output'), versions: {},
+    macPackages: join(root, 'mac-packages'),
     composeProvider: join(root, 'compose.exe'), sevenZip: join(root, '7z.exe'), port: 12935,
     deploymentConfig: join(root, 'config.json'), pointer: join(root, 'latest.json') };
   await writeFile(settings.composeProvider, ''); await writeFile(settings.sevenZip, ''); await save(settings.deploymentConfig, active);
+  for (const product of ['desktop', 'installer']) {
+    await release(join(settings.macPackages, product, '0.1.3', 'macos-x64'), product, 'macos-x64', '0.1.3');
+  }
   const deps = { hostPlatform: 'win32', git: async (_repo, args) => args[0] === 'rev-parse' ? revision : '',
-    createPlan: async () => ({ packageVersion: '0.1.0' }), checkLocalCatalogue, verifyRelease, catalogueIdentity,
+    createPlan: async () => ({ packageVersion: '0.1.0' }), checkLocalCatalogue, verifyRelease, catalogueIdentity, experimentalMacAssets,
     protectedDirectory: directory => mkdir(directory, { recursive: true }),
     loadSecrets: async () => ({ OPERATOR_TOKEN: 'private-token' }), auditPublication: async () => calls.push('audit'),
     prepareTrialCatalogue: catalogue,
     runRelease: async r => { calls.push(`build:${r.product}/${r.platform}`); await release(join(r.outputRoot, r.product, r.version, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform), r.product, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform, r.version); },
-    verifyEmbeddedAgreements: async dirs => { assert.equal(dirs.length, 8); calls.push('embedded'); },
+    verifyEmbeddedAgreements: async dirs => { assert.equal(dirs.length, 10); calls.push('embedded'); },
     execute: async (command, args) => {
       if (command === 'podman' && args[0] === 'machine') return JSON.stringify([{ ConnectionInfo: { PodmanPipe: { Path: '\\\\.\\pipe\\fixture' } } }]);
       if (args[0]?.endsWith('server-release-smoke.mjs')) {
@@ -84,7 +93,7 @@ async function fixture(t) {
 test('set preview coordinates versions without creating outputs or publishing', async t => {
   const f = await fixture(t); const p = await buildSet({ ...f.request, plan: true }, f.settings, f.active, f.deps);
   assert.deepEqual(new Set(Object.values(p.versions)), new Set(['0.1.3']));
-  assert.equal(p.releaseDirectories.length, 8); assert.ok(p.releaseDirectories.every(dir => dir.includes(join('0.1.3', '')))); assert.equal(await present(p.directory), false); assert.deepEqual(f.calls, []);
+  assert.equal(p.releaseDirectories.length, 10); assert.ok(p.releaseDirectories.every(dir => dir.includes(join('0.1.3', '')))); assert.equal(await present(p.directory), false); assert.deepEqual(f.calls, []);
   assert.throws(() => nextPatch('0.1.2.3'), /explicit/);
 });
 
@@ -97,6 +106,34 @@ test('failed build leaves no ready pointer and resume preserves completed packag
   const record = await buildSet(f.request, f.settings, f.active, f.deps);
   assert.equal(record.status, 'tested'); assert.equal(f.calls.filter(x => x.startsWith('build:')).length - before, 5);
   assert.equal(f.calls.includes('upload'), false); assert.ok(f.calls.indexOf('embedded') < f.calls.indexOf('acceptance'));
+});
+
+test('Mac packages join the protected catalogue and missing or mismatched packages stop before builds', async t => {
+  const f = await fixture(t);
+  await assert.rejects(buildSet(f.request, { ...f.settings, macPackages: null }, f.active, f.deps), /Supply verified Intel Mac/);
+  assert.deepEqual(f.calls, []);
+  const manifest = join(f.settings.macPackages, 'desktop/0.1.3/macos-x64/release.json');
+  const original = await json(manifest);
+  await save(manifest, { ...original, sourceRevision: 'b'.repeat(40) });
+  await assert.rejects(buildSet(f.request, f.settings, f.active, f.deps), /version\/source/);
+  assert.deepEqual(f.calls, []);
+  await save(manifest, original);
+  const record = await buildSet(f.request, f.settings, f.active, f.deps);
+  const catalogue = await json(record.catalogueFile);
+  for (const product of ['desktop', 'installer']) {
+    assert.ok(catalogue.artifacts.some(asset => asset.product === product && asset.platform === 'macos-x64' && !asset.supporting));
+  }
+  assert.ok(!f.calls.some(call => call.endsWith('/macos-x64')));
+});
+
+test('embedded Mac app agreements are read from the signed app resources', async t => {
+  const f = await fixture(t), directory = join(f.settings.macPackages, 'desktop/0.1.3/macos-x64');
+  const members = [];
+  await verifyEmbeddedAgreements([directory], {}, async (_program, args) => {
+    members.push(args[2]);
+    return args[2].endsWith('/COMMERCIAL-LICENSE.md') ? 'Commercial terms' : 'Source terms';
+  });
+  assert.deepEqual(members, ['127Vaults Desktop.app/Contents/Resources/LICENSE.md', '127Vaults Desktop.app/Contents/Resources/COMMERCIAL-LICENSE.md']);
 });
 
 test('publish activates once after verification and updates local default only after live checks', async t => {

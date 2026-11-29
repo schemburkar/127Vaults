@@ -31,6 +31,7 @@ if (Test-Path -LiteralPath $requestPath) {
     }
     if(-not $settings.deploymentConfig){$settings.deploymentConfig=Join-Path $originalDirectory 'config.json'}
     $settings.outputRoot=Join-Path $runRoot 'packages'; $settings.version=$Version
+    if($MacPackages){$settings.macPackages=[IO.Path]::GetFullPath($MacPackages)}
     $settings | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     $request | ConvertTo-Json | Set-Content -LiteralPath $requestPath -Encoding utf8NoBOM
 }
@@ -66,7 +67,7 @@ try {
             Invoke-ReleaseStep 'Coordinated build and upgrade gates' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label)
         }
         $build=Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
-        if($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 8 -or @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count){throw 'Tested packages do not match the dispatched source and coordinated version.'}
+        if($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 10 -or @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count){throw 'Tested packages do not match the dispatched source and coordinated version.'}
         Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
         $publicationAction='publish'
         $statePath=Join-Path $setRoot 'cloudflare/state.json'

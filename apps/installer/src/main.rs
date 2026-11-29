@@ -837,9 +837,10 @@ fn execute(mut args: Args) -> Result<()> {
             api.download(&asset, &download)?;
             spinner.stop("SHA-256 and size verified");
             let extracted = work.join("app");
-            if asset.filename.ends_with(".zip")
-                || asset.filename.ends_with(".tar.gz")
-                || asset.filename.ends_with(".tar")
+            if product != Product::Desktop
+                && (asset.filename.ends_with(".zip")
+                    || asset.filename.ends_with(".tar.gz")
+                    || asset.filename.ends_with(".tar"))
             {
                 archive::extract(&download, &extracted, false)?;
                 archive::find(
@@ -980,7 +981,7 @@ fn execute(mut args: Args) -> Result<()> {
                     "Desktop package: {}{}",
                     package.display(),
                     if cfg!(target_os = "macos") {
-                        ". Finish dragging the app into Applications."
+                        ". Extract the app if needed, move it into Applications, and launch it."
                     } else {
                         ""
                     }

@@ -1,4 +1,4 @@
-# Build a complete Windows/Linux installer set, then publish it explicitly.
+# Build Windows/Linux packages and import verified Intel Mac packages into one release.
 [CmdletBinding()]
 param(
     [Parameter(Position=0)][ValidateSet('build','publish','verify')][string]$Action = 'build',

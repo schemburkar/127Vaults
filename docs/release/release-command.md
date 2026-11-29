@@ -69,19 +69,24 @@ installer assets and synchronized main before completing. See
 The workflow first builds experimental Intel Mac Desktop and meta-installer
 packages on `macos-15-intel`, using the same source and coordinated version.
 The workstation verifies their source manifests and archive hashes before
-publication and attaches both archives and their checksum list to GitHub.
+importing them into the coordinated ten-package set and private R2 catalogue.
+Both archives and their checksum list are also attached to GitHub.
 These builds use production profiles. Desktop is ad-hoc signed and requires
 manual macOS approval, with installation guidance in the versioned notes.
-The Mac Desktop archive is downloaded separately from GitHub for this release.
-The existing protected catalogue and its coordinated Windows/Linux package
-set retain their normal build and acceptance gates. Publication also requires
+Manage and Admin list the Mac packages from the same protected catalogue.
+The coordinated package set uses the normal build and acceptance gates. Publication also requires
 successful CodeQL analyses for all four configured languages at the exact
 source commit and no unresolved open findings. The workflow retains that
 review receipt before deploying.
 
 ## Complete installer set and Cloudflare publication
 
-From the Windows build host, use these two commands:
+The Actions workflow supplies the verified Intel Mac packages automatically.
+For a local coordinated build, first build both Mac packages from the same
+commit and version using `scripts/release/experimental-mac.mjs` on an Intel Mac.
+Set `macPackages` in the private release-set configuration to the transferred
+output root containing `desktop/VERSION/macos-x64` and
+`installer/VERSION/macos-x64`. Then use these commands on the Windows build host:
 
 ```powershell
 .\release-set.ps1 build
@@ -90,7 +95,8 @@ From the Windows build host, use these two commands:
 
 `build` pins committed HEAD and selects one coordinated version above every
 component in the active private catalogue (including the installer), and prepares server/web/admin, Windows/Linux desktop,
-Windows/Linux CLI and the Chromium extension. It runs the existing product gates,
+Windows/Linux CLI and the Chromium extension, and imports the verified Intel
+Mac Desktop and installer packages. It runs the existing product gates,
 website/Cloudflare tests, checks the adopted agreements inside every package, and
 rehearses an isolated server upgrade from the active package plus backup/restore
 and signed-license preservation. Existing installations are left running. A set

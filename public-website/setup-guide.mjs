@@ -1,5 +1,8 @@
 export const stages = ['prerequisites', 'packages', 'server', 'license', 'owner', 'clients', 'verify'];
 const storageKey = '127vaults.setup-checklist.v1';
+export function stepForAnchor(document, anchor) {
+  return stages.indexOf(document.getElementById(anchor)?.closest('[data-setup-step]')?.dataset.setupStep ?? anchor);
+}
 export function readProgress(source) {
   try {
     const value = JSON.parse(source);
@@ -60,7 +63,8 @@ export function mountChecklist(document, storage) {
   root.querySelector('#setup-reset').addEventListener('click', () => {
     progress = readProgress(null); root.querySelector('#setup-finished').hidden = true; save(); render(true);
   });
-  const initial = stages.indexOf(document.defaultView?.location.hash.slice(1));
+  const anchor = document.defaultView?.location.hash.slice(1);
+  const initial = stepForAnchor(document, anchor);
   if (initial >= 0) progress.step = initial;
   render();
 }

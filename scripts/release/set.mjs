@@ -1,5 +1,5 @@
-// Complete release sets. Build locally, then explicitly publish one verified catalogue.
-import { access, copyFile, readFile, readdir } from 'node:fs/promises';
+// Coordinated Windows/Linux builds plus verified Mac imports, in one catalogue.
+import { access, copyFile, cp, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,11 @@ import { checkLocalCatalogue, r2Client } from '../cloudflare/artifacts.mjs';
 import { auditPublication } from '../cloudflare/publication.mjs';
 import { catalogueIdentity, serverMajor } from '../../apps/public-intake/cloudflare/catalogue.mjs';
 import { verifyEmbeddedAgreements, verifyLiveDelivery } from './verify-set.mjs';
+import { experimentalMacAssets } from './github.mjs';
 
 const exists = async path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
-const components = [['extension', 'chromium'], ['desktop', 'windows'], ['desktop', 'linux'], ['cli', 'windows'], ['cli', 'linux'], ['server', 'linux-amd64'], ['installer', 'windows'], ['installer', 'linux']];
+const components = [['extension', 'chromium'], ['desktop', 'windows'], ['desktop', 'linux'], ['cli', 'windows'], ['cli', 'linux'], ['server', 'linux-amd64'], ['installer', 'windows'], ['installer', 'linux'], ['desktop', 'macos-x64'], ['installer', 'macos-x64']];
 const products = ['extension', 'desktop', 'cli', 'server', 'installer'];
 function setLabel(value) {
   labelValue(value);
@@ -66,7 +67,7 @@ export function retainPreviousMajors(catalogue, baseline, state) {
 export async function settingsFor(request) {
   const file = resolve(request.config || join(repository, '.cloudflare-deploy/release-set.json'));
   const value = await exists(file) ? await json(file) : {};
-  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile'];
+  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile', 'macPackages'];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw Error('Unknown release-set configuration field.');
   const path = (name, fallback) => resolve(dirname(file), value[name] || fallback);
   const settings = { deploymentConfig: path('deploymentConfig', 'config.json'),
@@ -78,6 +79,7 @@ export async function settingsFor(request) {
     sevenZip: path('sevenZip', join(process.env.ProgramFiles || 'C:/Program Files', '7-Zip/7z.exe')),
     port: value.port ?? 12935, version: value.version, versions: value.versions || {},
     r2CredentialsFile: value.r2CredentialsFile ? path('r2CredentialsFile') : null,
+    macPackages: value.macPackages ? path('macPackages') : null,
     pointer: join(dirname(file), 'latest-release-set.json') };
   outside(repository, settings.outputRoot, 'OutputRoot'); outside(repository, settings.cacheRoot, 'CacheRoot');
   if (!Number.isInteger(settings.port) || settings.port < 1025 || settings.port > 65535) throw Error('Invalid fixture port.');
@@ -87,7 +89,7 @@ export async function settingsFor(request) {
 
 const defaults = { runRelease, verifyRelease, prepareTrialCatalogue, verifyEmbeddedAgreements, verifyLiveDelivery,
   checkLocalCatalogue, loadSecrets, auditPublication, cloudflare, execute, protectedDirectory, createPlan,
-  git, catalogueIdentity, hostPlatform: process.platform };
+  git, catalogueIdentity, experimentalMacAssets, hostPlatform: process.platform };
 
 async function deploymentSource(revision, deps) {
   // Cloudflare stages the controller checkout. Refuse a different/uncommitted website or Worker.
@@ -131,9 +133,11 @@ async function fixtureEnvironment(settings, deps) {
 }
 
 export async function buildSet(request, settings, active, deps = defaults) {
-  if (deps.hostPlatform !== 'win32' && !request.plan) throw Error('The complete Windows/Linux release set requires the Windows build host with WSL.');
+  if (deps.hostPlatform !== 'win32' && !request.plan) throw Error('The coordinated release set requires the Windows build host with WSL and verified Intel Mac packages.');
   const plan = await planSet(request, settings, active, deps);
   if (request.plan) { console.log(JSON.stringify({ ...plan, baseline: undefined, remoteChanges: false }, null, 2)); return plan; }
+  if (!settings.macPackages) throw Error('Supply verified Intel Mac packages built from the same release source and version.');
+  await deps.experimentalMacAssets(settings.macPackages, `v${plan.versions.desktop}`, plan.revision);
   await deploymentSource(plan.revision, deps);
   const env = await fixtureEnvironment(settings, deps);
   await deps.protectedDirectory(plan.directory);
@@ -160,12 +164,30 @@ export async function buildSet(request, settings, active, deps = defaults) {
         if (!await exists(directory)) return false;
         const manifest = await deps.verifyRelease(directory);
         if (manifest.product !== p || manifest.platform !== platform || manifest.packageVersion !== plan.versions[p]
-          || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision) throw Error('Existing release output belongs to another build.');
+          || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision
+          || (platform === 'macos-x64' && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
         return true;
       }));
       for (let i = 0; i < selected.length; i++) {
         if (complete[i]) continue;
         const platform = selected[i][1];
+        if (platform === 'macos-x64') {
+          const source = join(settings.macPackages, product, plan.versions[product], platform);
+          const destination = join(settings.outputRoot, product, plan.versions[product], platform);
+          const staged = destination + '.import-' + crypto.randomUUID();
+          try {
+            await cp(source, staged, { recursive: true, force: false, errorOnExist: true });
+            const imported = await deps.verifyRelease(staged);
+            if (imported.sourceRevision !== plan.revision || imported.packageVersion !== plan.versions[product]
+              || imported.product !== product || imported.platform !== platform || !imported.experimentalMac) {
+              throw Error('Imported Mac package provenance differs from the coordinated release.');
+            }
+            await rename(staged, destination);
+          } finally {
+            await rm(staged, { recursive: true, force: true });
+          }
+          continue;
+        }
         await deps.runRelease({ repository, product, platform: platform === 'linux-amd64' || platform === 'chromium' ? 'native' : platform,
           ref: plan.revision, label: plan.label, version: plan.versions[product], outputRoot: settings.outputRoot, cacheRoot: settings.cacheRoot,
           // Keep every newly built package on this exact snapshot. Resume already completed set outputs above.
@@ -216,7 +238,7 @@ export async function publishSet(request, settings, active, deps = defaults) {
     if (m.packageVersion !== record.versions[m.product] || (m.requestedSourceRevision || m.sourceRevision) !== record.revision) throw Error('Package does not match the tested release request.');
     found.push(`${m.product}/${m.platform}`);
   }
-  if (JSON.stringify(found.sort()) !== JSON.stringify(components.map(([p, platform]) => `${p}/${platform}`).sort())) throw Error('A complete Windows/Linux installer set is required.');
+  if (JSON.stringify(found.sort()) !== JSON.stringify(components.map(([p, platform]) => `${p}/${platform}`).sort())) throw Error('A complete Windows/Linux/macOS installer set is required.');
   if (request.plan) { console.log(JSON.stringify({ action: 'publish', label: record.label, versions: record.versions, artifacts: catalogue.artifacts.length, remoteChanges: false }, null, 2)); return record; }
   const unlock = await acquireLock(join(directory, '.set-lock'));
   let unlockDeployment;
@@ -269,7 +291,7 @@ export async function publishSet(request, settings, active, deps = defaults) {
 
 export async function runSet(request) {
   if (request.help) {
-    console.log('release-set.ps1 build|publish|verify [-Plan] [-Label name] [-Ref commit] [-Config private-settings.json]\nBuild: all Windows/Linux installers, checks, embedded agreements, catalogue and isolated upgrade/restore.\nPublish: backup, Cloudflare dry-run, R2 upload/hash verification, one deployment and live download verification.\nVerify: retry live checks and finalize a deployed set without uploading or deploying.\nDefault configuration: .cloudflare-deploy/release-set.json (optional). Receipts stay in the private release cache.'); return;
+    console.log('release-set.ps1 build|publish|verify [-Plan] [-Label name] [-Ref commit] [-Config private-settings.json]\nBuild: Windows/Linux packages, verified Intel Mac imports, checks, embedded agreements, catalogue and isolated upgrade/restore.\nPublish: backup, Cloudflare dry-run, R2 upload/hash verification, one deployment and live download verification.\nVerify: retry live checks and finalize a deployed set without uploading or deploying.\nDefault configuration: .cloudflare-deploy/release-set.json (optional). Receipts stay in the private release cache.'); return;
   }
   if (!['build', 'publish', 'verify'].includes(request.action)) throw Error('Choose build, publish or verify.');
   const settings = await settingsFor(request), active = await loadConfig(settings.deploymentConfig);

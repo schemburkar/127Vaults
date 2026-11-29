@@ -31,7 +31,7 @@ export async function prepareTrialCatalogue(config) {
       if (isServer && artifacts.some(row => row.id === 'server')) throw Error('Ambiguous server archive.');
       artifacts.push({ id: isServer ? 'server' : `${manifest.product}-${manifest.platform}-${index}`,
         filename: file.name, path: resolve(directory, file.name), sha256: file.sha256, sizeBytes: file.sizeBytes,
-        label: `${manifest.product} / ${manifest.platform} / ${file.name}`, sourceRevision: manifest.sourceRevision,
+        label: `${manifest.product}${manifest.experimentalMac ? ' (experimental)' : ''} / ${manifest.platform} / ${file.name}`, sourceRevision: manifest.sourceRevision,
         product: manifest.product, platform: manifest.platform, supporting: /\.(?:md|mjs|json)$/.test(file.name) || file.name === 'SHA256SUMS' });
     }
   }

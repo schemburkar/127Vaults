@@ -6,7 +6,8 @@ export function describe(asset) {
   const platform = asset.platform || parts[1] || 'Other';
   const os = /^win/i.test(platform) ? 'Windows' : /^linux/i.test(platform) ? 'Linux'
     : /^(mac|darwin)/i.test(platform) ? 'macOS' : /extension|browser|chrome|edge/i.test(`${platform} ${product}`) ? 'Cross-platform browsers' : platform;
-  return { os, app: productNames[product] || product, platform };
+  return { os, app: productNames[product] || product, platform,
+    experimental: / \(experimental\) \//.test(asset.label || '') };
 }
 
 export function renderPackages(container, packages, layout) {
@@ -44,7 +45,7 @@ export function renderPackages(container, packages, layout) {
     entries.sort((a, b) => a.info.app.localeCompare(b.info.app) || a.asset.filename.localeCompare(b.asset.filename));
     for (const { asset, info, button } of entries) {
       const row = make('tr'), app = make('th', info.app); app.scope = 'row'; row.append(app);
-      const file = make('td'); file.append(make('span', asset.filename), make('small', info.platform)); row.append(file);
+      const file = make('td'); file.append(make('span', asset.filename), make('small', info.platform + (info.experimental ? ' · Experimental' : ''))); row.append(file);
       row.append(make('td', `${(asset.sizeBytes / 1048576).toFixed(1)} MB`));
       const hash = make('td'), details = make('details'); details.append(make('summary', 'SHA-256'), make('code', asset.sha256)); hash.append(details); row.append(hash);
       const action = make('td'); action.append(button); row.append(action); body.append(row);
@@ -57,9 +58,9 @@ export function renderPackages(container, packages, layout) {
 
 export function renderInstallerCard(asset, button, doc = document) {
   const card = doc.createElement('article'); card.className = 'trial-artifact trial-installer-card';
-  const { os } = describe(asset);
+  const { os, experimental } = describe(asset);
   const badge = doc.createElement('span'); badge.className = 'trial-installer-platform'; badge.textContent = 'SETUP INSTALLER';
-  const heading = doc.createElement('h3'); heading.textContent = os;
+  const heading = doc.createElement('h3'); heading.textContent = os + (experimental ? ' · Experimental' : '');
   const purpose = doc.createElement('p'); purpose.textContent = `Install ${os} apps or set up the server using Docker.`;
   const detail = doc.createElement('p'); detail.textContent = `x64 · ${(asset.sizeBytes / 1048576).toFixed(1)} MB · ${asset.filename.endsWith('.zip') ? 'ZIP archive' : 'tar.gz archive'}`;
   const verification = doc.createElement('details'); verification.className = 'trial-installer-verification';
@@ -69,6 +70,10 @@ export function renderInstallerCard(asset, button, doc = document) {
   verification.append(summary, filename, checksum);
   button.textContent = `Download for ${os}`; button.setAttribute('aria-label', `Download ${os} setup installer`);
   card.append(badge, heading, purpose, detail, button, verification);
+  if (experimental) {
+    const guide = doc.createElement('a'); guide.href = 'https://127vaults.com/setup-guide#macos';
+    guide.textContent = 'Mac setup guide'; card.append(guide);
+  }
   return card;
 }
 

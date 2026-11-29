@@ -175,13 +175,11 @@ pub fn select_artifact(
             platform_match
                 && architecture_match
                 && match product {
-                    Product::Desktop => a.filename.ends_with(if os == "windows" {
-                        ".exe"
-                    } else if os == "macos" {
-                        ".dmg"
-                    } else {
-                        ".AppImage"
-                    }),
+                    Product::Desktop => match os {
+                        "windows" => a.filename.ends_with(".exe"),
+                        "macos" => a.filename.ends_with(".dmg") || a.filename.ends_with(".zip"),
+                        _ => a.filename.ends_with(".AppImage"),
+                    },
                     Product::Cli => a.filename.ends_with(".zip") || a.filename.ends_with(".tar.gz"),
                     _ => false,
                 }
@@ -260,6 +258,49 @@ mod tests {
         }
         assert!(safe_path(Path::new("bundle/lib/install.mjs")));
     }
+    #[test]
+    fn selects_intel_mac_desktop_zip_without_selecting_other_architectures() {
+        let asset = Artifact {
+            id: "desktop-macos-x64-0".into(),
+            filename: "127vaults-desktop-0.1.25-macos-x64-experimental.zip".into(),
+            product: "desktop".into(),
+            platform: "macos-x64".into(),
+            sha256: "a".repeat(64),
+            size_bytes: 1,
+            supporting: false,
+        };
+        assert!(
+            select_artifact(
+                std::slice::from_ref(&asset),
+                Product::Desktop,
+                "macos",
+                "x86_64"
+            )
+            .is_ok()
+        );
+        assert!(
+            select_artifact(
+                std::slice::from_ref(&asset),
+                Product::Desktop,
+                "macos",
+                "aarch64"
+            )
+            .is_err()
+        );
+        assert!(
+            select_artifact(
+                std::slice::from_ref(&asset),
+                Product::Desktop,
+                "windows",
+                "x86_64"
+            )
+            .is_err()
+        );
+        assert!(
+            select_artifact(&[asset.clone(), asset], Product::Desktop, "macos", "x86_64").is_err()
+        );
+    }
+
     #[test]
     fn selects_only_one_compatible_package() {
         let asset = Artifact {
