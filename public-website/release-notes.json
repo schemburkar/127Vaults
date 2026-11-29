@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.24",
+    "date": "2026-11-29",
+    "summary": "More server access options and experimental Intel Mac packages.",
+    "changes": [
+      "Add home-network, Tailscale and loopback access while keeping the original vault address available for device approval.",
+      "Manage local server maintenance through the meta-installer and view network commands in Server Admin.",
+      "Show first-owner setup codes during installation, require a registration email, and retain generated Manage setup links with their status.",
+      "Sign into Desktop before creating a first vault and refresh address bindings after successful online authentication to the same server.",
+      "Add experimental Intel Mac Desktop and meta-installer assets on GitHub, with checksum verification and macOS installation guidance."
+    ]
+  },
+  {
     "version": "0.1.23",
     "date": "2026-11-27",
     "summary": "In-app license status and simpler account management.",

@@ -13,7 +13,40 @@ concurrency:
   group: workstation-release
   cancel-in-progress: false
 jobs:
+  experimental-mac:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'schemburkar/127Vaults' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'schemburkar' &&
+      github.triggering_actor == 'schemburkar'
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+      - name: Install pinned package manager and Rust targets
+        shell: bash
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          rustup show
+      - name: Build and verify experimental Intel Mac packages
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/release/experimental-mac.mjs "$RELEASE_VERSION" "$RUNNER_TEMP/mac-packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-macos-x64
+          path: ${{ runner.temp }}/mac-packages
+          if-no-files-found: error
+          retention-days: 30
   publish:
+    needs: experimental-mac
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'schemburkar/127Vaults' &&
@@ -25,7 +58,12 @@ jobs:
     timeout-minutes: 720
     permissions:
       contents: write
+      security-events: read
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-macos-x64
+          path: C:\Projects\127Vaults-Releases\actions-mac\${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build, publish, verify, and release
         shell: pwsh
         working-directory: C:\Projects\127Vaults
@@ -34,8 +72,9 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_RUN: ${{ github.run_id }}
           RELEASE_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_MAC_PACKAGES: C:\Projects\127Vaults-Releases\actions-mac\${{ github.run_id }}-${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_GITHUB_VISIBILITY: ${{ vars.RELEASE_GITHUB_VISIBILITY || 'private' }}
         run: |
-          & C:\Projects\127Vaults\scripts\release\publish-workflow.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -Label "actions-release-$env:RELEASE_RUN" -Attempt ([int]$env:RELEASE_ATTEMPT)
+          & C:\Projects\127Vaults\scripts\release\publish-workflow.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -Label "actions-release-$env:RELEASE_RUN" -Attempt ([int]$env:RELEASE_ATTEMPT) -MacPackages $env:RELEASE_MAC_PACKAGES
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

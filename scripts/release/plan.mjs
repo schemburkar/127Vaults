@@ -12,9 +12,9 @@ const policy = ['LICENSE.md', 'COMMERCIAL-LICENSE.md'];
 const namespaceInputs = ['apps/cli/src/namespace.rs', 'apps/cli/src/namespace-contract.json', 'scripts/runtime-namespace.mjs'];
 export const productInputs = {
   installer: [...namespaceInputs, 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', 'apps/installer',
-    'apps/extension/install-native-host.ps1', 'apps/extension/install-native-host.sh', ...policy, 'docs/release/installer.md'],
+    'apps/extension/install-native-host.ps1', 'apps/extension/install-native-host.sh', ...policy, 'docs/release/installer.md', 'docs/release/experimental-mac.md'],
   desktop: [...namespaceInputs, ...rust, ...node, ...policy, 'apps/desktop', 'packages/ui', 'packages/domain', 'apps/extension/src/passkeys.mjs',
-    'apps/extension/src/passkeys.d.mts', 'scripts/extension-assets.mjs', 'apps/extension/install-native-host.ps1', 'apps/extension/install-native-host.sh', 'docs/release/client-install.md'],
+    'apps/extension/src/passkeys.d.mts', 'scripts/extension-assets.mjs', 'apps/extension/install-native-host.ps1', 'apps/extension/install-native-host.sh', 'docs/release/client-install.md', 'docs/release/experimental-mac.md'],
   cli: [...namespaceInputs, ...rust, ...policy, 'apps/extension/install-native-host.ps1', 'apps/extension/install-native-host.sh', 'docs/release/cli-install.md'],
   extension: [...namespaceInputs, ...policy, 'packages/domain/src/passkey-metadata.mjs', 'packages/domain/src/connection-help.mjs', 'scripts/extension-assets.mjs', 'apps/extension/package.json', 'apps/extension/manifest.json', 'apps/extension/popup.html', 'apps/extension/src', 'apps/extension/test', 'docs/release/extension-install.md'],
   server: [...rust.filter(path => path !== 'apps/cli'), 'apps/cli/Cargo.toml', 'crates/browser-fixture', ...node, ...policy, 'apps/server', 'apps/web', 'packages',
@@ -92,6 +92,10 @@ export async function createPlan(request) {
   const repository = resolve(request.repository ?? resolve(import.meta.dirname, '../..'));
   const product = request.product;
   const platforms = targets(product, request.platform || 'native');
+  const experimentalMac = request.experimentalMac === true;
+  if (experimentalMac && (!['desktop', 'installer'].includes(product) || platforms.join() !== 'macos-x64')) {
+    throw Error('Experimental Mac packages require a native Intel Mac desktop or installer build.');
+  }
   if (!['podman', 'docker'].includes(request.engine || 'podman')) throw Error('Engine must be podman or docker.');
   const ref = request.ref || 'HEAD';
   if (ref.startsWith('-')) throw Error('Ref must be a Git commit, branch or tag.');
@@ -117,7 +121,8 @@ export async function createPlan(request) {
   const outputRelative = relative(outputRoot, cacheRoot);
   const nested = rel => !rel || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
   if (nested(cacheRelative) || nested(outputRelative)) throw Error('CacheRoot and OutputRoot must be separate directories, neither nested inside the other.');
-  return { product, platforms, revision, ref, label, packageVersion: version, inputFingerprint: source.fingerprint,
+  if (experimentalMac) source.fingerprint = hash(source.fingerprint + '\0experimental-macos-x64');
+  return { product, platforms, experimentalMac, revision, ref, label, packageVersion: version, inputFingerprint: source.fingerprint,
     inputEntries: source.entries, issuerPublicKeys, builderFingerprint: await builderFingerprint(), repository, outputRoot, cacheRoot,
     engine: request.engine || 'podman', force: Boolean(request.force || request.refreshImages), refreshImages: Boolean(request.refreshImages),
     compatibility: { api: 'v1', nativeMessaging: ['desktop', 'cli', 'extension'].includes(product) ? 1 : null,

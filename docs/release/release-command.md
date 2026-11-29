@@ -66,6 +66,19 @@ the existing scripts, retains private receipts, and verifies exact source,
 installer assets and synchronized main before completing. See
 [self-hosted runner and workflow setup](self-hosted-runner.md).
 
+The workflow first builds experimental Intel Mac Desktop and meta-installer
+packages on `macos-15-intel`, using the same source and coordinated version.
+The workstation verifies their source manifests and archive hashes before
+publication and attaches both archives and their checksum list to GitHub.
+These builds use production profiles. Desktop is ad-hoc signed and requires
+manual macOS approval, with installation guidance in the versioned notes.
+The Mac Desktop archive is downloaded separately from GitHub for this release.
+The existing protected catalogue and its coordinated Windows/Linux package
+set retain their normal build and acceptance gates. Publication also requires
+successful CodeQL analyses for all four configured languages at the exact
+source commit and no unresolved open findings. The workflow retains that
+review receipt before deploying.
+
 ## Complete installer set and Cloudflare publication
 
 From the Windows build host, use these two commands:

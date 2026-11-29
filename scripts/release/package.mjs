@@ -113,7 +113,8 @@ export async function packageDesktop(output, options = {}) {
   const execute = (program, args, settings = {}) => run(program, args, { cwd: sourceRoot, env: buildEnvironment, ...settings });
   const mac = process.platform === 'darwin';
   if (!['win32', 'linux', 'darwin'].includes(process.platform) || (!mac && process.arch !== 'x64') || !['x64', 'arm64'].includes(process.arch)) throw Error('Build desktop natively on Windows/Linux x64 or a Mac with Intel/Apple Silicon.');
-  if (mac && !macSigningReady()) throw Error('Mac distribution requires a Developer ID signing identity and Apple notarization credentials. Compile checks can run without publishing packages.');
+  const experimentalMac = mac && process.arch === 'x64' && options.experimentalMac === true;
+  if (mac && !experimentalMac && !macSigningReady()) throw Error('Mac distribution requires a Developer ID signing identity and Apple notarization credentials. Compile checks can run without publishing packages.');
   const windows = process.platform === 'win32';
   const suffix = windows ? '.exe' : '';
   const triple = await execute('rustc', ['--print', 'host-tuple'], { capture: true });
@@ -130,8 +131,8 @@ export async function packageDesktop(output, options = {}) {
   if(windows)await mkdir(dirname(hooks),{recursive:true});
   if(windows) await writeFile(hooks,(await readFile(join(sourceRoot,'apps/desktop/src-tauri/installer-hooks.nsh'),'utf8')).replaceAll('com.127vaults.connector',namespace.nativeHost));
   await writeFile(config, JSON.stringify({ version: packageVersion, ...applicationIdentity, bundle: { active: true,
-    targets: windows ? ['nsis'] : mac ? ['dmg'] : ['deb', 'appimage'],
-    ...(mac ? { macOS: { minimumSystemVersion: '13.0', hardenedRuntime: true } } : {}),
+    targets: windows ? ['nsis'] : experimentalMac ? ['app'] : mac ? ['dmg'] : ['deb', 'appimage'],
+    ...(mac ? { macOS: { minimumSystemVersion: '13.0', hardenedRuntime: true, ...(experimentalMac ? { signingIdentity: '-' } : {}) } } : {}),
     externalBin: sidecars.map(entry=>'binaries/'+entry.name),
     resources: { ...Object.fromEntries(licenseFiles.map(name => [`../../../${name}`, name])), ...(options.minimal ? { [`../../../apps/extension/install-native-host.${windows ? 'ps1' : 'sh'}`]: `install-native-host.${windows ? 'ps1' : 'sh'}` }
       : { '../../../apps/extension/install-native-host.ps1': 'install-native-host.ps1', '../../../apps/extension/install-native-host.sh': 'install-native-host.sh' }) },
@@ -141,6 +142,15 @@ export async function packageDesktop(output, options = {}) {
   await execute(process.execPath, [join(sourceRoot, 'apps/desktop/node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', config, '--', '--locked'],
     { cwd: join(sourceRoot, 'apps/desktop'), env: { ...buildEnvironment, APPIMAGE_EXTRACT_AND_RUN: '1' } });
   const platform = windows ? 'windows-x64' : mac ? `macos-${process.arch}` : 'linux-x64';
+  if (experimentalMac) {
+    const app = join(sourceRoot, 'target/release/bundle/macos', `${applicationIdentity.productName ?? '127Vaults Desktop'}.app`);
+    const embeddedVersion = await execute('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { capture: true });
+    if (embeddedVersion !== packageVersion) throw Error('Experimental Mac app version differs from the coordinated release.');
+    await execute('codesign', ['--verify', '--deep', '--strict', app]);
+    await execute('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app,
+      join(output, `127vaults-desktop-${packageVersion}-macos-x64-experimental.zip`)]);
+    return;
+  }
   if (!options.minimal && !mac) {
   const portable = join(output, `127vaults-clients-${packageVersion}-${platform}`);
   await mkdir(portable);
@@ -178,7 +188,7 @@ export async function packageInstaller(output, options = {}) {
   await mkdir(directory);
   await copyFile(join(sourceRoot, 'target/release', filename), join(directory, filename));
   if (process.platform !== 'win32') await chmod(join(directory, filename), 0o755);
-  await copyFile(join(sourceRoot, 'docs/release/installer.md'), join(directory, 'README.md'));
+  await copyFile(join(sourceRoot, `docs/release/${options.experimentalMac ? 'experimental-mac' : 'installer'}.md`), join(directory, 'README.md'));
   await copyLicenses(sourceRoot, directory);
   await archive(directory, `${directory}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`, process.platform === 'win32');
 }

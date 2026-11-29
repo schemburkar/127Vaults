@@ -148,7 +148,7 @@ async function build(plan, platform, attempt) {
   const stage = join(attempt, 'stage');
   const payload = join(attempt, 'payload');
   await mkdir(stage); await mkdir(payload);
-  const options = { root: source, version: plan.packageVersion, minimal: true };
+  const options = { root: source, version: plan.packageVersion, minimal: true, experimentalMac: plan.experimentalMac };
   if (plan.product === 'extension') await packageExtension(stage, options);
   if (plan.product === 'desktop') await packageDesktop(stage, options);
   if (plan.product === 'cli') await packageCli(stage, options);
@@ -172,7 +172,7 @@ async function build(plan, platform, attempt) {
     if (info.isFile()) await copyFile(join(stage, name), join(payload, name));
   }
   const documentation = { desktop: 'client-install', cli: 'cli-install', extension: 'extension-install', server: 'server-test-install', installer: 'installer' }[plan.product];
-  await copyFile(join(source, `docs/release/${documentation}.md`), join(payload, 'README.md'));
+  await copyFile(join(source, `docs/release/${plan.experimentalMac ? 'experimental-mac' : documentation}.md`), join(payload, 'README.md'));
   await copyLicenses(source, payload);
   await copyFile(join(import.meta.dirname, 'verify-release.mjs'), join(payload, 'verify-release.mjs'));
   if (plan.product === 'installer') {
@@ -192,7 +192,7 @@ async function build(plan, platform, attempt) {
     checks.push({ name: 'CLI startup', status: 'passed' });
   }
   await writeRelease(payload, { product: plan.product, platform, label: plan.label, packageVersion: plan.packageVersion,
-    sourceRevision: plan.revision, sourceDirty: false, inputFingerprint: plan.inputFingerprint, builderFingerprint: plan.builderFingerprint,
+    sourceRevision: plan.revision, sourceDirty: false, experimentalMac: plan.experimentalMac, inputFingerprint: plan.inputFingerprint, builderFingerprint: plan.builderFingerprint,
     builtAt: new Date().toISOString(), toolchain, checks, compatibility: plan.compatibility,
     ...(plan.issuerPublicKeys ? { issuerPublicKeys: plan.issuerPublicKeys } : {}),
     limitations: ['Unsigned private-test artifacts; publisher signing remains pending.', ...(plan.product === 'server' ? ['Native Linux server and Docker clean-host installation are not yet accepted. Web assets ship in this server image.'] : [])] });

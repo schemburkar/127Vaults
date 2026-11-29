@@ -1,10 +1,27 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {installerAssets,attachAssets} from './github.mjs';
+import {installerAssets,attachAssets,experimentalMacAssets} from './github.mjs';
 const revision='a'.repeat(40), bytes=Buffer.from('verified installer'), sha256=createHash('sha256').update(bytes).digest('hex');
 const asset={name:'installer.zip',bytes,sha256};
 const row={name:asset.name,size:bytes.length,digest:`sha256:${sha256}`,state:'uploaded'};
+test('experimental Mac assets require matching provenance, experimental designation and verified archive bytes', async () => {
+ const deps = { verifyRelease: async directory => {
+   const product = directory.includes('desktop') ? 'desktop' : 'installer';
+   return { product, platform: 'macos-x64', packageVersion: '0.1.24', sourceRevision: revision,
+     experimentalMac: true, sourceDirty: false, files: [{
+       name: product === 'desktop' ? '127vaults-desktop-0.1.24-macos-x64-experimental.zip' : '127vaults-installer-0.1.24-macos-x64.tar.gz',
+       sizeBytes: bytes.length, sha256,
+     }] };
+ }, readFile: async () => bytes };
+ const assets = await experimentalMacAssets('output', 'v0.1.24', revision, deps);
+ assert.equal(assets.length, 3);
+ assert.match(assets[2].bytes.toString(), /macos-x64-experimental.zip/);
+ await assert.rejects(experimentalMacAssets('output', 'v0.1.24', 'b'.repeat(40), deps), /version\/source/);
+ await assert.rejects(experimentalMacAssets('output', 'v0.1.24', revision, { ...deps, readFile: async () => Buffer.from('corrupt') }), /changed/);
+ await assert.rejects(experimentalMacAssets('output', 'v0.1.24', revision, { ...deps,
+   verifyRelease: async directory => ({ ...await deps.verifyRelease(directory), experimentalMac: false }) }), /version\/source/);
+});
 test('installer selection verifies source, version and archive bytes; includes two archives and checksum list',async()=>{
  const deps={verifyRelease:async directory=>{const platform=directory.endsWith('windows')?'windows':'linux';return {product:'installer',platform,packageVersion:'0.1.13',sourceRevision:revision,files:[{name:`127vaults-installer-0.1.13-${platform}-x64.${platform==='windows'?'zip':'tar.gz'}`,sizeBytes:bytes.length,sha256}]};},readFile:async()=>bytes};
  const assets=await installerAssets('output','v0.1.13',revision,deps);

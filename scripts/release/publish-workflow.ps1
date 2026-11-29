@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,79}$')][string]$Label,
     [ValidateRange(1,9999)][int]$Attempt = 1,
+    [string]$MacPackages,
     [switch]$Plan
 )
 $ErrorActionPreference = 'Stop'
@@ -53,6 +54,8 @@ try {
     if($Plan) {
         Invoke-ReleaseStep 'Coordinated release plan' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label,'-Plan')
     } else {
+        if(-not $MacPackages -or -not (Test-Path -LiteralPath $MacPackages -PathType Container)){throw 'Verified experimental Mac packages from this Actions run are required.'}
+        Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Pinned source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
         Invoke-ReleaseStep 'Local sites' 'pnpm' @('test:sites')
@@ -64,6 +67,7 @@ try {
         }
         $build=Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
         if($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 8 -or @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count){throw 'Tested packages do not match the dispatched source and coordinated version.'}
+        Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
         $publicationAction='publish'
         $statePath=Join-Path $setRoot 'cloudflare/state.json'
         if(Test-Path -LiteralPath $statePath) {
@@ -81,8 +85,8 @@ try {
         Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main')
         Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Reachable package source and zero-unpushed-commits gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
-        Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot)
-        Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot)
+        Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot,$MacPackages)
+        Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot,$MacPackages)
         Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main')
         Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
