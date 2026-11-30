@@ -15,14 +15,23 @@ pub fn guide(
     }
     let previous = fs::read_to_string(config_path)?;
     if has_settings(&previous) {
-        cliclack::log::info("Existing enrollment email settings were preserved.")?;
+        cliclack::log::info("Existing outgoing email settings for invitations were preserved.")?;
+        return Ok(());
+    }
+    if !cliclack::confirm("Do you want to invite additional users after your first owner?")
+        .initial_value(false)
+        .interact()?
+    {
         return Ok(());
     }
     cliclack::note(
-        "Enrollment email",
-        "Invited people verify their email before joining. Have your mail provider’s SMTP server, username, password and verified sender address ready. Choose a provider that supports SMTP over TLS on port 465. You can return to this step by rerunning the installer and choosing Server.",
+        "Outgoing email for additional users",
+        "To invite additional people, your server needs a mail service to send their verification codes. These are the mail service's sending credentials, not the owner's or an invited person's email address. Have its SMTP-over-TLS hostname (port 465), username, app password and verified sender address ready. Your first owner does not need this. You can finish now and add it later with the installer's local server setup.",
     )?;
-    if !cliclack::confirm("Set up enrollment email now?").interact()? {
+    if !cliclack::confirm("Configure outgoing email for invitations now?")
+        .initial_value(false)
+        .interact()?
+    {
         return Ok(());
     }
     let host: String = cliclack::input("SMTP server hostname")
@@ -64,7 +73,7 @@ pub fn guide(
         &mut start,
     )? {
         cliclack::log::success(
-            "Enrollment email is configured. The server restarted successfully. Mail delivery will first be used when an invited person requests a code.",
+            "Outgoing email for invitations is configured. The server restarted successfully. Email will be sent when an invited person requests a verification code.",
         )?;
     }
     Ok(())

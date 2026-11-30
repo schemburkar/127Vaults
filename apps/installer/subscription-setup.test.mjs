@@ -35,7 +35,7 @@ async function fixture(t) {
 
 test('installer configures and resumes renewal through a verified old bundle without changing its files', async t => {
   const f = await fixture(t), manifest = await readFile(join(f.bundle, 'manifest.json'));
-  assert.match((await f.invoke()).stdout, /renewal configured/);
+  assert.match((await f.invoke()).stdout, /Automatic licence updates configured/);
   assert.deepEqual(JSON.parse(await readFile(join(f.privateDir, 'runtime/subscription.json'), 'utf8')), f.input);
   const next = { ...f.input, refreshToken: randomBytes(32).toString('base64url') };
   await writeFile(f.settings, JSON.stringify(next));

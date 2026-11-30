@@ -1,6 +1,47 @@
 //! Optional, separately confirmed browser trust. Never implied by --yes or Desktop import.
-use std::{fs, path::Path, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use vaults_installer::Result;
+
+pub fn export_directory() -> Result<PathBuf> {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .map(|directory| directory.join("127Vaults"))
+        .ok_or_else(|| {
+            "Cannot find your Downloads or home folder for the public certificate".into()
+        })
+}
+
+pub fn export_public_ca(ca: &Path, directory: &Path, expected: &str) -> Result<PathBuf> {
+    if expected.len() != 64
+        || !expected.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || fs::metadata(ca)?.len() > 65536
+    {
+        return Err("Invalid public CA certificate export".into());
+    }
+    let bytes = fs::read(ca)?;
+    if bytes.len() > 65536 || String::from_utf8_lossy(&bytes).contains("PRIVATE KEY") {
+        return Err("Only the public CA certificate may be exported".into());
+    }
+    reqwest::Certificate::from_pem(&bytes)?;
+    if hex::encode(Sha256::digest(&bytes)) != expected {
+        return Err("Public CA changed before export".into());
+    }
+    fs::create_dir_all(directory)?;
+    let exported = directory.join(format!("127vaults-ca-{}.crt", &expected[..16]));
+    let mut staged = atomic_write_file::AtomicWriteFile::open(&exported)?;
+    staged.write_all(&bytes)?;
+    staged.commit()?;
+    if crate::transport::file_hash(&exported)? != expected {
+        return Err("Exported public CA fingerprint does not match".into());
+    }
+    Ok(exported)
+}
 
 #[cfg(windows)]
 fn windows_command(check_only: bool) -> String {
@@ -27,9 +68,15 @@ pub fn guide(
             ca.display()
         ),
     )?;
+    if cfg!(target_os = "macos") {
+        cliclack::log::info(
+            "macOS: in Finder, choose Go → Go to Folder and open the certificate path printed above. Double-click the .crt file and add it to your login keychain. In Keychain Access, open that certificate → Trust → Secure Sockets Layer (SSL) → Always Trust. Close the certificate window and authenticate if macOS asks, then reopen your browser. Only trust it after verifying the printed fingerprint. The installer has not changed your trust settings.",
+        )?;
+        return Ok(());
+    }
     if !cfg!(windows) {
         cliclack::log::info(
-            "Linux: verify this file hash with your administrator, then import the public CA in your browser's certificate Authorities settings. Distribution and managed-browser policies vary; use the setup guide. No OS/browser trust was changed. macOS instructions are documented for future distribution.",
+            "Linux: verify this file hash with your administrator, then import the public CA in your browser's certificate Authorities settings. Distribution and managed-browser policies vary; use the setup guide. No OS/browser trust was changed.",
         )?;
         return Ok(());
     }
@@ -80,6 +127,52 @@ pub fn guide(
     #[cfg(not(windows))]
     let _ = root;
     Ok(())
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    #[test]
+    fn exports_only_the_verified_public_certificate_and_is_safe_to_repeat() {
+        let root = std::env::temp_dir().join(format!("127v-ca-export-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let ca = root.join("public.crt");
+        let fixture = std::process::Command::new("node")
+            .args([
+                "-e",
+                "process.stdout.write(require('tls').rootCertificates[0])",
+            ])
+            .output()
+            .unwrap();
+        assert!(fixture.status.success());
+        fs::write(&ca, &fixture.stdout).unwrap();
+        let hash = crate::transport::file_hash(&ca).unwrap();
+        let destination = root.join("Downloads").join("127Vaults");
+        let exported = export_public_ca(&ca, &destination, &hash).unwrap();
+        assert_eq!(fs::read(&exported).unwrap(), fixture.stdout);
+        assert_eq!(
+            export_public_ca(&ca, &destination, &hash).unwrap(),
+            exported
+        );
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+        assert!(export_public_ca(&ca, &destination, &"0".repeat(64)).is_err());
+        fs::write(
+            &ca,
+            b"-----BEGIN PRIVATE KEY-----\nprivate material\n-----END PRIVATE KEY-----",
+        )
+        .unwrap();
+        assert!(
+            export_public_ca(
+                &ca,
+                &destination,
+                &crate::transport::file_hash(&ca).unwrap()
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&exported).unwrap(), fixture.stdout);
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(all(test, windows))]

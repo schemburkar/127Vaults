@@ -339,6 +339,12 @@ pub fn installation_identity(directory: &Path, engine: &str) -> Result<String> {
     identity_from_status(directory, &server_status(directory, engine)?)
 }
 
+pub fn owner_setup_required(directory: &Path, engine: &str) -> Result<bool> {
+    server_status(directory, engine)?["bootstrapRequired"]
+        .as_bool()
+        .ok_or_else(|| "Cannot determine whether the first owner is enrolled".into())
+}
+
 pub fn existing_license(directory: &Path, engine: &str) -> Result<Value> {
     let status = server_status(directory, engine)?;
     let identity = identity_from_status(directory, &status)?;

@@ -26,7 +26,7 @@ export async function configureSubscriptionForInstaller(directory, settings) {
   const source = await boundedRead(settings, 4096);
   const { configureSubscription } = await import(pathToFileURL(join(root, 'lib/license-files.mjs')));
   await configureSubscription({ runtimeDir: join(privateDir, 'runtime'), envPath: join(root, '.env'), source });
-  console.log('Automatic subscription renewal configured.');
+  console.log('Automatic licence updates configured. This step does not start a subscription or change your billing.');
 }
 
 if (process.argv[1] === '--installer-subscription') {

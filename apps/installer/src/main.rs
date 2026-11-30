@@ -1152,6 +1152,11 @@ fn execute(mut args: Args) -> Result<()> {
     }
     if let Some(connection) = &connection {
         let (ca, fingerprint) = connection.save_public_ca(&root)?;
+        let ca = browser_trust::export_public_ca(
+            &ca,
+            &browser_trust::export_directory()?,
+            &fingerprint,
+        )?;
         if let Err(error) = browser_trust::guide(
             &root,
             &ca,
@@ -1627,23 +1632,12 @@ fn guide_server_owner(
     let private_dir = field("VAULTS_TLS_DIR=").ok_or("Missing private identity directory")?;
     let ca = directory.join(private_dir).join("ca").join("ca.crt");
     let fingerprint = transport::file_hash(&ca)?;
-    let installation = fs::read_to_string(directory.join(private_dir).join("installation-id"))
-        .ok()
-        .and_then(|value| uuid::Uuid::parse_str(value.trim()).ok())
-        .map_or_else(String::new, |id| format!("Installation ID: {id}\n"));
-    cliclack::note(
-        "Connect to your server",
-        format!(
-            "Server address: {origin}\n{installation}Public CA certificate: {}\nCA file SHA-256: {fingerprint}\nVerify this file and add it to your operating system or browser trust store. Open the server address after your browser trusts it.",
-            ca.display()
-        ),
-    )?;
-    if let Err(error) = browser_trust::guide(root, &ca, origin.as_str(), &fingerprint, interactive)
-    {
-        cliclack::log::warning(format!(
-            "Browser trust needs attention: {error}. Follow setup-guide.html#browser-trust; the server identity is preserved."
-        ))?;
-    }
+    let ca =
+        browser_trust::export_public_ca(&ca, &browser_trust::export_directory()?, &fingerprint)?;
+    let installation = format!(
+        "Installation ID: {}\n",
+        discovery::installation_identity(directory, engine)?
+    );
     let admin_origin = if field("VAULTS_ACCESS_MODE=") == Some("loopback") {
         Some(origin.join("admin/")?)
     } else if field("VAULTS_LOCAL_ADMIN=") == Some("1") {
@@ -1668,6 +1662,22 @@ fn guide_server_owner(
             },
         )?;
     }
+    cliclack::note(
+        "Connect to your server",
+        format!(
+            "Server address: {origin}\n{installation}Public CA certificate: {}\nCA file SHA-256: {fingerprint}\nVerify this file and add it to your operating system or browser trust store. Open the server address after your browser trusts it.",
+            ca.display()
+        ),
+    )?;
+    if let Err(error) = browser_trust::guide(root, &ca, origin.as_str(), &fingerprint, interactive)
+    {
+        cliclack::log::warning(format!(
+            "Browser trust needs attention: {error}. Follow setup-guide.html#browser-trust; the server identity is preserved."
+        ))?;
+    }
+    if !guide_owner_enrollment(node, directory, args, engine, interactive, &origin, &ca)? {
+        return Ok(());
+    }
     let mut start = Command::new(node);
     start
         .current_dir(directory)
@@ -1683,7 +1693,7 @@ fn guide_server_owner(
         interactive,
         || prerequisites::run(&mut start),
     )?;
-    guide_owner_enrollment(node, directory, args, engine, interactive, &origin)
+    Ok(())
 }
 
 fn guide_owner_enrollment(
@@ -1693,7 +1703,12 @@ fn guide_owner_enrollment(
     engine: &str,
     interactive: bool,
     origin: &url::Url,
-) -> Result<()> {
+    ca: &Path,
+) -> Result<bool> {
+    if !discovery::owner_setup_required(directory, engine)? {
+        cliclack::log::info("Your first owner is already enrolled. Owner setup is complete.")?;
+        return Ok(true);
+    }
     let mut bootstrap = Command::new(node);
     bootstrap
         .current_dir(directory)
@@ -1716,7 +1731,7 @@ fn guide_owner_enrollment(
                 cliclack::log::info(
                     "An owner is already enrolled. Open the server address to sign in.",
                 )?;
-                return Ok(());
+                return Ok(true);
             }
             if let Some(code) = owner_setup_code(&text) {
                 let mut setup_url = origin.clone();
@@ -1724,25 +1739,38 @@ fn guide_owner_enrollment(
                 cliclack::note(
                     "Create your vault owner",
                     format!(
-                        "After trusting the CA, open this private setup link within 60 minutes:\n{setup_url}\nIf the vault asks for a setup or invitation code, enter {code}. Use this local code for owner registration. The Manage link is for the installer. Keep both private."
+                        "Public CA certificate: {}\nAfter trusting that certificate, open this private setup link within 60 minutes:\n{setup_url}\nIf the vault asks for a setup or invitation code, enter {code}. Use this local code for owner registration. The Manage link is for the installer. Keep both private.",
+                        ca.display()
                     ),
                 )?;
-                return Ok(());
+                let complete = cliclack::confirm(
+                    "Have you finished creating your first owner in the browser?",
+                )
+                .initial_value(false)
+                .interact()?;
+                if !complete {
+                    cliclack::log::info(
+                        "Finish your first owner in the browser. Additional-user email setup can wait; return with 127vaults-install --local-server setup",
+                    )?;
+                }
+                if complete && discovery::owner_setup_required(directory, engine)? {
+                    cliclack::log::warning(
+                        "The server still needs its first owner. Finish registration in the browser before setting up additional users",
+                    )?;
+                    return Ok(false);
+                }
+                return Ok(complete);
             }
         }
         cliclack::log::warning(
             "Owner setup code was unavailable. Check that the server is running and the license is active.",
         )?;
     }
-    let command = render_command(&bootstrap);
     cliclack::note(
         "Finish first-owner setup later",
-        format!(
-            "Rerun the installer interactively and select Server, or run this command from {}:\n{command}",
-            directory.display()
-        ),
+        "Finish now, then return with 127vaults-install --local-server setup. You do not need a new Manage setup link. Your server and licence are preserved.",
     )?;
-    Ok(())
+    Ok(false)
 }
 
 fn guide_local_admin(
@@ -1823,26 +1851,6 @@ fn owner_setup_code(output: &str) -> Option<&str> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
     .then_some(code)
-}
-
-fn render_command(command: &Command) -> String {
-    let quote = |value: &std::ffi::OsStr| {
-        let value = value.to_string_lossy();
-        format!(
-            "'{}'",
-            value.replace('\'', if cfg!(windows) { "''" } else { "'\\''" })
-        )
-    };
-    let words = std::iter::once(command.get_program())
-        .chain(command.get_args())
-        .map(quote)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if cfg!(windows) {
-        format!("& {words}")
-    } else {
-        words
-    }
 }
 
 fn replace_staged(staged: &Path, previous: &Path, root: &Path) -> Result<()> {

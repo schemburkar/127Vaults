@@ -62,15 +62,15 @@ For unattended extension setup, provide `--extension-ids ID` (comma-separated fo
 
 ## First server sign-in
 
-Run the installer interactively and paste your setup link when prompted. Select **Server** on the computer that will host your vault. The installer displays the server address, public CA certificate path and SHA-256 of the CA file. Verify and trust the CA on each device before opening the server.
+Run the installer interactively and paste your setup link when prompted. Select **Server** on the computer that will host your vault. The installer saves only the public CA certificate under Downloads/127Vaults (or 127Vaults in your home folder when Downloads is unavailable), then displays its exact path and SHA-256. It configures local administration before guiding first-owner creation. Verify and trust the CA on each device before opening the server.
 
 Choose to set up local administration, then create a local operator username and password. Use these credentials at the installer’s `/admin/` address. On a fresh LAN or Tailscale installation, open `https://127.0.0.1:12781/admin/` on the server computer. Household members use the separate vault address and trust the same public CA. Choose first-owner setup to generate a private link that expires after 60 minutes. Open it after trusting the CA, then create your separate vault credentials. If the browser asks for a code, use the one shown alongside the link. To request a new code, rerun the installer interactively and select **Server**.
 
 Choose home-network setup only when the container engine can publish the selected private address. A Windows Podman machine using its own NAT address may be unable to bind the Windows Wi-Fi address. Tailscale uses loopback publication and requires Tailscale on the server and each connecting device.
 
-### Enrollment email
+### Optional outgoing email for additional users
 
-Choose **Set up enrollment email** to let invited users verify their addresses. Have your provider's SMTP-over-TLS hostname for port 465, username, password or app password, and verified sender address ready. The installer stores the password in the server's private runtime directory and checks that the server starts with the settings. Delivery begins when an invited person requests a verification code. If you skip this step, rerun the installer on the host and select **Server** when you're ready.
+After the first owner is enrolled, choose whether to invite additional users. Choose No to finish without SMTP setup. If you choose Yes, the installer offers to configure outgoing email for their verification codes; you can still defer it. These are your mail provider’s sending credentials, not an owner or recipient email address. Have your provider's SMTP-over-TLS hostname for port 465, username, password or app password, and verified sender address ready. The installer stores the password in the server's private runtime directory and checks that the server starts with the settings. Delivery begins when an invited person requests a verification code. If you skip this step, rerun the installer on the host and select **Server** when you're ready.
 
 ## Existing servers and upgrades
 
