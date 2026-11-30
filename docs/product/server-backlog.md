@@ -117,3 +117,16 @@ The published server 0.0.3 archive is 1,227,176,960 bytes (about 1.23 GB). Measu
 Acceptance: record before/after archive, image and extracted sizes; document the chosen tradeoffs; verify hashes and archive handling in the published download/installer flow; prove fresh installation and an existing-installation upgrade with vault data, identity, CA and license preserved. Keep candidate builds internal until checks pass, then publish one combined release. The subsequent user instruction authorizes implementation and verification; keep intermediate candidates internal.
 
 See [measured package reduction and validation scope](../release/server-package-size.md).
+
+## SRV-023 — Enforce replacement licence revocation on old vault servers
+
+Open; user-deferred on 2026-11-30. Automatic lost-server replacement now records a
+signed revocation and transfers the existing entitlement without renewing expiry
+or limits. Implement authenticated periodic revocation/entitlement validation,
+a defined offline grace period, persistent rollback-resistant last-known status,
+and safe behaviour after expiry of that grace. A retired server must stop normal
+licensed operation when revocation is detected or its allowed offline period
+ends, while preserving encrypted data and a recovery/export path. Cover lost
+hosts returning online, disconnected hosts, network failures, restores, cloned
+identities, credential rotation, clock rollback, retries and concurrent
+replacement. Recording a revocation alone does not remotely stop an offline host.

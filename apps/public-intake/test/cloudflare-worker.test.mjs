@@ -1232,6 +1232,82 @@ test('operator session opens release review and downloads without creating or ac
 });
 
 
+test('lost-server replacement transfers the same entitlement without approval and retries safely', async t => {
+  const f = await fixture(t), id = await f.submit(), a = await f.approve(id);
+  const previousInstallationId = randomUUID(), installationId = randomUUID();
+  await f.post(`${a.base}/activate`, { installationId: previousInstallationId }, a.token);
+  const original = verifyLicenseFile(await (await f.get(`${a.base}/license`, a.token)).text(), f.publicKeys, previousInstallationId);
+  const input = { installationId, previousInstallationId, retired: true };
+  assert.equal((await f.post(`${a.base}/replace`, input)).status, 401);
+  for (const invalid of [{ ...input, retired: false }, { ...input, previousInstallationId: null },
+    { ...input, installationId: [] }, { ...input, extra: true }, { ...input, installationId: 'x'.repeat(3000) },
+    { ...input, installationId: previousInstallationId }]) {
+    assert.ok([400, 413].includes((await f.post(`${a.base}/replace`, invalid, a.token)).status));
+  }
+  assert.equal((await f.post(`${a.base}/replace`, { ...input, previousInstallationId: randomUUID() }, a.token)).status, 409);
+  const issued = await f.post(`${a.base}/replace`, input, a.token);
+  assert.equal(issued.status, 200, await issued.clone().text());
+  const current = await issued.json();
+  assert.equal(current.installationId, installationId); assert.equal(current.replacementCount, 1);
+  assert.equal(current.replacementRequest, null); assert.equal(current.activatedAt, original.issuedAt);
+  const license = await (await f.get(`${a.base}/license`, a.token)).text();
+  const next = verifyLicenseFile(license, f.publicKeys, installationId);
+  for (const field of ['expiresAt', 'plan', 'majorVersion', 'maxActiveUsers']) assert.equal(next[field], original[field]);
+  assert.equal(next.sequence, original.sequence + 1); assert.notEqual(next.licenseId, original.licenseId);
+  verifyLicenseRevocationFile(await (await f.get(`${a.base}/replacement-revocation`, a.token)).text(), f.publicKeys, previousInstallationId, original.licenseId);
+  assert.equal((await f.post(`${a.base}/replace`, input, a.token)).status, 200);
+  assert.equal(await (await f.get(`${a.base}/license`, a.token)).text(), license);
+  assert.equal((await f.post(`${a.base}/replace`, { ...input, installationId: randomUUID() }, a.token)).status, 409);
+  assert.equal((await f.post(`${a.base}/activate`, { installationId: previousInstallationId }, a.token)).status, 409);
+  const expired = await handleRequest(new Request(origin + a.base + '/replace', { method: 'POST',
+    headers: { Authorization: `Bearer ${a.token}`, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ installationId: randomUUID(), previousInstallationId: installationId, retired: true }) }), f.env,
+    { now: () => Date.parse(original.expiresAt) + 1000 });
+  assert.equal(expired.status, 409); assert.equal((await expired.json()).error, 'license_expired');
+});
+
+test('lost-server replacement completes an existing matching approval request', async t => {
+  const f = await fixture(t), id = await f.submit(), a = await f.approve(id);
+  const previousInstallationId = randomUUID(), installationId = randomUUID();
+  await f.post(`${a.base}/activate`, { installationId: previousInstallationId }, a.token);
+  assert.equal((await f.post(`${a.base}/replacement-request`, { installationId, retired: true, reason: 'Lost physical server' }, a.token)).status, 202);
+  assert.equal((await f.post(`${a.base}/replace`, { installationId: randomUUID(), previousInstallationId, retired: true }, a.token)).status, 409);
+  assert.equal((await f.post(`${a.base}/replace`, { installationId, previousInstallationId, retired: true }, a.token)).status, 200);
+  assert.equal((await f.get(`${a.base}/license`, a.token)).status, 200);
+});
+
+test('lost-server replacement rotates paid-server refresh credentials and preserves paid entitlement', async t => {
+  const f = await fixture(t), id = await f.submit(), a = await f.approve(id);
+  const previousInstallationId = randomUUID(), installationId = randomUUID();
+  await f.post(`${a.base}/activate`, { installationId: previousInstallationId }, a.token);
+  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
+  const row = await store.get(id), oldToken = randomBytes(32).toString('base64url');
+  const { license } = issueSelfHostedLicense({ privateKeyPem: f.bindings.TRIAL_ISSUER_PRIVATE_KEY, keyId: 'trial',
+    installationId: previousInstallationId, plan: 'personal', majorVersion: 0, maxActiveUsers: 5, sequence: 3, expiresAt: row.trial.expiresAt });
+  await store.save(row, { ...row.trial, kind: 'personal-purchase', license,
+    billing: { mode: 'live_mode', status: 'active', paidThrough: row.trial.expiresAt, lastPayment: { status: 'succeeded', amount: 1 },
+      refreshToken: oldToken, refreshHash: await hash(oldToken) } });
+  assert.equal((await f.post(`${a.base}/replace`, { installationId, previousInstallationId, retired: true }, a.token)).status, 200);
+  const next = verifyLicenseFile(await (await f.get(`${a.base}/license`, a.token)).text(), f.publicKeys, installationId);
+  assert.equal(next.plan, 'personal'); assert.equal(next.sequence, 4); assert.equal(next.expiresAt, row.trial.expiresAt);
+  const subscription = await (await f.get(`${a.base}/subscription`, a.token)).json();
+  assert.notEqual(subscription.refreshToken, oldToken);
+  const current = await store.get(id);
+  assert.equal(current.trial.billing.refreshHash, await hash(subscription.refreshToken));
+  assert.notEqual(current.trial.billing.refreshHash, await hash(oldToken));
+});
+
+test('concurrent lost-server replacements cannot overwrite the winning binding', async t => {
+  const f = await fixture(t), id = await f.submit(), a = await f.approve(id), previousInstallationId = randomUUID();
+  await f.post(`${a.base}/activate`, { installationId: previousInstallationId }, a.token);
+  const inputs = [randomUUID(), randomUUID()].map(installationId => ({ installationId, previousInstallationId, retired: true }));
+  const results = await Promise.all(inputs.map(input => f.post(`${a.base}/replace`, input, a.token)));
+  assert.deepEqual(results.map(response => response.status).sort(), [200, 409]);
+  const winner = inputs[results.findIndex(response => response.status === 200)];
+  const state = await (await f.get(a.base, a.token)).json();
+  assert.equal(state.installationId, winner.installationId); assert.equal(state.replacementCount, 1);
+});
+
 test('self-service replacement request revokes old license; owner issues a new binding without renewal', async t => {
   const reviewer = randomBytes(32).toString('base64url');
   const f = await fixture(t, { bindings: { REVIEWER_TOKEN: reviewer, REVIEWER_ACCESS_ENABLED: 'true' } }), id = await f.submit(), a = await f.approve(id);

@@ -10,19 +10,19 @@ built development desktop app to the resulting server.
 
 ## Replace a retired server after losing its identity
 
-An activated setup link remains bound to its server installation ID even after
-the local server is deleted. Run `127vaults-install --prepare-replacement`
-with that link to initialize a replacement server and display its new ID.
-This mode selects the server component and pauses before licence activation.
-It refuses an existing active licensed server.
+An activated setup link remains bound to its installation after a lost server is
+removed. Run `127vaults-install --replace-lost-server` with that setup link and
+confirm retirement of the previous server. The installer creates or resumes a
+fresh empty server, transfers the existing licence without changing its expiry
+or limits, and continues activation and owner setup in the same run. No central
+admin approval or second setup link is needed. The old `--prepare-replacement`
+flag remains an alias. This mode selects Server only and refuses an unrelated
+active licensed server on this computer.
 
-For eligible entitlements, open Manage → Downloads and license → Reinstall or
-recover your server → Lost the installation identity. Enter the new ID and
-reason, confirm retirement of the old installation, and request a replacement.
-The inviter/operator approves the request in Admin, preserving the existing
-expiry and limits. Then generate a fresh setup link in Manage and run normal
-setup to activate the replacement and continue owner setup. Replacement
-availability follows the existing entitlement policy.
+Replacement does not recover old encrypted vault data. A signed revocation of
+the previous licence is retained centrally; automatic enforcement on disconnected
+old servers is deferred to SRV-023. Retrying after an interrupted transfer reuses
+the same replacement identity and licence rather than issuing another licence.
 
 Sign in to Manage, open **Downloads and license** for your paid order or approved trial, download the Windows x64 or Linux x64 installer, verify its SHA-256, and extract it. Choose **Copy setup link**, then run the installer and paste the link into its hidden prompt. Paid customers generate their own setup link after payment confirmation. Each link is private.
 
@@ -46,7 +46,7 @@ For automation, use `VAULTS_INSTALL_SETUP_LINK` in the process environment or `-
 
 Use `--directory PATH` to choose the installation state/package location. Keep it stable: later runs fetch the current entitled catalogue, compare artifact digests, and detect the recorded installations. The default is the operating system's local data folder under `127Vaults/installer`. A lock excludes concurrent installers. A stale lock requires inspecting the interrupted operation before manually removing it. State is atomically saved after each component; a failed initial server setup can resume from its recorded bundle. A half-completed server upgrade preserves both bundles and the prior receipt and requires inspection before retrying. No database volume or private identity is deleted.
 
-The API uses the existing invitation's authentication, entitlement, pinned issuer, major-version routing and expiry rules. It does not create a new trial on download or upgrade. Fresh activation uses the UUID reported by the running server; reactivation of the same UUID returns the existing signed license. Licenses for other UUIDs require the existing approved replacement process.
+The API uses the existing invitation's authentication, entitlement, pinned issuer, major-version routing and expiry rules. It does not create a new trial on download or upgrade. Fresh activation uses the UUID reported by the running server; reactivation of the same UUID returns the existing signed license. A different UUID requires explicit lost-server replacement confirmation; ordinary activation never silently rebinds a licence.
 
 ## Prerequisites
 

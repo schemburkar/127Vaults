@@ -112,8 +112,8 @@ struct Args {
     /// Update an already licensed server without activating/downloading a trial license.
     #[arg(long)]
     keep_existing_license: bool,
-    /// Prepare a replacement server identity, then pause for an approved replacement license.
-    #[arg(long, conflicts_with_all = ["keep_existing_license", "from", "local_server", "discover", "plan", "review_setup"])]
+    /// Replace a lost server with a fresh installation, preserving license expiry and limits.
+    #[arg(long = "replace-lost-server", alias = "prepare-replacement", conflicts_with_all = ["keep_existing_license", "from", "local_server", "discover", "plan", "review_setup"])]
     prepare_replacement: bool,
     #[arg(skip)]
     expected_license: Option<serde_json::Value>,
@@ -205,6 +205,8 @@ struct Release {
     installation_id: Option<String>,
     #[serde(default)]
     subscription: bool,
+    #[serde(default)]
+    replacement_supported: bool,
 }
 
 fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
@@ -591,30 +593,46 @@ fn execute(mut args: Args) -> Result<()> {
             .records
             .iter()
             .find(|record| record.product == Product::Server && record.complete);
+        let active_license = existing.and_then(|record| {
+            discovery::existing_license(
+                &record.directory,
+                record.engine.as_deref().unwrap_or_default(),
+            )
+            .ok()
+        });
+        if !args.prepare_replacement
+            && binding.is_err()
+            && active_license.is_none()
+            && !args.keep_existing_license
+        {
+            if interactive && !args.yes && !args.plan && cliclack::confirm(
+                "This license belongs to a previous server. Replace that lost server with a fresh empty installation, retiring its license and keeping the same expiry and limits? Old vault data is not recovered.").interact()? {
+                args.prepare_replacement = true;
+            } else {
+                return Err("This license belongs to a previous server. To replace a lost server with a fresh empty installation and the same license expiry, rerun with --replace-lost-server. Old vault data is not recovered".into());
+            }
+        }
         if args.prepare_replacement {
+            if !release.replacement_supported {
+                return Err("The download service does not yet support automatic replacement. No license was transferred; retry after the service update".into());
+            }
             let previous = release
                 .installation_id
                 .as_deref()
                 .ok_or("This setup link is unbound; run normal setup to create your server")?;
             uuid::Uuid::parse_str(previous)?;
-            if let Some(record) = existing {
-                if discovery::existing_license(
-                    &record.directory,
-                    record.engine.as_deref().unwrap_or_default(),
-                )
-                .is_ok()
-                {
-                    return Err("An active licensed server already exists. Retain it or use the existing upgrade flow".into());
-                }
-                let identity = discovery::installation_identity(
-                    &record.directory,
-                    record.engine.as_deref().unwrap_or_default(),
-                )?;
-                show_replacement(&release, &identity)?;
-                return Ok(());
+            if active_license.is_some() && binding.is_err() {
+                return Err("An active licensed server already exists. Retain it or use the existing upgrade flow".into());
             }
-        } else if binding.is_err() && existing.is_none() {
-            return Err("This setup link belongs to a previously activated server. To replace a retired server after losing its identity, run this installer with --prepare-replacement. It prepares a new installation ID for the replacement request in Manage. Approval is required before license activation".into());
+            if binding.is_ok()
+                && let Some(license) = active_license
+            {
+                args.keep_existing_license = true;
+                args.expected_license = Some(license);
+            }
+            cliclack::log::info(
+                "Lost-server replacement: create or resume the fresh server, transfer the existing license without renewing it, and continue setup. The previous license will be recorded as revoked. This does not recover old vault data or remotely stop an offline server",
+            )?;
         } else if args.keep_existing_license || binding.is_err() {
             let record = state
                 .records
@@ -766,7 +784,9 @@ fn execute(mut args: Args) -> Result<()> {
         cliclack::outro("Plan complete; no local installation changes made")?;
         return Ok(());
     }
-    let confirmation = if !args.components.contains(&Product::Server) {
+    let confirmation = if args.prepare_replacement {
+        "Replace the lost server and retire its license? The fresh server keeps the original expiry and limits. Old vault data is not recovered."
+    } else if !args.components.contains(&Product::Server) {
         "Install client apps only? Server data, billing and license activation are unchanged."
     } else if state
         .records
@@ -985,11 +1005,6 @@ fn execute(mut args: Args) -> Result<()> {
                 if recovery.is_none() {
                     let record = backups::plan(&home, &directory, args.backup_key_file.as_deref())?;
                     backups::prepare(&record, node, &directory)?;
-                }
-                if args.prepare_replacement {
-                    let identity = discovery::installation_identity(&directory, &engine)?;
-                    show_replacement(&release, &identity)?;
-                    return Ok(());
                 }
                 finish_license(&api, &release, node, &directory, &args, &engine)
                     .map_err(|error| format!("Could not finish server license setup: {error}"))?;
@@ -1267,32 +1282,36 @@ fn verify_invitation_binding(
         return Ok(());
     };
     let record = state.records.iter().find(|r| r.product == Product::Server)
-        .ok_or("This setup link is already bound to an installation. Start/adopt that server with --from; a replacement requires approval")?;
+        .ok_or("This setup link is already bound to an installation. Start/adopt that server with --from; choose --replace-lost-server to replace a lost host")?;
     let actual = identify(
         &record.directory,
         record.engine.as_deref().unwrap_or_default(),
     )?;
     if actual != expected {
-        return Err("Setup link is bound to another installation. No upgrade or new identity was started; select the matching server or request an approved replacement".into());
+        return Err("Setup link is bound to another installation. No upgrade or new identity was started; select the matching server or choose --replace-lost-server for a lost host".into());
     }
     Ok(())
 }
 
-fn show_replacement(release: &Release, identity: &str) -> Result<()> {
-    let id = uuid::Uuid::parse_str(identity)?.to_string();
-    if release.installation_id.as_deref() == Some(id.as_str()) {
-        return Err(
-            "This server already has the identity assigned to the setup link. Resume normal setup"
-                .into(),
-        );
+fn license_request(
+    release: &Release,
+    identity: &str,
+    replacement: bool,
+) -> Result<(&'static str, serde_json::Value)> {
+    uuid::Uuid::parse_str(identity)?;
+    if let Some(previous) = release.installation_id.as_deref() {
+        uuid::Uuid::parse_str(previous)?;
+        if previous != identity {
+            if !replacement {
+                return Err("Setup link belongs to another installation; choose --replace-lost-server only to replace a lost server".into());
+            }
+            return Ok((
+                "replace",
+                serde_json::json!({"installationId":identity,"previousInstallationId":previous,"retired":true}),
+            ));
+        }
     }
-    cliclack::note(
-        "Replacement server prepared",
-        format!(
-            "Replacement installation ID: {id}\nOpen Manage → Downloads and license → Reinstall or recover your server → Lost the installation identity?\nEnter this ID and your reason, confirm retirement of the old server, and request a replacement license.\nYour inviter/operator must approve it in Admin. Approval preserves the original expiry and limits.\nIf replacement is unavailable for this entitlement, contact your operator.\nAfter approval, copy a fresh setup link from Manage and rerun this installer normally to finish activation."
-        ),
-    )?;
-    Ok(())
+    Ok(("activate", serde_json::json!({"installationId":identity})))
 }
 
 fn add_options(command: &mut Command, args: &Args, engine: &str, fresh: bool) {
@@ -1355,14 +1374,13 @@ fn finish_license(
         .find_map(|line| line.strip_prefix("Installation ID: "))
         .ok_or("Missing installation ID")?;
     uuid::Uuid::parse_str(id)?;
-    if release
-        .installation_id
-        .as_deref()
-        .is_some_and(|existing| existing != id)
-    {
-        return Err("Setup link is bound to another installation. Use its existing server or request an approved replacement".into());
+    let (action, request) = license_request(release, id, args.prepare_replacement)?;
+    api.request(action, Some(&request))?;
+    if action == "replace" {
+        cliclack::log::success(
+            "License transferred to this replacement server. Original expiry and limits preserved; continuing setup",
+        )?;
     }
-    api.request("activate", Some(&serde_json::json!({"installationId": id})))?;
     let license = api.request("license", None)?.bytes()?;
     if license.len() > 65536 {
         return Err("Unexpected license size".into());
@@ -1840,20 +1858,36 @@ mod tests {
     }
 
     #[test]
-    fn replacement_identity_must_be_valid_and_different() {
+    fn replacement_requires_explicit_consent_and_resumes_activation() {
+        let previous = uuid::Uuid::new_v4().to_string();
         let id = uuid::Uuid::new_v4().to_string();
         let mut release = Release {
             protocol_version: 1,
             artifacts: vec![],
             source_revision: "a".repeat(40),
-            installation_id: Some(uuid::Uuid::new_v4().to_string()),
+            installation_id: Some(previous.clone()),
             subscription: false,
+            replacement_supported: true,
         };
-        assert!(show_replacement(&release, &id).is_ok());
-        release.installation_id = Some(id.clone());
-        assert!(show_replacement(&release, &id).is_err());
-        assert!(show_replacement(&release, &"x".repeat(129)).is_err());
-        assert!(show_replacement(&release, "invalid-id").is_err());
+        assert!(license_request(&release, &id, false).is_err());
+        let (action, body) = license_request(&release, &id, true).unwrap();
+        assert_eq!(action, "replace");
+        assert_eq!(
+            body,
+            serde_json::json!({"installationId":id,"previousInstallationId":previous,"retired":true})
+        );
+        assert_eq!(
+            license_request(&release, &previous, true).unwrap().0,
+            "activate"
+        );
+        assert!(license_request(&release, "invalid", true).is_err());
+        release.installation_id = None;
+        assert_eq!(license_request(&release, &id, false).unwrap().0, "activate");
+        assert!(
+            Args::try_parse_from(["installer", "--replace-lost-server"])
+                .unwrap()
+                .prepare_replacement
+        );
     }
 
     #[test]
