@@ -112,6 +112,9 @@ struct Args {
     /// Update an already licensed server without activating/downloading a trial license.
     #[arg(long)]
     keep_existing_license: bool,
+    /// Prepare a replacement server identity, then pause for an approved replacement license.
+    #[arg(long, conflicts_with_all = ["keep_existing_license", "from", "local_server", "discover", "plan", "review_setup"])]
+    prepare_replacement: bool,
     #[arg(skip)]
     expected_license: Option<serde_json::Value>,
 }
@@ -289,6 +292,16 @@ fn main() {
 
 #[allow(clippy::too_many_lines)] // Sequential orchestration; helpers own side effects.
 fn execute(mut args: Args) -> Result<()> {
+    if args.prepare_replacement {
+        if args
+            .components
+            .iter()
+            .any(|product| *product != Product::Server)
+        {
+            return Err("Replacement preparation selects the server component only".into());
+        }
+        args.components = vec![Product::Server];
+    }
     let namespace = namespace::Namespace::current()?;
     if !namespace.production() {
         let root = args
@@ -570,7 +583,31 @@ fn execute(mut args: Args) -> Result<()> {
     }
     if args.components.contains(&Product::Server) {
         let binding = verify_invitation_binding(&state, release.installation_id.as_deref());
-        if args.keep_existing_license || binding.is_err() {
+        let existing = state
+            .records
+            .iter()
+            .find(|record| record.product == Product::Server && record.complete);
+        if args.prepare_replacement {
+            let previous = release
+                .installation_id
+                .as_deref()
+                .ok_or("This setup link is unbound; run normal setup to create your server")?;
+            uuid::Uuid::parse_str(previous)?;
+            if let Some(record) = existing {
+                if discovery::existing_license(
+                    &record.directory,
+                    record.engine.as_deref().unwrap_or_default(),
+                )
+                .is_ok()
+                {
+                    return Err("An active licensed server already exists. Retain it or use the existing upgrade flow".into());
+                }
+                show_replacement(&release, &record.directory)?;
+                return Ok(());
+            }
+        } else if binding.is_err() && existing.is_none() {
+            return Err("This setup link belongs to a previously activated server. To replace a retired server after losing its identity, run this installer with --prepare-replacement. It prepares a new installation ID for the replacement request in Manage. Approval is required before license activation".into());
+        } else if args.keep_existing_license || binding.is_err() {
             let record = state
                 .records
                 .iter()
@@ -941,6 +978,10 @@ fn execute(mut args: Args) -> Result<()> {
                     let record = backups::plan(&home, &directory, args.backup_key_file.as_deref())?;
                     backups::prepare(&record, node, &directory)?;
                 }
+                if args.prepare_replacement {
+                    show_replacement(&release, &directory)?;
+                    return Ok(());
+                }
                 finish_license(&api, &release, node, &directory, &args, &engine)
                     .map_err(|error| format!("Could not finish server license setup: {error}"))?;
                 server_directory = Some(directory.clone());
@@ -1223,6 +1264,40 @@ fn verify_invitation_binding(state: &State, binding: Option<&str>) -> Result<()>
     if actual.trim() != expected {
         return Err("Setup link is bound to another installation. No upgrade or new identity was started; select the matching server or request an approved replacement".into());
     }
+    Ok(())
+}
+
+fn show_replacement(release: &Release, directory: &Path) -> Result<()> {
+    let configuration = directory.join(".env");
+    if fs::metadata(&configuration)?.len() > 65_536 {
+        return Err("Replacement server configuration is too large".into());
+    }
+    let config = fs::read_to_string(configuration)?;
+    let private = config
+        .lines()
+        .find_map(|line| line.strip_prefix("VAULTS_TLS_DIR="))
+        .ok_or("Missing replacement installation identity directory")?;
+    if !Path::new(private).is_absolute() {
+        return Err("Replacement identity directory must be absolute".into());
+    }
+    let identity_path = Path::new(private).join("installation-id");
+    if fs::metadata(&identity_path)?.len() > 128 {
+        return Err("Replacement installation identity is too large".into());
+    }
+    let identity = fs::read_to_string(identity_path)?;
+    let id = uuid::Uuid::parse_str(identity.trim())?.to_string();
+    if release.installation_id.as_deref() == Some(id.as_str()) {
+        return Err(
+            "This server already has the identity assigned to the setup link. Resume normal setup"
+                .into(),
+        );
+    }
+    cliclack::note(
+        "Replacement server prepared",
+        format!(
+            "Replacement installation ID: {id}\nOpen Manage → Downloads and license → Reinstall or recover your server → Lost the installation identity?\nEnter this ID and your reason, confirm retirement of the old server, and request a replacement license.\nYour inviter/operator must approve it in Admin. Approval preserves the original expiry and limits.\nIf replacement is unavailable for this entitlement, contact your operator.\nAfter approval, copy a fresh setup link from Manage and rerun this installer normally to finish activation."
+        ),
+    )?;
     Ok(())
 }
 
@@ -1754,6 +1829,57 @@ fn replace_staged(staged: &Path, previous: &Path, root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replacement_preparation_conflicts_with_retaining_or_adopting_an_installation() {
+        assert!(
+            Args::try_parse_from(["installer", "--prepare-replacement"])
+                .unwrap()
+                .prepare_replacement
+        );
+        for option in ["--keep-existing-license", "--plan", "--discover"] {
+            assert!(Args::try_parse_from(["installer", "--prepare-replacement", option]).is_err());
+        }
+        assert!(
+            Args::try_parse_from(["installer", "--prepare-replacement", "--from", "existing"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn replacement_identity_is_validated_and_preparation_keeps_license_files_absent() {
+        let root =
+            std::env::temp_dir().join(format!("vaults-replacement-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        fs::write(
+            root.join(".env"),
+            format!("VAULTS_TLS_DIR={}\n", root.display()),
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        fs::write(root.join("installation-id"), &id).unwrap();
+        let mut release = Release {
+            protocol_version: 1,
+            artifacts: vec![],
+            source_revision: "a".repeat(40),
+            installation_id: Some(uuid::Uuid::new_v4().to_string()),
+            subscription: false,
+        };
+        assert!(show_replacement(&release, &root).is_ok());
+        assert_eq!(
+            fs::read_to_string(root.join("installation-id")).unwrap(),
+            id
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        release.installation_id = Some(id);
+        assert!(show_replacement(&release, &root).is_err());
+        fs::write(root.join("installation-id"), "x".repeat(129)).unwrap();
+        assert!(show_replacement(&release, &root).is_err());
+        fs::write(root.join("installation-id"), "invalid-id").unwrap();
+        assert!(show_replacement(&release, &root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn setup_link_option_preserves_the_invitation_alias() {
         for option in ["--setup-link", "--invitation"] {

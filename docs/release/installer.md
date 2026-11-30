@@ -8,6 +8,22 @@ built development desktop app to the resulting server.
 
 `127vaults-install` is a standalone Rust app with its own version, independent of downloaded server and client versions. Component selection happens before prerequisite work. No Rust, Node, pnpm or checkout is needed to start it.
 
+## Replace a retired server after losing its identity
+
+An activated setup link remains bound to its server installation ID even after
+the local server is deleted. Run `127vaults-install --prepare-replacement`
+with that link to initialize a replacement server and display its new ID.
+This mode selects the server component and pauses before licence activation.
+It refuses an existing active licensed server.
+
+For eligible entitlements, open Manage → Downloads and license → Reinstall or
+recover your server → Lost the installation identity. Enter the new ID and
+reason, confirm retirement of the old installation, and request a replacement.
+The inviter/operator approves the request in Admin, preserving the existing
+expiry and limits. Then generate a fresh setup link in Manage and run normal
+setup to activate the replacement and continue owner setup. Replacement
+availability follows the existing entitlement policy.
+
 Sign in to Manage, open **Downloads and license** for your paid order or approved trial, download the Windows x64 or Linux x64 installer, verify its SHA-256, and extract it. Choose **Copy setup link**, then run the installer and paste the link into its hidden prompt. Paid customers generate their own setup link after payment confirmation. Each link is private.
 
 In Manage, generate a setup link once, then copy the displayed link. The same link stays visible across signed-in devices, including after expiry. Generate a replacement only when needed.
