@@ -279,7 +279,7 @@ pub fn check_existing_runtime(directory: &Path, engine: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn existing_license(directory: &Path, engine: &str) -> Result<Value> {
+fn server_status(directory: &Path, engine: &str) -> Result<Value> {
     let server = running_service(directory, engine, "server")?;
     let output = Command::new(engine)
         .args([
@@ -292,16 +292,57 @@ pub fn existing_license(directory: &Path, engine: &str) -> Result<Value> {
         ])
         .bounded_output()?;
     if !output.status.success() {
-        return Err("Cannot verify the existing server license".into());
+        return Err("Cannot read the running server identity and license status".into());
     }
-    let status: Value = serde_json::from_slice(&output.stdout)?;
-    let config = fs::read_to_string(directory.join(".env"))?;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn identity_from_status(directory: &Path, status: &Value) -> Result<String> {
+    let identity = status["installationId"]
+        .as_str()
+        .ok_or("Running server identity is missing")?;
+    uuid::Uuid::parse_str(identity)?;
+    let configuration = directory.join(".env");
+    if fs::metadata(&configuration)?.len() > 65_536 {
+        return Err("Server configuration is too large".into());
+    }
+    let config = fs::read_to_string(configuration)?;
     let private = config
         .lines()
         .find_map(|line| line.strip_prefix("VAULTS_TLS_DIR="))
         .ok_or("Existing identity directory is missing")?;
-    let identity = fs::read_to_string(Path::new(private).join("installation-id"))?;
-    license_identity(&status, identity.trim())
+    if !Path::new(private).is_absolute() {
+        return Err("Existing identity directory must be absolute".into());
+    }
+    let marker = Path::new(private).join("installation-id");
+    match fs::metadata(&marker) {
+        Ok(metadata) if metadata.len() > 128 => {
+            return Err("Restored identity marker is too large".into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(identity.to_owned()),
+        Err(error) => return Err(error.into()),
+    }
+    match fs::read_to_string(marker) {
+        Ok(restored) if restored.trim() != identity => {
+            return Err("Restored and running installation identities differ".into());
+        }
+        Ok(_) => {}
+        Err(error) => {
+            return Err(format!("Cannot read the restored identity marker: {error}").into());
+        }
+    }
+    Ok(identity.to_owned())
+}
+
+pub fn installation_identity(directory: &Path, engine: &str) -> Result<String> {
+    identity_from_status(directory, &server_status(directory, engine)?)
+}
+
+pub fn existing_license(directory: &Path, engine: &str) -> Result<Value> {
+    let status = server_status(directory, engine)?;
+    let identity = identity_from_status(directory, &status)?;
+    license_identity(&status, &identity)
 }
 
 pub fn license_identity(status: &Value, identity: &str) -> Result<Value> {
@@ -324,6 +365,34 @@ pub fn license_identity(status: &Value, identity: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fresh_server_identity_does_not_require_a_restore_marker() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join(".env"),
+            format!("VAULTS_TLS_DIR={}\n", root.display()),
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let status = serde_json::json!({"installationId":id,"license":{"mode":"missing"}});
+        assert_eq!(identity_from_status(&root, &status).unwrap(), id);
+        fs::write(root.join("installation-id"), &id).unwrap();
+        assert_eq!(identity_from_status(&root, &status).unwrap(), id);
+        fs::write(
+            root.join("installation-id"),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap();
+        assert!(identity_from_status(&root, &status).is_err());
+        assert!(identity_from_status(&root, &serde_json::json!({})).is_err());
+        assert!(
+            identity_from_status(&root, &serde_json::json!({"installationId":"invalid"})).is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn live_discovery_excludes_development_and_test_namespaces() {
         for project in ["vaults-development", "vaults-test-review"] {

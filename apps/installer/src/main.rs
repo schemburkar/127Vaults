@@ -582,7 +582,11 @@ fn execute(mut args: Args) -> Result<()> {
         return Err("Invalid release metadata".into());
     }
     if args.components.contains(&Product::Server) {
-        let binding = verify_invitation_binding(&state, release.installation_id.as_deref());
+        let binding = verify_invitation_binding(
+            &state,
+            release.installation_id.as_deref(),
+            discovery::installation_identity,
+        );
         let existing = state
             .records
             .iter()
@@ -602,7 +606,11 @@ fn execute(mut args: Args) -> Result<()> {
                 {
                     return Err("An active licensed server already exists. Retain it or use the existing upgrade flow".into());
                 }
-                show_replacement(&release, &record.directory)?;
+                let identity = discovery::installation_identity(
+                    &record.directory,
+                    record.engine.as_deref().unwrap_or_default(),
+                )?;
+                show_replacement(&release, &identity)?;
                 return Ok(());
             }
         } else if binding.is_err() && existing.is_none() {
@@ -979,7 +987,8 @@ fn execute(mut args: Args) -> Result<()> {
                     backups::prepare(&record, node, &directory)?;
                 }
                 if args.prepare_replacement {
-                    show_replacement(&release, &directory)?;
+                    let identity = discovery::installation_identity(&directory, &engine)?;
+                    show_replacement(&release, &identity)?;
                     return Ok(());
                 }
                 finish_license(&api, &release, node, &directory, &args, &engine)
@@ -1249,43 +1258,28 @@ fn reconcile_discovered(
     Ok(())
 }
 
-fn verify_invitation_binding(state: &State, binding: Option<&str>) -> Result<()> {
+fn verify_invitation_binding(
+    state: &State,
+    binding: Option<&str>,
+    identify: impl Fn(&Path, &str) -> Result<String>,
+) -> Result<()> {
     let Some(expected) = binding else {
         return Ok(());
     };
     let record = state.records.iter().find(|r| r.product == Product::Server)
         .ok_or("This setup link is already bound to an installation. Start/adopt that server with --from; a replacement requires approval")?;
-    let config = fs::read_to_string(record.directory.join(".env"))?;
-    let private = config
-        .lines()
-        .find_map(|line| line.strip_prefix("VAULTS_TLS_DIR="))
-        .ok_or("Missing existing installation identity directory")?;
-    let actual = fs::read_to_string(Path::new(private).join("installation-id"))?;
-    if actual.trim() != expected {
+    let actual = identify(
+        &record.directory,
+        record.engine.as_deref().unwrap_or_default(),
+    )?;
+    if actual != expected {
         return Err("Setup link is bound to another installation. No upgrade or new identity was started; select the matching server or request an approved replacement".into());
     }
     Ok(())
 }
 
-fn show_replacement(release: &Release, directory: &Path) -> Result<()> {
-    let configuration = directory.join(".env");
-    if fs::metadata(&configuration)?.len() > 65_536 {
-        return Err("Replacement server configuration is too large".into());
-    }
-    let config = fs::read_to_string(configuration)?;
-    let private = config
-        .lines()
-        .find_map(|line| line.strip_prefix("VAULTS_TLS_DIR="))
-        .ok_or("Missing replacement installation identity directory")?;
-    if !Path::new(private).is_absolute() {
-        return Err("Replacement identity directory must be absolute".into());
-    }
-    let identity_path = Path::new(private).join("installation-id");
-    if fs::metadata(&identity_path)?.len() > 128 {
-        return Err("Replacement installation identity is too large".into());
-    }
-    let identity = fs::read_to_string(identity_path)?;
-    let id = uuid::Uuid::parse_str(identity.trim())?.to_string();
+fn show_replacement(release: &Release, identity: &str) -> Result<()> {
+    let id = uuid::Uuid::parse_str(identity)?.to_string();
     if release.installation_id.as_deref() == Some(id.as_str()) {
         return Err(
             "This server already has the identity assigned to the setup link. Resume normal setup"
@@ -1846,18 +1840,8 @@ mod tests {
     }
 
     #[test]
-    fn replacement_identity_is_validated_and_preparation_keeps_license_files_absent() {
-        let root =
-            std::env::temp_dir().join(format!("vaults-replacement-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
-        let root = fs::canonicalize(root).unwrap();
-        fs::write(
-            root.join(".env"),
-            format!("VAULTS_TLS_DIR={}\n", root.display()),
-        )
-        .unwrap();
+    fn replacement_identity_must_be_valid_and_different() {
         let id = uuid::Uuid::new_v4().to_string();
-        fs::write(root.join("installation-id"), &id).unwrap();
         let mut release = Release {
             protocol_version: 1,
             artifacts: vec![],
@@ -1865,19 +1849,11 @@ mod tests {
             installation_id: Some(uuid::Uuid::new_v4().to_string()),
             subscription: false,
         };
-        assert!(show_replacement(&release, &root).is_ok());
-        assert_eq!(
-            fs::read_to_string(root.join("installation-id")).unwrap(),
-            id
-        );
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
-        release.installation_id = Some(id);
-        assert!(show_replacement(&release, &root).is_err());
-        fs::write(root.join("installation-id"), "x".repeat(129)).unwrap();
-        assert!(show_replacement(&release, &root).is_err());
-        fs::write(root.join("installation-id"), "invalid-id").unwrap();
-        assert!(show_replacement(&release, &root).is_err());
-        fs::remove_dir_all(root).unwrap();
+        assert!(show_replacement(&release, &id).is_ok());
+        release.installation_id = Some(id.clone());
+        assert!(show_replacement(&release, &id).is_err());
+        assert!(show_replacement(&release, &"x".repeat(129)).is_err());
+        assert!(show_replacement(&release, "invalid-id").is_err());
     }
 
     #[test]
@@ -1996,16 +1972,10 @@ mod tests {
 
     #[test]
     fn bound_trial_refuses_another_identity_before_upgrade() {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        fs::create_dir(&root).unwrap();
-        fs::write(
-            root.join(".env"),
-            format!("VAULTS_TLS_DIR={}\n", root.display()),
-        )
-        .unwrap();
-        fs::write(root.join("installation-id"), "known-id\n").unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let root = PathBuf::from("existing-bundle");
         let mut state = State::default();
-        assert!(verify_invitation_binding(&state, Some("known-id")).is_err());
+        assert!(verify_invitation_binding(&state, Some(&id), |_, _| panic!("no server")).is_err());
         state.record(Record {
             product: Product::Server,
             digest: "old".into(),
@@ -2014,9 +1984,24 @@ mod tests {
             engine: Some("podman".into()),
             provider: None,
         });
-        assert!(verify_invitation_binding(&state, Some("known-id")).is_ok());
-        assert!(verify_invitation_binding(&state, Some("other-id")).is_err());
-        fs::remove_dir_all(root).unwrap();
+        assert!(
+            verify_invitation_binding(&state, Some(&id), |directory, engine| {
+                assert_eq!(directory, root);
+                assert_eq!(engine, "podman");
+                Ok(id.clone())
+            })
+            .is_ok()
+        );
+        assert!(
+            verify_invitation_binding(&state, Some(&uuid::Uuid::new_v4().to_string()), |_, _| Ok(
+                id.clone()
+            ))
+            .is_err()
+        );
+        assert!(
+            verify_invitation_binding(&state, Some(&id), |_, _| Err("status unavailable".into()))
+                .is_err()
+        );
     }
 
     #[test]
