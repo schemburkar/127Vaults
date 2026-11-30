@@ -373,7 +373,7 @@ fn execute(mut args: Args) -> Result<()> {
             .records
             .iter()
             .any(|record| record.product == Product::Server && record.complete)
-        && cliclack::confirm("Manage the server already installed on this computer?")
+        && cliclack::confirm("Manage this installed server's settings? Choose No to install client apps or join a server")
             .initial_value(true)
             .interact()?
     {
@@ -381,7 +381,7 @@ fn execute(mut args: Args) -> Result<()> {
             .item(
                 LocalServerAction::Setup,
                 "Finish local setup",
-                "Configure admin access or generate a first-owner code",
+                "Admin access, certificate trust, first owner and additional users",
             )
             .item(
                 LocalServerAction::Status,
@@ -413,8 +413,8 @@ fn execute(mut args: Args) -> Result<()> {
                 )
                 .item(
                     journey::Intent::Join,
-                    "Join an existing server",
-                    "Someone shared a server with me",
+                    "Install client apps / join an existing server",
+                    "Use a connection file, then a separate client download link",
                 )
                 .item(
                     journey::Intent::Repair,
@@ -465,10 +465,23 @@ fn execute(mut args: Args) -> Result<()> {
         && interactive
         && !args.yes
     {
+        cliclack::note(
+            "Two separate inputs",
+            "First select the downloaded .127vaults-server connection file. Paste its full path or drag it here. The next prompt asks for your client-only download link. A web link is not a connection file",
+        )?;
         let path: String =
-            cliclack::input("Path to the server connection file from your administrator")
+            cliclack::input("Connection file path (.127vaults-server; not a web link)")
+                .validate(|value: &String| {
+                    journey::connection_path(value, dirs::home_dir().as_deref())
+                        .and_then(|path| journey::Connection::read(&path))
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
                 .interact()?;
-        args.connection_file = Some(PathBuf::from(path.trim()));
+        args.connection_file = Some(journey::connection_path(
+            &path,
+            dirs::home_dir().as_deref(),
+        )?);
     }
     let connection = args
         .connection_file

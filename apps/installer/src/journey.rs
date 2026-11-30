@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use vaults_installer::{Product, Result};
 
@@ -22,6 +22,75 @@ pub fn recommended(intent: Intent, existing: &[Product]) -> Vec<Product> {
         Intent::Join | Intent::Repair => vec![Product::Desktop, Product::Extension],
     }
 }
+
+pub fn connection_path(input: &str, home: Option<&Path>) -> Result<PathBuf> {
+    connection_path_for(input, home, cfg!(windows))
+}
+
+fn connection_path_for(input: &str, home: Option<&Path>, windows: bool) -> Result<PathBuf> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 8192 || input.chars().any(char::is_control) {
+        return Err("Enter the path to your downloaded .127vaults-server file".into());
+    }
+    if input.starts_with("https://") || input.starts_with("http://") {
+        return Err("This is a link, not a file path. Select the downloaded .127vaults-server file here; paste your client download link at the following prompt".into());
+    }
+    if input.starts_with('{') || input.starts_with('[') {
+        return Err("Enter the downloaded connection file's path, not its contents".into());
+    }
+    if input.starts_with("file://") {
+        let url = url::Url::parse(input)?;
+        if url.host_str().is_some_and(|host| host != "localhost")
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Use a local connection file path".into());
+        }
+        return url
+            .to_file_path()
+            .map_err(|()| "Invalid local file URL".into());
+    }
+    if Path::new(input).is_file() {
+        return Ok(PathBuf::from(input));
+    }
+    let path = if windows {
+        if let Some(inner) = input.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+            inner.to_owned()
+        } else if let Some(inner) = input.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+            inner.replace("''", "'")
+        } else {
+            input.to_owned()
+        }
+    } else {
+        // Decode Terminal drag-and-drop quoting as data; never execute a shell.
+        let mut value = String::new();
+        let mut quote = None;
+        let mut chars = input.chars();
+        while let Some(ch) = chars.next() {
+            match (quote, ch) {
+                (None, '\'' | '"') => quote = Some(ch),
+                (Some(current), closing) if current == closing => quote = None,
+                (Some('\''), _) => value.push(ch),
+                (_, '\\') => value.push(
+                    chars
+                        .next()
+                        .ok_or("Incomplete escaped connection file path")?,
+                ),
+                _ => value.push(ch),
+            }
+        }
+        if quote.is_some() {
+            return Err("Close the quotes around the connection file path".into());
+        }
+        value
+    };
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        return Ok(home
+            .ok_or("Cannot resolve your home folder; enter the full file path")?
+            .join(rest));
+    }
+    Ok(PathBuf::from(path))
+}
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Connection {
@@ -36,7 +105,15 @@ pub struct Connection {
 impl Connection {
     pub fn read(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
-        fs::File::open(path)?.take(32769).read_to_end(&mut bytes)?;
+        if path.to_string_lossy().starts_with("https:")
+            || path.to_string_lossy().starts_with("http:")
+        {
+            return Err("A connection file path is required here. The client download link belongs in the following link prompt".into());
+        }
+        fs::File::open(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => format!("Connection file not found: {}. Paste its full path or drag the downloaded .127vaults-server file here", path.display()),
+            _ => format!("Cannot open the connection file {}: {error}", path.display()),
+        })?.take(32769).read_to_end(&mut bytes)?;
         if bytes.len() > 32768 {
             return Err("Connection file is too large".into());
         }
@@ -201,6 +278,78 @@ pub fn open_desktop(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connection_paths_accept_terminal_drag_drop_quotes_home_and_file_urls() {
+        let home = Path::new("/Users/example");
+        let expected = PathBuf::from("/Users/example/Downloads/127vaults (2).127vaults-server");
+        for input in [
+            "/Users/example/Downloads/127vaults (2).127vaults-server",
+            "'/Users/example/Downloads/127vaults (2).127vaults-server'",
+            "\"/Users/example/Downloads/127vaults (2).127vaults-server\"",
+            r"/Users/example/Downloads/127vaults\ \(2\).127vaults-server",
+            "~/Downloads/127vaults (2).127vaults-server",
+        ] {
+            assert_eq!(
+                connection_path_for(input, Some(home), false).unwrap(),
+                expected
+            );
+        }
+        let windows = r"C:\Users\example\Downloads\127vaults (2).127vaults-server";
+        for input in [
+            windows.to_owned(),
+            format!("\"{windows}\""),
+            format!("'{windows}'"),
+        ] {
+            assert_eq!(
+                connection_path_for(&input, None, true).unwrap(),
+                PathBuf::from(windows)
+            );
+        }
+        let root = std::env::temp_dir().join(format!("127v-path-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("owner's file.127vaults-server");
+        fs::write(&file, b"path parsing fixture").unwrap();
+        assert_eq!(connection_path(file.to_str().unwrap(), None).unwrap(), file);
+        assert_eq!(
+            connection_path(url::Url::from_file_path(&file).unwrap().as_str(), None).unwrap(),
+            file
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn connection_path_errors_distinguish_links_contents_and_missing_files_without_echoing_tokens()
+    {
+        let secret = uuid::Uuid::new_v4().to_string();
+        let link = format!("https://manage.example.com/join#private.{secret}");
+        let error = connection_path(&link, None).unwrap_err().to_string();
+        assert!(error.contains("following prompt"));
+        assert!(!error.contains(&secret));
+        assert!(
+            Connection::read(Path::new(&link))
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("following link prompt")
+        );
+        for invalid in [
+            "",
+            "{\"schemaVersion\":1}",
+            "'unfinished",
+            "file://remote/share/file",
+            "path\nother",
+        ] {
+            assert!(connection_path_for(invalid, None, false).is_err());
+        }
+        assert!(connection_path(&"x".repeat(8193), None).is_err());
+        let missing =
+            std::env::temp_dir().join(format!("missing-{}.127vaults-server", uuid::Uuid::new_v4()));
+        let error = match Connection::read(&missing) {
+            Ok(_) => panic!("missing file accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("Connection file not found"));
+        assert!(!error.contains("os error 2"));
+    }
     #[test]
     fn joining_never_recommends_server_and_repair_keeps_owned_components() {
         assert!(!recommended(Intent::Join, &[]).contains(&Product::Server));
