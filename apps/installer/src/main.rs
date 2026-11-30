@@ -1347,6 +1347,20 @@ fn finish_license(
         if args.expected_license.as_ref() != Some(&actual) {
             return Err("Existing installation/license changed during the update. Preserve backups and inspect the running server; no trial license was installed".into());
         }
+        // A completed license transfer may have stopped before renewal setup. Only
+        // use this entitlement's refresh credential when it matches this server.
+        if should_resume_subscription(release, actual["installationId"].as_str()) {
+            configure_subscription(node, directory, download_subscription_settings(api, true)?)?;
+            let mut start = Command::new(node);
+            start
+                .current_dir(directory)
+                .args(["server.mjs", "install", "start"]);
+            add_options(&mut start, args, engine, false);
+            existing_identity_options(&mut start, directory)?;
+            prerequisites::run(&mut start).map_err(|error| {
+                format!("Could not start the server after renewal setup: {error}")
+            })?;
+        }
         cliclack::log::success(
             "Existing license, installation binding and expiry preserved; no trial activation or license download",
         )?;
@@ -1397,34 +1411,9 @@ fn finish_license(
             .arg(&path);
         add_options(&mut install, args, engine, false);
         existing_identity_options(&mut install, directory)?;
-        prerequisites::run(&mut install)?;
-        if let Some(settings) = subscription {
-            let subscription_path =
-                directory.join(format!("subscription-{}.json", uuid::Uuid::new_v4()));
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&subscription_path)?;
-            let written = file.write_all(&settings);
-            drop(file);
-            let mut configure = Command::new(node);
-            configure
-                .current_dir(directory)
-                .args(["server.mjs", "install", "subscription", "--file"])
-                .arg(&subscription_path);
-            add_options(&mut configure, args, engine, false);
-            let result = (|| -> Result<()> {
-                written?;
-                existing_identity_options(&mut configure, directory)?;
-                prerequisites::run(&mut configure)
-            })();
-            let _ = fs::remove_file(subscription_path);
-            result?;
-        }
+        prerequisites::run(&mut install)
+            .map_err(|error| format!("Could not install the signed server license: {error}"))?;
+        configure_subscription(node, directory, subscription)?;
         let mut start = Command::new(node);
         start
             .current_dir(directory)
@@ -1435,6 +1424,53 @@ fn finish_license(
     })();
     let _ = fs::remove_file(path);
     result
+}
+
+fn should_resume_subscription(release: &Release, identity: Option<&str>) -> bool {
+    release.subscription && identity.is_some() && release.installation_id.as_deref() == identity
+}
+
+fn configure_subscription(
+    node: &Path,
+    directory: &Path,
+    subscription: Option<Vec<u8>>,
+) -> Result<()> {
+    if let Some(settings) = subscription {
+        let subscription_path =
+            directory.join(format!("subscription-{}.json", uuid::Uuid::new_v4()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&subscription_path)?;
+        let written = file.write_all(&settings);
+        drop(file);
+        let mut configure = Command::new(node);
+        configure
+            .current_dir(directory)
+            .args([
+                "--input-type=module",
+                "--eval",
+                include_str!("../subscription-setup.mjs"),
+                "--",
+                "--installer-subscription",
+            ])
+            .arg(directory)
+            .arg(&subscription_path);
+        let result = (|| -> Result<()> {
+            written?;
+            prerequisites::run(&mut configure).map_err(|error| {
+                format!("Could not configure automatic subscription renewal: {error}").into()
+            })
+        })();
+        let _ = fs::remove_file(subscription_path);
+        result?;
+    }
+
+    Ok(())
 }
 
 fn download_subscription_settings(api: &transport::Api, needed: bool) -> Result<Option<Vec<u8>>> {
@@ -1888,6 +1924,31 @@ mod tests {
                 .unwrap()
                 .prepare_replacement
         );
+    }
+
+    #[test]
+    fn renewal_resume_never_uses_another_installations_credential() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut release = Release {
+            protocol_version: 1,
+            artifacts: vec![],
+            source_revision: "a".repeat(40),
+            installation_id: Some(id.clone()),
+            subscription: true,
+            replacement_supported: true,
+        };
+        assert!(should_resume_subscription(&release, Some(&id)));
+        assert!(!should_resume_subscription(
+            &release,
+            Some(&uuid::Uuid::new_v4().to_string())
+        ));
+        assert!(!should_resume_subscription(&release, None));
+        release.subscription = false;
+        assert!(!should_resume_subscription(&release, Some(&id)));
+        release.subscription = true;
+        release.installation_id = None;
+        assert!(!should_resume_subscription(&release, Some(&id)));
+        assert!(!should_resume_subscription(&release, None));
     }
 
     #[test]

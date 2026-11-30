@@ -97,6 +97,7 @@ export async function gates(plan, source) {
     checks.push({ name, status: 'passed' });
   };
   if (plan.product === 'installer') {
+    await record('subscription setup and resume tests', () => execute(process.execPath, ['--test', 'apps/installer/subscription-setup.test.mjs'], { cwd: source }));
     await record('Rust installer tests', () => execute('cargo', ['test', '--locked', '-p', 'vaults-installer'], { cwd: source }));
     await record('Rust installer lint', () => execute('cargo', ['clippy', '--locked', '-p', 'vaults-installer', '--all-targets', '--', '-D', 'warnings'], { cwd: source }));
   }

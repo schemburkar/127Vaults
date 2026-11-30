@@ -86,7 +86,7 @@ const restoredIdentity = argv.find((value, index) => argv[index - 1] === '--rest
 const configuration = await readFile('.env','utf8').catch(error => { if(error.code === 'ENOENT') return ''; throw error; });
 const privateDir = installationPrivateDirectory(argv, configuration);
 const provider = argv.find((value, index) => argv[index - 1] === '--compose-provider');
-if (!['init', 'start', 'status', 'identify', 'license', 'revoke', 'stop', 'bootstrap', 'restore'].includes(action)) throw Error('Use init, start, status, identify, license, revoke, stop, bootstrap, or restore.');
+if (!['init', 'start', 'status', 'identify', 'license', 'subscription', 'revoke', 'stop', 'bootstrap', 'restore'].includes(action)) throw Error('Use init, start, status, identify, license, subscription, revoke, stop, bootstrap, or restore.');
 const [endpointA, endpointB] = networkAddress.split('.').map(Number);
 if (!['127.0.0.1', 'localhost'].includes(networkAddress) && !(isIP(networkAddress) === 4 &&
   (endpointA === 10 || (endpointA === 192 && endpointB === 168) || (endpointA === 172 && endpointB >= 16 && endpointB <= 31))) && !(useTailscale && tailscaleIPv4(networkAddress))) throw Error('Use loopback, a private IPv4 endpoint, or discovered Tailscale with --tailscale.');
