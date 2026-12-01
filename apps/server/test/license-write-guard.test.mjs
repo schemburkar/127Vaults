@@ -74,5 +74,6 @@ test('signed license grace blocks writes and renewal reopens them', async () => 
     assert.equal(await revokedGuard({ method: 'POST', url: '/api/v1/vaults', headers }, response), true);
     assert.equal(response.status, 423);
     assert.deepEqual(response.body, { error: 'license_revoked' });
+    assert.equal(await revokedGuard({ method: 'GET', url: '/api/v1/vaults', headers }, response), false);
   } finally { await new Promise(resolve => server.close(resolve)); await rm(dir, { recursive: true, force: true }); }
 });

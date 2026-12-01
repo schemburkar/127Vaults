@@ -14,7 +14,8 @@ The private page now keeps license/key downloads and recovery instructions visib
    cannot authorize retirement.
 2. Manage archives the old signed licence and revocation, clears the active
    installation binding and disables previous installer, client-download and
-   machine refresh grants. It retains licence history rather than deleting it.
+   machine refresh grants. A retired machine credential can retrieve only its
+   own signed revocation. Licence history is retained rather than deleted.
 3. Generate a fresh setup link and run ordinary installation on the new or
    cleared computer. Do not supply a replacement UUID or replacement flags.
 4. Normal activation signs a licence for exactly one new identity with the same
@@ -22,9 +23,12 @@ The private page now keeps license/key downloads and recovery instructions visib
    increases; the original activation time is retained. Retries are idempotent;
    concurrent new identities cannot both claim the entitlement. Expired access
    is not renewed by replacing a server.
-5. Retired IDs cannot activate again. An offline old server is not remotely
-   stopped by recording revocation; enforcement remains SRV-023. A fresh server
-   does not restore lost ciphertext or keys.
+5. Retired IDs cannot activate again. Updated managed servers check at most every
+   seven days and accept a signed 30-day offline allowance. Confirmed retirement
+   or an expired allowance blocks writes and new users, retaining encrypted reads
+   for export. Licence expiry and clock locks still apply. Old bundles need an
+   update and installer rerun; retirement cannot change disconnected old software.
+   A fresh server does not restore lost ciphertext or keys.
 
 The earlier operator approval API remains for historical pending requests.
 New Manage replacements do not create approval requests.

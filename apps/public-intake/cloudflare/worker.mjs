@@ -1,4 +1,5 @@
 import { clientGrant, clientArtifact, personalTrialAccess } from './client-downloads.mjs';
+import { handleLicenseValidation, signedValidation } from './license-validation.mjs';
 import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
 import { validateRequest } from '../src/validate-request.mjs';
 import { validIntakeOrigin } from '../src/intake-origin.mjs';
@@ -242,8 +243,16 @@ async function dispatch(request, env, now, schedule) {
     mode: env.CUSTOMER_EMAIL_MODE ?? 'manual', dailyLimit: Number(env.CUSTOMER_EMAIL_DAILY_LIMIT ?? 90),
     monthlyLimit: Number(env.CUSTOMER_EMAIL_MONTHLY_LIMIT ?? 2800),
   });
+  const validation = await handleLicenseValidation(request, env, store, entitledRelease, at, { body, fail });
+  if (validation !== null) return json(200, validation);
   const billing = await handleBilling(request, env, store, release, at, operatorAuthorized);
-  if (billing !== null) return json(200, billing);
+  if (billing !== null) {
+    if (/^\/api\/billing\/[a-f0-9]{64}\/refresh$/.test(path) && billing.license) {
+      const row = await store.get(path.split('/')[3]);
+      return json(200, await signedValidation(billing, env, () => entitledRelease(env, row.trial), at));
+    }
+    return json(200, billing);
+  }
   if (path === '/api/access-admin/session' && request.method === 'POST') {
     empty(await body(request));
     if (!await equal(bearer, env.OPERATOR_TOKEN)) fail(401, 'access_required');
@@ -413,8 +422,15 @@ async function dispatch(request, env, now, schedule) {
       });
       record = { ...record, installationId: input.installationId, license,
         replacementCount: (record.replacementCount ?? 0) + 1, replacedAt: installedAt,
-        previousRevocation: record.revocation, replacementHistory: [...(record.replacementHistory ?? []), { installationId: old.installationId, licenseId: old.licenseId, license: record.license, revokedAt: record.replacementRequest.requestedAt, replacedAt: installedAt, revocation: record.revocation }], ticketHash: null, ticketUntil: 0 };
+        previousRevocation: record.revocation, replacementHistory: [...(record.replacementHistory ?? []), { installationId: old.installationId, licenseId: old.licenseId, license: record.license,
+          refreshHashes: [...new Set([record.licenseMonitor?.refreshHash, record.billing?.refreshHash].filter(Boolean))],
+          revokedAt: record.replacementRequest.requestedAt, replacedAt: installedAt, revocation: record.revocation }], ticketHash: null, ticketUntil: 0, clientDownloads: [] };
       delete record.revocation; delete record.replacementRequest;
+      delete record.licenseMonitor;
+      if (record.billing) {
+        const refreshToken = token();
+        record.billing = { ...record.billing, refreshToken, refreshHash: await hash(refreshToken) };
+      }
       delete record.emailState; delete record.emailAttemptedAt; delete record.emailAttemptId;
       if (record.invitation) {
         const link = /https:\/\/[^\s]+#[a-f0-9]{64}\.[A-Za-z0-9_-]{43}/.exec(record.invitation.text)?.[0];
@@ -498,7 +514,7 @@ async function dispatch(request, env, now, schedule) {
     && !installerPolicy(installerVersion, env.INSTALLER_MIN_VERSION ?? '0.1.0')) fail(426, 'installer_update_required');
   if (action === 'installer' && request.method === 'GET') return json(200, {
     licenseExpiresAt: record.expiresAt ?? null, retiredInstallationIds: (record.replacementHistory ?? []).map(item => item.installationId), protocolVersion: installerProtocol, minimumInstallerVersion: env.INSTALLER_MIN_VERSION ?? '0.1.0',
-    ...(personalPurchase ? { subscription: true } : {}),
+    subscription: true,
     installationId: record.installationId ?? null, sourceRevision: catalogue.sourceRevision,
     artifacts: catalogue.artifacts.map(publicArtifact),
   });
@@ -530,12 +546,14 @@ async function dispatch(request, env, now, schedule) {
     if (old.installationId !== previous || old.expiresAt !== record.expiresAt) fail(409, 'replacement_unavailable');
     await revoke(record, env, signingKey, at);
     const history = { installationId: previous, licenseId: old.licenseId, license: record.license,
+      refreshHashes: [...new Set([record.licenseMonitor?.refreshHash, record.billing?.refreshHash].filter(Boolean))],
       revokedAt: record.replacementRequest?.requestedAt ?? retiredAt, replacedAt: null, revocation: record.revocation,
       reason: 'Owner retired the lost server in Manage' };
     record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: record.revocation,
       replacementActivation: { installationId: previous, licenseId: old.licenseId, retiredAt },
       replacementHistory: [...(record.replacementHistory ?? []), history], ticketHash: null, ticketUntil: 0, clientDownloads: [] };
     delete record.revocation; delete record.replacementRequest;
+    delete record.licenseMonitor;
     for (const field of ['portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil', 'portalInstallerParent']) delete record[field];
     if (record.billing) {
       record.billing = { ...record.billing };
@@ -618,8 +636,13 @@ async function dispatch(request, env, now, schedule) {
     } : {}) });
   }
   if (action === 'license' && request.method === 'GET' && record.license) return attachment('trial-license.json', record.license);
-  if (action === 'subscription' && request.method === 'GET' && personalPurchase && record.license && !record.revocation) {
-    return attachment('subscription.json', JSON.stringify({ refreshToken: record.billing.refreshToken,
+  if (action === 'subscription' && request.method === 'GET' && record.license && !record.revocation) {
+    if (!record.licenseMonitor || record.licenseMonitor.installationId !== record.installationId) {
+      const refreshToken = record.billing?.refreshToken ?? token();
+      record = { ...record, licenseMonitor: { installationId: record.installationId, refreshToken, refreshHash: await hash(refreshToken) } };
+      await store.save(row, record);
+    }
+    return attachment('subscription.json', JSON.stringify({ refreshToken: record.licenseMonitor.refreshToken,
       refreshUrl: `${customerOrigin}/api/billing/${id}/refresh` }));
   }
   if (action === 'public-keys' && request.method === 'GET') return attachment('trial-issuer-keys.json', JSON.stringify({ [env.TRIAL_ISSUER_KEY_ID]: publicKey }, null, 2));

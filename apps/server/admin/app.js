@@ -127,7 +127,10 @@ function licenseSummary(license) {
   const details = license ? `<p>${escapeHtml(license.plan ?? 'License')} · ${escapeHtml(license.mode)}</p>
     <p>${escapeHtml(seatSummary(license))}</p>
     ${license.expiresAt ? `<p>License expires ${escapeHtml(date(license.expiresAt))}.</p>` : ''}
-    ${license.mode === 'read-only' && license.readOnlyUntil ? `<p>Read-only access ends ${escapeHtml(date(license.readOnlyUntil))}.</p>` : ''}` : '<p>License details are unavailable.</p>';
+    ${license.validation ? `<p>Licence validation: ${escapeHtml(license.validation.state)}. Last successful check: ${escapeHtml(date(license.validation.lastCheckedAt))}. Next scheduled check: ${escapeHtml(date(license.validation.nextCheckAt))}.</p><p>Offline allowance ends ${escapeHtml(date(license.validation.offlineUntil))}. Checks run at most once every seven days when the server is used.</p>` : ''}
+    ${license.mode === 'revoked' ? '<p>This installation is retired. Writes and new users are disabled; existing users can read encrypted data for export or recovery.</p>' : ''}
+    ${license.validation?.state === 'overdue' ? '<p>The offline allowance has ended. Writes and new users are disabled until the server can validate again. Existing licence expiry still applies.</p>' : ''}
+    ${license.mode === 'read-only' && license.validation?.state !== 'overdue' && license.readOnlyUntil ? `<p>Read-only access ends ${escapeHtml(date(license.readOnlyUntil))}.</p>` : ''}` : '<p>License details are unavailable.</p>';
   return `<section class="panel"><h2>Installed license and seats</h2>${details}
     <a href="https://manage.127vaults.com/" rel="noreferrer">Manage subscription</a></section>`;
 }

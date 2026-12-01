@@ -1,3 +1,4 @@
+import { verifyLicenseValidationFile as validateLease } from '../../server/src/license-status.mjs';
 import { issueClientLink } from '../cloudflare/client-downloads.mjs';
 import { testWorker } from '../../../scripts/cloudflare/test-worker.mjs';
 import test from 'node:test';
@@ -1322,7 +1323,7 @@ test('Manage retirement can supersede a legacy pending request and never restart
   assert.equal(expired.status, 409); assert.equal((await expired.json()).error, 'license_expired');
 });
 
-test('Manage retirement clears paid-server refresh credentials until fresh activation', async t => {
+test('Manage retirement clears paid-server grants while retaining retirement-only delivery', async t => {
   const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
   const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
   const row = await store.get(f.id), oldToken = randomBytes(32).toString('base64url');
@@ -1335,6 +1336,12 @@ test('Manage retirement clears paid-server refresh credentials until fresh activ
   assert.equal((await f.retire()).status, 200);
   let current = await store.get(f.id); assert.equal(current.trial.billing.refreshHash, undefined); assert.equal(current.trial.billing.refreshToken, undefined);
   assert.equal(current.trial.conversionInstallationId, null);
+  const deliveryPath = '/api/billing/' + f.id + '/refresh';
+  const retiredReply = await f.post(deliveryPath, { installationId: previousInstallationId }, oldToken);
+  assert.equal(retiredReply.status, 200);
+  const retiredBody = await retiredReply.json();
+  assert.equal(retiredBody.validation, undefined);
+  assert.equal(verifyLicenseRevocationFile(retiredBody.revocation, f.publicKeys, previousInstallationId).installationId, previousInstallationId);
   const installationId = randomUUID(); assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
   const next = verifyLicenseFile(await (await f.get(a.base + '/license', a.token)).text(), f.publicKeys, installationId);
   assert.equal(next.plan, 'personal'); assert.equal(next.sequence, 4); assert.equal(next.expiresAt, row.trial.expiresAt);
@@ -1375,6 +1382,7 @@ test('self-service replacement request revokes old license; owner issues a new b
   const request = { installationId: newId, reason: 'Lost server identity in a test machine failure', retired: true };
   assert.equal((await f.post(`${a.base}/replacement-request`, request, a.token)).status, 409);
   await f.post(`${a.base}/activate`, { installationId: oldId }, a.token);
+  const machineConfig = await (await f.get(`${a.base}/subscription`, a.token)).json();
   const original = verifyLicenseFile(await (await f.get(`${a.base}/license`, a.token)).text(), f.publicKeys, oldId);
   assert.equal((await f.post(`${a.base}/replacement-request`, { ...request, retired: false }, a.token)).status, 400);
   assert.equal((await f.post(`${a.base}/replacement-request`, { ...request, installationId: oldId }, a.token)).status, 409);
@@ -1401,6 +1409,11 @@ test('self-service replacement request revokes old license; owner issues a new b
   assert.equal(expiredApproval.status, 409); assert.equal((await expiredApproval.json()).error, 'license_expired');
   const issued = await f.post(`${admin}/${id}/replace-installation`, { installationId: newId, retired: true }, f.operatorToken);
   assert.equal(issued.status, 200, await issued.clone().text());
+  const monitorPath = new URL(machineConfig.refreshUrl).pathname;
+  const retired = await f.post(monitorPath, { installationId: oldId }, machineConfig.refreshToken);
+  assert.equal(retired.status, 200);
+  assert.equal((await retired.json()).validation, undefined);
+  assert.equal((await f.post(monitorPath, { installationId: newId }, machineConfig.refreshToken)).status, 403);
   const state = await issued.json(); assert.equal(state.installationId, newId); assert.equal(state.replacementCount, 1);
   assert.equal(state.replacementRequest, null); assert.equal(state.expiresAt, original.expiresAt);
   const next = verifyLicenseFile(await (await f.get(`${a.base}/license`, a.token)).text(), f.publicKeys, newId);
@@ -1522,4 +1535,47 @@ test('operator coupon directory is read-only, paginated and strips provider-priv
  assert.equal(result.page,2);assert.equal(result.hasMore,false);assert.equal(result.coupons[0].status,'Available');assert.deepEqual(result.coupons[0].plans,['commercial-monthly']);assert.equal(JSON.stringify(result).includes('private'),false);
  await assert.rejects(handleBilling(f.req('/api/access-admin/billing/coupons?page=0'),f.env,f.store,f.release,Date.now(),true,provider));
  await assert.rejects(handleBilling(f.req('/api/access-admin/billing/coupons'),f.env,f.store,f.release,Date.now(),false,provider));assert.equal(calls,1);
+});
+
+
+test('managed trial checks use durable machine credentials and signed seven-day/thirty-day leases without billing', async t => {
+  const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
+  const metadata = await (await f.mf.dispatchFetch(origin + a.base + '/installer', { headers: { Authorization: 'Bearer ' + a.token, 'X-127Vaults-Installer-Version': '0.1.26' } })).json();
+  assert.equal(metadata.subscription, true);
+  const config = await (await f.get(a.base + '/subscription', a.token)).json();
+  const again = await (await f.get(a.base + '/subscription', a.token)).json();
+  assert.equal(config.refreshToken, again.refreshToken);
+  const path = new URL(config.refreshUrl).pathname;
+  const active = await f.post(path, { installationId: previousInstallationId }, config.refreshToken);
+  assert.equal(active.status, 200);
+  const result = await active.json(), license = verifyLicenseFile(result.license, f.publicKeys, previousInstallationId);
+  const lease = validateLease(result.validation, f.publicKeys, previousInstallationId, license);
+  assert.equal(Date.parse(lease.nextCheckAt) - Date.parse(lease.checkedAt), 7 * 86400000);
+  assert.equal(Date.parse(lease.validUntil) - Date.parse(lease.checkedAt), 30 * 86400000);
+  assert.notEqual((await f.post(path, { installationId: randomUUID() }, config.refreshToken)).status, 200);
+  assert.notEqual((await f.post(path, { installationId: previousInstallationId }, randomBytes(32).toString('base64url'))).status, 200);
+  assert.equal((await f.post(path, { installationId: previousInstallationId, extra: 'x'.repeat(4096) }, config.refreshToken)).status, 413);
+  assert.equal((await f.post(path.replace('/refresh', '/client-link'), {}, config.refreshToken)).status, 200);
+  assert.notEqual((await f.get(a.base + '/license', config.refreshToken)).status, 200);
+  assert.notEqual((await f.post('/api/billing/' + f.id + '/portal', {}, config.refreshToken)).status, 200);
+});
+
+test('retired monitor and legacy billing credentials can retrieve only their own signed revocation after replacement', async t => {
+  const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
+  const config = await (await f.get(a.base + '/subscription', a.token)).json(), path = new URL(config.refreshUrl).pathname;
+  assert.equal((await f.retire()).status, 200);
+  const newId = randomUUID();
+  assert.equal((await f.post(a.base + '/activate', { installationId: newId }, a.token)).status, 200);
+  const revoked = await f.post(path, { installationId: previousInstallationId }, config.refreshToken);
+  assert.equal(revoked.status, 200);
+  const result = await revoked.json();
+  assert.equal(result.validation, undefined);
+  const old = verifyLicenseFile(result.license, f.publicKeys, previousInstallationId);
+  assert.equal(verifyLicenseRevocationFile(result.revocation, f.publicKeys, previousInstallationId, old.licenseId).installationId, previousInstallationId);
+  assert.equal((await f.post(path, { installationId: newId }, config.refreshToken)).status, 403);
+  assert.equal((await f.post(path.replace('/refresh', '/client-link'), {}, config.refreshToken)).status, 403);
+  const nextConfig = await (await f.get(a.base + '/subscription', a.token)).json();
+  assert.notEqual(nextConfig.refreshToken, config.refreshToken);
+  const next = await (await f.post(path, { installationId: newId }, nextConfig.refreshToken)).json();
+  validateLease(next.validation, f.publicKeys, newId, verifyLicenseFile(next.license, f.publicKeys, newId));
 });

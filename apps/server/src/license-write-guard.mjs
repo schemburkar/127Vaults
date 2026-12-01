@@ -32,7 +32,9 @@ export function createLicenseWriteGuard({ pool, authenticate, origin, licenseFil
       const result = await pool.query('SELECT id FROM vaults.installation WHERE singleton=true');
       if (result.rows.length !== 1) throw Error('installation_unavailable');
       const status = await loadLicenseStatus({ licenseFile, publicKeyFile, revocationFile, installationId: result.rows[0].id, clock });
-      if (status.mode === 'active' || (!write && status.mode === 'read-only')) return false;
+      // Retired/offline-overdue servers preserve authenticated encrypted reads
+      // for export/recovery, while writes and onboarding remain blocked.
+      if (status.mode === 'active' || (!write && ['read-only', 'revoked'].includes(status.mode))) return false;
       writeError(res, 423, status.mode === 'missing' ? 'license_required' : status.mode === 'revoked' ? 'license_revoked'
         : status.mode === 'locked' ? 'license_locked' : 'license_read_only');
     } catch (error) {

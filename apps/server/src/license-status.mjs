@@ -2,6 +2,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { subscriptionLicense } from './subscription-refresh.mjs';
+import { LICENSE_CHECK_INTERVAL_MS, LICENSE_OFFLINE_GRACE_MS, LICENSE_VALIDATION_DOMAIN } from './license-validation-policy.mjs';
 import { SERVER_MAJOR_VERSION, compatiblePersonalMajor } from './license-version.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -55,8 +56,18 @@ export function licenseStatus(license, now = new Date()) {
 }
 
 export function verifyLicenseRevocationFile(file, publicKeys, installationId, licenseId = null) {
-  if (typeof file !== 'string' || Buffer.byteLength(file) > 4096 || !uuid.test(installationId)
-    || (licenseId !== null && !uuid.test(licenseId))) fail();
+  if (!uuid.test(installationId) || (licenseId !== null && !uuid.test(licenseId))) fail();
+  const payload = verifySignedRecord(file, publicKeys, '127Vaults license revocation v1', 4096);
+  if (!keys(payload, ['revocationId', 'installationId', 'licenseId', 'issuedAt', 'revokedAt'])
+    || !uuid.test(payload.revocationId) || payload.installationId !== installationId
+    || !uuid.test(payload.licenseId) || (licenseId !== null && payload.licenseId !== licenseId)
+    || !iso(payload.issuedAt) || !iso(payload.revokedAt)
+    || payload.issuedAt > payload.revokedAt) fail();
+  return payload;
+}
+
+function verifySignedRecord(file, publicKeys, domain, maximum) {
+  if (typeof file !== 'string' || Buffer.byteLength(file) > maximum) fail();
   let envelope;
   try { envelope = JSON.parse(file); } catch { fail(); }
   if (!keys(envelope, ['schemaVersion', 'keyId', 'payload', 'signature']) || envelope.schemaVersion !== 1
@@ -68,20 +79,25 @@ export function verifyLicenseRevocationFile(file, publicKeys, installationId, li
     || signature.toString('base64url') !== envelope.signature) fail();
   let payload;
   try { payload = JSON.parse(bytes.toString('utf8')); } catch { fail(); }
-  if (!keys(payload, ['revocationId', 'installationId', 'licenseId', 'issuedAt', 'revokedAt'])
-    || !uuid.test(payload.revocationId) || payload.installationId !== installationId
-    || !uuid.test(payload.licenseId) || (licenseId !== null && payload.licenseId !== licenseId)
-    || !iso(payload.issuedAt) || !iso(payload.revokedAt)
-    || payload.issuedAt > payload.revokedAt) fail();
   let key;
   try { key = createPublicKey(publicKeys[envelope.keyId]); } catch { fail(); }
   if (key.asymmetricKeyType !== 'ed25519'
-    || !verify(null, Buffer.concat([Buffer.from('127Vaults license revocation v1\0'), bytes]), key, signature)) fail();
+    || !verify(null, Buffer.concat([Buffer.from(domain + '\0'), bytes]), key, signature)) fail();
+  return payload;
+}
+
+export function verifyLicenseValidationFile(file, publicKeys, installationId, license) {
+  const payload = verifySignedRecord(file, publicKeys, LICENSE_VALIDATION_DOMAIN, 4096);
+  if (!keys(payload, ['installationId', 'licenseId', 'sequence', 'checkedAt', 'nextCheckAt', 'validUntil'])
+    || payload.installationId !== installationId || payload.licenseId !== license.licenseId || payload.sequence !== license.sequence
+    || !iso(payload.checkedAt) || !iso(payload.nextCheckAt) || !iso(payload.validUntil)
+    || Date.parse(payload.nextCheckAt) - Date.parse(payload.checkedAt) !== LICENSE_CHECK_INTERVAL_MS
+    || Date.parse(payload.validUntil) - Date.parse(payload.checkedAt) !== LICENSE_OFFLINE_GRACE_MS) fail();
   return payload;
 }
 
 export async function loadLicenseStatus({ licenseFile, publicKeyFile, revocationFile, installationId, now = new Date(), clock,
-  subscriptionFile = process.env.VAULTS_SUBSCRIPTION_FILE }) {
+  subscriptionFile = process.env.VAULTS_SUBSCRIPTION_FILE, fetcher }) {
   if (!licenseFile && !publicKeyFile) {
     if (revocationFile) fail();
     return licenseStatus(null, now);
@@ -95,13 +111,15 @@ export async function loadLicenseStatus({ licenseFile, publicKeyFile, revocation
   if (!keys || typeof keys !== 'object' || Array.isArray(keys)) fail();
   const effective = subscriptionFile ? await subscriptionLicense({ configFile: subscriptionFile,
     stateFile: join(dirname(clock?.path ?? licenseFile), 'subscription-license.json'), installationId,
-    keys, original: file, verify: verifyLicenseFile, verifyRevocation: verifyLicenseRevocationFile, now: observed.now.getTime() }) : { license: file };
+    keys, original: file, verify: verifyLicenseFile, verifyRevocation: verifyLicenseRevocationFile, verifyValidation: verifyLicenseValidationFile, now: observed.now.getTime(), fetcher }) : { license: file };
   const license = verifyLicenseFile(effective.license, keys, installationId);
   const status = licenseStatus(license, observed.now);
   const revocation = [effective.revocation, revocationSource].filter(Boolean)
     .map(source => verifyLicenseRevocationFile(source, keys, installationId))
     .find(value => value.licenseId === license.licenseId && observed.now >= new Date(value.revokedAt));
   const revoked = Boolean(revocation);
-  return { ...status, mode: revoked ? 'revoked' : observed.clockState === 'rollback_detected' ? 'locked' : status.mode,
+  return { ...status, mode: observed.clockState === 'rollback_detected' || status.mode === 'locked' ? 'locked' : revoked ? 'revoked'
+    : effective.validationState === 'overdue' && status.mode === 'active' ? 'read-only' : status.mode,
+    validation: effective.validationState ? { state: effective.validationState, lastCheckedAt: effective.lastCheckedAt, nextCheckAt: effective.nextCheckAt, offlineUntil: effective.offlineUntil } : null,
     revokedAt: revoked ? revocation.revokedAt : null, clockState: observed.clockState };
 }

@@ -120,14 +120,26 @@ See [measured package reduction and validation scope](../release/server-package-
 
 ## SRV-023 — Enforce replacement licence revocation on old vault servers
 
-Open; user-deferred on 2026-11-30. Manage-led replacement records a signed
-revocation, clears the active binding, invalidates old installer/client/refresh
-grants and preserves the entitlement for ordinary fresh activation. Retired IDs
-cannot activate again. Implement authenticated periodic revocation/entitlement validation,
-a defined offline grace period, persistent rollback-resistant last-known status,
-and safe behaviour after expiry of that grace. A retired server must stop normal
-licensed operation when revocation is detected or its allowed offline period
-ends, while preserving encrypted data and a recovery/export path. Cover lost
-hosts returning online, disconnected hosts, network failures, restores, cloned
-identities, credential rotation, clock rollback, retries and concurrent
-replacement. Recording a revocation alone does not remotely stop an offline host.
+Implemented 2026-12-01; rollout requires the coordinated Manage Worker and server
+bundle release. Manage replacement keeps a retired credential restricted to its
+own signed revocation; it cannot access the replacement, downloads or billing.
+All managed licence types receive durable machine configuration through normal
+installer activation/resume. Active subscriptions retain provider renewal checks.
+
+Checks and failed-request retries run at most every seven days, on licensed use,
+with durable caching, request coalescing and process locks. Signed validation is
+bound to installation, licence ID and sequence, with a 30-day offline allowance.
+Outages cannot extend it. Missing/expired validation makes an otherwise active
+licence read-only; confirmed revocation blocks writes and new enrollment while
+retaining authenticated encrypted reads for export. Existing expiry/clock locks
+still apply. Confirmed revocations persist and stop further network checks.
+
+Tests cover returning retired hosts, replacement isolation, renewal, malformed
+and forged inputs, replay, restored cache, credential rotation, stale locks,
+outages, concurrency and clock rollback. Copies sharing an installation identity
+are revoked together; this cannot distinguish physical clones. The host owner
+controls executable code and local storage: offline enforcement is not hardware
+attestation. Restoring a still-valid signed lease permits only its remaining
+window, never a new 30 days. Previously installed servers require the updated
+bundle and installer rerun to configure checks; manually issued offline licences
+without managed configuration cannot receive remote revocation.

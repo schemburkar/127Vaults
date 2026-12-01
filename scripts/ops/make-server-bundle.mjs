@@ -78,6 +78,7 @@ for (const [source, target] of [
   ['apps/server/src/admin/credentials.mjs', 'lib/admin-credentials.mjs'],
   ['apps/server/src/license-status.mjs', 'lib/license-status.mjs'],
   ['apps/server/src/license-version.mjs', 'lib/license-version.mjs'],
+  ['apps/server/src/license-validation-policy.mjs', 'lib/license-validation-policy.mjs'],
   ['apps/server/src/subscription-refresh.mjs', 'lib/subscription-refresh.mjs'],
   ['scripts/tls.mjs', 'lib/tls.mjs'],
   ['scripts/ops/backup-envelope.mjs', 'lib/backup-envelope.mjs'],

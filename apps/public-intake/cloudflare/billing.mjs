@@ -340,7 +340,9 @@ export async function handleBilling(request, env, store, release, now, operatorA
   }
   const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1];
   // Machine refresh credentials cannot open checkout or customer billing sessions.
-  const machine = ['refresh','client-link'].includes(action) && record.billing?.refreshHash && await equal(await hash(bearer ?? ''), record.billing.refreshHash);
+  const machine = ['refresh','client-link'].includes(action) && Boolean(
+    record.billing?.refreshHash && await equal(await hash(bearer ?? ''), record.billing.refreshHash)
+    || record.licenseMonitor?.installationId === record.installationId && record.licenseMonitor?.refreshHash && await equal(await hash(bearer ?? ''), record.licenseMonitor.refreshHash));
   if (action === 'refresh' && record.kind === 'personal-purchase' && !admin && !machine) reject(403, 'access_required');
   if (action === 'refresh' && request.method === 'POST' && !request.headers.has('origin') && !machine) reject(401, 'access_required');
   const portalAuthorized = !admin && !machine && await customerCanAccess(request, env, store, row, now, 'billing');
@@ -371,7 +373,7 @@ export async function handleBilling(request, env, store, release, now, operatorA
   if (admin && action === 'rotate-refresh' && request.method === 'POST') {
     fields(await input(request), []); const refreshToken = token();
     await store.save(row, { ...record, billing: { ...record.billing, refreshHash: await hash(refreshToken),
-      ...(record.kind === 'personal-purchase' ? { refreshToken } : {}) } });
+      ...(record.kind === 'personal-purchase' ? { refreshToken } : {}) }, licenseMonitor: null });
     return { refreshToken, refreshUrl: `${customerOrigin}/api/billing/${id}/refresh` };
   }
   if (admin && action === 'recover-checkout' && request.method === 'POST') {

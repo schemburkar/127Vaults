@@ -106,8 +106,13 @@ activation time. Interrupted activation can retry with the same new identity.
 The retired server ID cannot be activated again.
 
 A fresh installation starts empty; licence replacement does not recover vault
-data. Automatic enforcement on disconnected old servers is still deferred to
-SRV-023. Existing old installations are not erased by the installer. The retired
+data. Updated managed servers check status at most once every seven days. Signed
+validation permits 30 days offline; outages cannot extend that allowance. A
+confirmed retirement or expired offline allowance blocks writes and new users,
+preserving authenticated encrypted reads for export. Existing licence expiry
+and clock locks still apply. Old servers need the updated bundle and an installer
+rerun to configure checks; recording retirement alone cannot change old software.
+Existing installations are not erased by the installer. The retired
 `--replace-lost-server` and `--prepare-replacement` arguments are hidden from help
 and only explain the Manage workflow; they perform no installation changes.
 

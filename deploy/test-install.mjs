@@ -303,7 +303,7 @@ else {
     const content = await readFile('.env', 'utf8');
     if (/^VAULTS_TLS_DIR=(.+)$/m.exec(content)?.[1] !== privateDir.replaceAll('\\', '/')) throw Error('Private directory does not match this installation.');
     await configureSubscription({ runtimeDir: join(privateDir, 'runtime'), envPath: '.env', source: await readFile(resolve(file), 'utf8') });
-    console.log('Automatic subscription renewal configured. Run install start to activate it.');
+    console.log('Automatic licence validation and updates configured. Run install start to activate them. This does not start a subscription or change billing.');
   }
   else if (action === 'revoke') await installRevocation();
   else if (action === 'start') {

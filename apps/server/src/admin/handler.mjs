@@ -145,7 +145,7 @@ export function createAdminHandler({ pool, operators, origin, vaultOrigin = orig
             if (installation) {
               const [status, usage] = await Promise.all([loadEntitlement(installation, checkedAt), readSeatUsage(pool, installation, checkedAt)]);
               license = { mode: status.mode, plan: status.plan, maxActiveUsers: status.maxActiveUsers,
-                expiresAt: status.expiresAt, readOnlyUntil: status.readOnlyUntil, ...usage };
+                expiresAt: status.expiresAt, readOnlyUntil: status.readOnlyUntil, validation: status.validation ?? null, ...usage };
             }
           } catch { /* The health overview remains available when license status cannot be read. */ }
         }
