@@ -2,27 +2,32 @@
 
 For the internal Intel Mac server test, install and start Docker Desktop first
 and confirm that `docker info` and `docker compose version` work in Terminal.
-Run `./127vaults-install --components server --docker` with a fresh test setup
+Run `./127vaults-install --components server --engine docker` with a fresh test setup
 link. This uses the existing Linux amd64 server package. Connect the separately
 built development desktop app to the resulting server.
 
 `127vaults-install` is a standalone Rust app with its own version, independent of downloaded server and client versions. Component selection happens before prerequisite work. No Rust, Node, pnpm or checkout is needed to start it.
 
-## Replace a retired server after losing its identity
+## Replace a lost server in Manage
 
-An activated setup link remains bound to its installation after a lost server is
-removed. Run `127vaults-install --replace-lost-server` with that setup link and
-confirm retirement of the previous server. The installer creates or resumes a
-fresh empty server, transfers the existing licence without changing its expiry
-or limits, and continues activation and owner setup in the same run. No central
-admin approval or second setup link is needed. The old `--prepare-replacement`
-flag remains an alias. This mode selects Server only and refuses an unrelated
-active licensed server on this computer.
+In Manage, open Downloads and setup for the existing entitlement. It shows the
+current installation ID. Choose **Replace server** and confirm that the old
+server is lost or retired. Manage retains its signed licence and revocation in
+history, clears the active binding, and invalidates old installer grants,
+client download links and machine refresh credentials.
 
-Replacement does not recover old encrypted vault data. A signed revocation of
-the previous licence is retained centrally; automatic enforcement on disconnected
-old servers is deferred to SRV-023. Retrying after an interrupted transfer reuses
-the same replacement identity and licence rather than issuing another licence.
+Generate a new setup link and run the installer normally on the new or cleared
+computer. No replacement argument, new UUID pasted into Manage, second trial,
+or central administrator approval is needed. Ordinary activation binds the
+existing entitlement to the new server, preserving expiry, limits and original
+activation time. Interrupted activation can retry with the same new identity.
+The retired server ID cannot be activated again.
+
+A fresh installation starts empty; licence replacement does not recover vault
+data. Automatic enforcement on disconnected old servers is still deferred to
+SRV-023. Existing old installations are not erased by the installer. The retired
+`--replace-lost-server` and `--prepare-replacement` arguments are hidden from help
+and only explain the Manage workflow; they perform no installation changes.
 
 Sign in to Manage, open **Downloads and license** for your paid order or approved trial, download the Windows x64 or Linux x64 installer, verify its SHA-256, and extract it. Choose **Copy setup link**, then run the installer and paste the link into its hidden prompt. Paid customers generate their own setup link after payment confirmation. Each link is private.
 

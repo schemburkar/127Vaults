@@ -50,6 +50,12 @@ export async function customerPrincipal(request, env, store, now) {
   const principal = await unseal(row.principal, await portalKey(env), `customer-session:${id}`);
   if (principal.passkeyId && !await store.db.prepare('SELECT id FROM customer_passkeys WHERE id = ?')
     .bind(principal.passkeyId).first()) return null;
+  if (principal.installationOnly) {
+    const row = await store.get(principal.requestId);
+    if (!principal.installerHash || !row?.trial || row.trial.portalInstallerUntil <= now
+      || row.trial.portalInstallerParent !== row.trial.tokenHash
+      || !await equal(principal.installerHash, row.trial.portalInstallerHash)) return null;
+  }
   return { ...principal, sessionExpiresAt: row.expires_at };
 }
 export async function customerCanAccess(request, env, store, row, now, capability = 'installation') {
@@ -158,7 +164,8 @@ export async function handleCustomerPortal(request, env, store, now) {
     const existing = await customerPrincipal(request, env, store, now);
     if (existing?.kind === 'email' && existing.email === normalize(row.contact.email)) return json(200, { signedIn: true, requestId: row.id });
     return json(200, { signedIn: true, requestId: row.id }, { 'Set-Cookie': await createSession(request, env, store,
-      { kind: 'invitation', requestId: row.id, invitationHash: row.trial.tokenHash, installationOnly: installer }, now, Math.min(now + lifetime, installer ? row.trial.portalInstallerUntil : Date.parse(row.trial.linkExpiresAt))) });
+      { kind: 'invitation', requestId: row.id, invitationHash: row.trial.tokenHash, installationOnly: installer,
+        ...(installer ? { installerHash: row.trial.portalInstallerHash } : {}) }, now, Math.min(now + lifetime, installer ? row.trial.portalInstallerUntil : Date.parse(row.trial.linkExpiresAt))) });
   }
   const principal = await customerPrincipal(request, env, store, now);
   if (!principal) reject(401, 'access_required');
@@ -212,6 +219,8 @@ export async function handleCustomerPortal(request, env, store, now) {
         billingMode: row.trial?.billing?.mode ?? null, createdAt: new Date(row.receivedAt).toISOString(),
         checkoutStartedAt: row.trial?.billing?.checkoutStartedAt ?? null,
         customerRecheck: principal.kind === 'email' ? customerRecheckStatus(row.trial, env.DODO_MODE, now) : null,
+        replacementReady: Boolean(row.trial?.replacementActivation),
+        retiredInstallationId: row.trial?.replacementActivation?.installationId ?? null,
         installationId: row.trial?.installationId ?? null, expiresAt: row.trial?.expiresAt ?? null,
         billingStatus: row.trial?.billing?.status ?? null, paidThrough: row.trial?.billing?.paidThrough ?? null,
         settlement:row.trial?.billing?.settlement ? {state:row.trial.billing.settlement.state,amount:row.trial.billing.settlement.amount,currency:row.trial.billing.settlement.currency,normalAmount:row.trial.billing.settlement.normalAmount??null,discountAmount:row.trial.billing.settlement.discountAmount??null} : null,

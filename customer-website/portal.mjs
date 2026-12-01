@@ -108,11 +108,13 @@ function orderLink(row, label) {
     const panel = billingPanel.cloneNode(true);
     $('billing-panel').replaceWith(panel);
     panel.querySelector('#billing-reference').textContent = planName(row.plan)+' · Ref '+row.id.slice(0,8)+' · '+orderStatus(row);
-    const summary=element('section','', 'manage-detail-grid');for(const [title,value]of [['Access',orderKind(row)],['Users',row.maxUsers?String(row.maxUsers):'Not yet approved'],['Installation',row.installationId||'Not activated'],['End date',row.paidThrough||row.expiresAt?formatManageDate(row.paidThrough??row.expiresAt):'Not started']]){const field=element('div');field.append(element('small',title),element('strong',value));summary.append(field);}panel.querySelector('#billing-reference').after(summary);panel.querySelector('#billing-title').textContent=planName(row.plan);
+    const summary=element('section','', 'manage-detail-grid');for(const [title,value]of [['Access',orderKind(row)],['Users',row.maxUsers?String(row.maxUsers):'Not yet approved'],['Installation',row.installationId||(row.replacementReady?'Ready for fresh installation':'Not activated')],['End date',row.paidThrough||row.expiresAt?formatManageDate(row.paidThrough??row.expiresAt):'Not started']]){const field=element('div');field.append(element('small',title),element('strong',value));summary.append(field);}panel.querySelector('#billing-reference').after(summary);panel.querySelector('#billing-title').textContent=planName(row.plan);
 
     if (row.state === 'approved' && row.setupAvailable !== false) {
       panel.querySelector('#billing-download').append(element('h3','Install and connect'),element('p','Open packages and setup instructions, or create a private link to use in the installer. Client download links are for other computers joining your server.'));
       panel.querySelector('#billing-download').append(link('Open downloads & setup', `/trial?request=${encodeURIComponent(row.id)}`));
+      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace server', `/trial?request=${encodeURIComponent(row.id)}`));
+      if(row.replacementReady)panel.querySelector('#billing-download').append(element('p',`Previous server ${row.retiredInstallationId} is retired. Open downloads and setup to install a fresh server with your existing licence.`));
     }
     if(row.state==='approved' && row.setupAvailable !== false){
       if(accountValue?.scope==='email')addPrivateLinkAction('Create client download link','client-link','Open client joining page');

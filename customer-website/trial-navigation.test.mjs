@@ -83,3 +83,37 @@ test('a former operator-review URL never enables admin behavior on the customer 
   assert.deepEqual(paths, ['/trial']);
   assert.ok(!source.includes('/api/access-admin/'));
 });
+
+test('Manage replacement submits the current server identity without requiring a new server UUID', async () => {
+  const match = source.match(/\$\('replacement-request'\)\.addEventListener\('submit', ([\s\S]*?)\n\}\);/);
+  assert.ok(match);
+  const button = {}, requests = [], reads = [];
+  const nodes = { 'replacement-request': { reportValidity: () => true, querySelector: () => button }, 'replacement-retired': { checked: true } };
+  const record = { replacementReady: true, installationId: null };
+  const context = vm.createContext({ $: id => nodes[id], currentInstallationId: 'current-public-installation-fixture',
+    api: async (path, input) => { requests.push({ path, input }); return { json: async () => record }; },
+    showLicense: value => assert.equal(value, record), loadInstallerLink: async generate => reads.push(generate), status: () => {} });
+  vm.runInContext('globalThis.submit = ' + match[1] + '\n};', context);
+  await context.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ path: '/retire-installation', input: { installationId: 'current-public-installation-fixture', retired: true } }]);
+  assert.deepEqual(reads, [false], 'retirement clears the old displayed setup link without silently generating a new one');
+  assert.equal(button.disabled, false);
+});
+
+test('a retired server is shown as ready for ordinary installation with the existing expiry', () => {
+  const renderer = source.slice(source.indexOf('function showLicense('), source.indexOf('async function download('));
+  const nodes = new Map();
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, { hidden: false, textContent: '', querySelector() { return this; }, nextElementSibling: {} });
+    return nodes.get(id);
+  };
+  const context = vm.createContext({ $: node, showInstaller() {}, currentInstallationId: undefined, Date,
+    document: { querySelector: node } });
+  vm.runInContext(renderer + '\nshowLicense({replacementReady:true, installationId:null, retiredInstallationId:"retired-public-id", expiresAt:"2099-01-01T00:00:00Z", kind:"trial"});', context);
+  assert.equal(node('replacement-request').hidden, true);
+  assert.equal(node('trial-recovery').hidden, false);
+  assert.equal(node('current-installation-id').textContent, 'No active server');
+  assert.match(node('retired-installation-id').textContent, /retired-public-id/);
+  assert.match(node('trial-dates').textContent, /does not extend/);
+  assert.match(node('trial-activate').textContent, /existing licence/);
+});

@@ -120,9 +120,10 @@ See [measured package reduction and validation scope](../release/server-package-
 
 ## SRV-023 — Enforce replacement licence revocation on old vault servers
 
-Open; user-deferred on 2026-11-30. Automatic lost-server replacement now records a
-signed revocation and transfers the existing entitlement without renewing expiry
-or limits. Implement authenticated periodic revocation/entitlement validation,
+Open; user-deferred on 2026-11-30. Manage-led replacement records a signed
+revocation, clears the active binding, invalidates old installer/client/refresh
+grants and preserves the entitlement for ordinary fresh activation. Retired IDs
+cannot activate again. Implement authenticated periodic revocation/entitlement validation,
 a defined offline grace period, persistent rollback-resistant last-known status,
 and safe behaviour after expiry of that grace. A retired server must stop normal
 licensed operation when revocation is detected or its allowed offline period

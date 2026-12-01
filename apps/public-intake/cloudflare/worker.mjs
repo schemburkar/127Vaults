@@ -68,6 +68,9 @@ function summary(record, mailer) {
     expiresAt: record?.expiresAt, installationId: record?.installationId, sourceRevision: record?.sourceRevision, upgradeOfferedAt: record?.upgradeOfferedAt,
     replacementRequest: record?.replacementRequest ? { installationId: record.replacementRequest.installationId, requestedAt: record.replacementRequest.requestedAt, reason: record.replacementRequest.reason } : null,
     replacementCount: record?.replacementCount ?? 0,
+    replacementReady: Boolean(record?.replacementActivation),
+    retiredInstallationId: record?.replacementActivation?.installationId ?? null,
+    retiredInstallations: (record?.replacementHistory ?? []).map(item => ({ installationId: item.installationId, retiredAt: item.revokedAt, replacedAt: item.replacedAt ?? null })),
     billingStatus: record?.billing?.status ?? null, billingMode: record?.billing?.mode ?? null, billingPaidThrough: record?.billing?.paidThrough ?? null, billingLastCheckedAt: record?.billing?.lastCheckedAt ?? null,
     requestAlertState: record?.requestAlertState, requestAlertAttemptedAt: record?.requestAlertAttemptedAt };
 }
@@ -291,7 +294,7 @@ async function dispatch(request, env, now, schedule) {
       automaticCustomerEmail: resendCustomerEmailEnabled(env),
       sourceRevision: catalogue.sourceRevision, requestAlertsEnabled: requestAlertsEnabled(env) });
   }
-  const match = /^\/api\/(access-admin\/requests|trials)\/([a-f0-9]{64})(?:\/(approve|approve-development|extend|rotate|update-release|archive|unarchive|invitation|send-invitation|resend-invitation|extend-link|close|reject|erase|revocation|replacement-request|replace|replace-installation|replacement-revocation|activate|license|subscription|public-keys|ticket|installer|client-installer|client-artifacts\/[a-z0-9-]+|artifacts\/[a-z0-9-]+))?$/.exec(path);
+  const match = /^\/api\/(access-admin\/requests|trials)\/([a-f0-9]{64})(?:\/(approve|approve-development|extend|rotate|update-release|archive|unarchive|invitation|send-invitation|resend-invitation|extend-link|close|reject|erase|revocation|replacement-request|retire-installation|replace|replace-installation|replacement-revocation|activate|license|subscription|public-keys|ticket|installer|client-installer|client-artifacts\/[a-z0-9-]+|artifacts\/[a-z0-9-]+))?$/.exec(path);
   if (!match) fail(404, 'not_found');
   const [, , id, action] = match;
   const row = await store.get(id); let record = row?.trial;
@@ -494,7 +497,7 @@ async function dispatch(request, env, now, schedule) {
   if ((action === 'installer' || installerVersion !== null)
     && !installerPolicy(installerVersion, env.INSTALLER_MIN_VERSION ?? '0.1.0')) fail(426, 'installer_update_required');
   if (action === 'installer' && request.method === 'GET') return json(200, {
-    replacementSupported: true, protocolVersion: installerProtocol, minimumInstallerVersion: env.INSTALLER_MIN_VERSION ?? '0.1.0',
+    licenseExpiresAt: record.expiresAt ?? null, retiredInstallationIds: (record.replacementHistory ?? []).map(item => item.installationId), protocolVersion: installerProtocol, minimumInstallerVersion: env.INSTALLER_MIN_VERSION ?? '0.1.0',
     ...(personalPurchase ? { subscription: true } : {}),
     installationId: record.installationId ?? null, sourceRevision: catalogue.sourceRevision,
     artifacts: catalogue.artifacts.map(publicArtifact),
@@ -512,44 +515,36 @@ async function dispatch(request, env, now, schedule) {
   if (action === 'replacement-revocation' && request.method === 'GET' && (record.revocation || record.previousRevocation)) {
     return attachment('replaced-license-revocation.json', record.revocation ?? record.previousRevocation);
   }
-  if (action === 'replace' && request.method === 'POST') {
-    // A setup-link holder may retire a lost host. Preserve the entitlement; never start a new trial.
-    if (Object.keys(input).sort().join(',') !== 'installationId,previousInstallationId,retired' || input.retired !== true
-      || typeof input.installationId !== 'string' || !installationUuid.test(input.installationId)
-      || typeof input.previousInstallationId !== 'string' || !installationUuid.test(input.previousInstallationId)) fail(400, 'invalid_request');
-    const installationId = input.installationId.toLowerCase(), previous = input.previousInstallationId.toLowerCase();
-    if (installationId === previous) fail(400, 'invalid_request');
-    if (!record.license || !record.installationId || record.convertedPurchaseId) fail(409, 'replacement_unavailable');
-    if (at >= Date.parse(record.expiresAt)) fail(409, 'license_expired');
-    // Retry after a lost response must not issue another license or retire a later replacement.
-    if (record.installationId === installationId && record.replacementHistory?.at(-1)?.installationId === previous)
-      return json(200, summary(record, mailer));
-    if (record.installationId !== previous) fail(409, 'installation_changed');
-    if (record.replacementRequest && record.replacementRequest.installationId !== installationId) fail(409, 'replacement_pending');
+  if (action === 'retire-installation' && request.method === 'POST') {
+    if (!portalAuthorized || !await customerCanAccess(request, env, store, row, at, 'billing')) fail(403, 'manage_sign_in_required');
+    if (Object.keys(input).sort().join(',') !== 'installationId,retired' || input.retired !== true
+      || typeof input.installationId !== 'string' || !installationUuid.test(input.installationId)) fail(400, 'invalid_request');
+    const previous = input.installationId.toLowerCase();
+    if (record.convertedPurchaseId) fail(409, 'converted_installation');
+    if (!Number.isFinite(Date.parse(record.expiresAt)) || at >= Date.parse(record.expiresAt)) fail(409, 'license_expired');
+    if (record.replacementActivation?.installationId === previous && !record.installationId) return json(200, summary(record, mailer));
+    if (!record.license || record.installationId !== previous || record.replacementActivation) fail(409, 'installation_changed');
     if (record.revocation && !record.replacementRequest) fail(409, 'replacement_unavailable');
     const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(record.license).payload)));
-    if (old.installationId !== previous || at >= Date.parse(old.expiresAt)) fail(409, 'replacement_unavailable');
-    const installedAt = new Date(at).toISOString();
-    const license = await signEnvelope(signingKey, env.TRIAL_ISSUER_KEY_ID, '127Vaults license v1', {
-      ...old, licenseId: crypto.randomUUID(), installationId, issuedAt: installedAt,
-      notBefore: installedAt, sequence: old.sequence + 1,
-    });
+    const retiredAt = new Date(at).toISOString();
+    if (old.installationId !== previous || old.expiresAt !== record.expiresAt) fail(409, 'replacement_unavailable');
     await revoke(record, env, signingKey, at);
     const history = { installationId: previous, licenseId: old.licenseId, license: record.license,
-      revokedAt: record.replacementRequest?.requestedAt ?? installedAt, replacedAt: installedAt,
-      reason: 'Lost server; replacement confirmed by setup-link holder', revocation: record.revocation };
-    record = { ...record, installationId, license, replacedAt: installedAt,
-      replacementCount: (record.replacementCount ?? 0) + 1,
-      previousRevocation: record.revocation, replacementHistory: [...(record.replacementHistory ?? []), history],
-      ticketHash: null, ticketUntil: 0 };
-    if (personalPurchase) {
-      const refreshToken = token();
-      record.billing = { ...record.billing, refreshToken, refreshHash: await hash(refreshToken) };
-    }
+      revokedAt: record.replacementRequest?.requestedAt ?? retiredAt, replacedAt: null, revocation: record.revocation,
+      reason: 'Owner retired the lost server in Manage' };
+    record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: record.revocation,
+      replacementActivation: { installationId: previous, licenseId: old.licenseId, retiredAt },
+      replacementHistory: [...(record.replacementHistory ?? []), history], ticketHash: null, ticketUntil: 0, clientDownloads: [] };
     delete record.revocation; delete record.replacementRequest;
+    for (const field of ['portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil', 'portalInstallerParent']) delete record[field];
+    if (record.billing) {
+      record.billing = { ...record.billing };
+      delete record.billing.refreshToken; delete record.billing.refreshHash;
+    }
     await store.save(row, record);
     return json(200, summary(record, mailer));
   }
+  if (action === 'replace' && request.method === 'POST') fail(409, 'replace_in_manage');
   if (action === 'replacement-request' && request.method === 'POST') {
     if (personalTrial) fail(409, 'replacement_unavailable');
     if (record.convertedPurchaseId) fail(409, 'converted_installation');
@@ -573,7 +568,29 @@ async function dispatch(request, env, now, schedule) {
     if (Object.keys(input).join(',') !== 'installationId' || typeof input.installationId !== 'string'
       || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(input.installationId)) fail(400, 'invalid_request');
     const installationId = input.installationId.toLowerCase();
+    if (record.replacementHistory?.some(item => item.installationId === installationId)) fail(409, 'retired_installation');
     if (record.license && record.installationId !== installationId) fail(409, 'already_bound');
+    if (!record.license && record.activatedAt && !record.replacementActivation) fail(409, 'replacement_unavailable');
+    if (!record.license && record.replacementActivation) {
+      const retired = record.replacementHistory?.find(item => item.installationId === record.replacementActivation.installationId
+        && item.licenseId === record.replacementActivation.licenseId);
+      if (!retired?.revocation || !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys)) fail(409, 'replacement_unavailable');
+      const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(retired.license).payload)));
+      if (!Number.isFinite(Date.parse(old.expiresAt)) || at >= Date.parse(old.expiresAt)) fail(409, 'license_expired');
+      const issuedAt = new Date(at).toISOString();
+      const license = await signEnvelope(signingKey, env.TRIAL_ISSUER_KEY_ID, '127Vaults license v1', {
+        ...old, licenseId: crypto.randomUUID(), installationId, issuedAt, notBefore: issuedAt, sequence: old.sequence + 1,
+      });
+      record = { ...record, installationId, license, expiresAt: old.expiresAt, replacedAt: issuedAt,
+        replacementCount: (record.replacementCount ?? 0) + 1,
+        replacementHistory: record.replacementHistory.map(item => item === retired ? { ...item, replacedAt: issuedAt, replacementInstallationId: installationId } : item) };
+      delete record.replacementActivation;
+      if (personalPurchase) {
+        const refreshToken = token();
+        record.billing = { ...record.billing, refreshToken, refreshHash: await hash(refreshToken) };
+      }
+      await store.save(row, record);
+    }
     if (!record.license) {
       if (record.conversionSourceId) {
         record = { ...record, conversionSequence: await claimPersonalConversion(store, row, installationId) };

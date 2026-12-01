@@ -15,13 +15,14 @@ import { renderPackages, renderInstallerCard } from './package-list.mjs';
 
 const token = match?.[2]; // Memory only; reopen the email link after closing/reloading.
 const status = value => { $('trial-status').textContent = value; };
+let currentInstallationId = null;
 async function api(action = '', value) {
   const response = await fetch(`${base}${action}`, { method: value === undefined ? 'GET' : 'POST',
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: value === undefined ? undefined : JSON.stringify(value), cache: 'no-store', credentials: 'same-origin' });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw Error(error.error === 'replacement_pending' ? 'Your replacement request is pending. Contact your inviter for the new license.' : error.error === 'license_expired' ? 'Your license has expired. Replacement cannot renew it.' : error.error === 'already_bound' ? 'This trial is already bound to another installation. Contact your inviter.'
+    throw Error(error.error === 'manage_sign_in_required' ? 'Sign in to Manage with your account to replace this server. An installer setup link cannot authorize retirement.' : error.error === 'installation_changed' ? 'The installation changed. Reload this page before replacing a server.' : error.error === 'replace_in_manage' ? 'Choose Replace server in Manage, then run the installer normally.' : error.error === 'replacement_pending' ? 'Your replacement request is pending. Contact your inviter for the new license.' : error.error === 'license_expired' ? 'Your license has expired. Replacement cannot renew it.' : error.error === 'already_bound' ? 'This trial is already bound to another installation. Contact your inviter.'
       : error.error === 'licensed_major_unavailable' ? 'Downloads for your licensed major version are temporarily unavailable. Contact your inviter.'
         : 'This action is unavailable. Reopen your invitation email or contact your inviter.');
   }
@@ -75,6 +76,7 @@ $('copy-installer-invitation').addEventListener('click', async () => {
 });
 
 function showLicense(record) {
+  currentInstallationId = record.installationId ?? null;
   showInstaller(record);
   if (record.billingAvailable) {
     document.querySelector('.trial-main > .kicker').textContent = 'YOUR SELF-HOSTED SERVER';
@@ -104,18 +106,25 @@ function showLicense(record) {
   }
   $('trial-activate').hidden = Boolean(record.installationId);
   $('trial-license').hidden = !record.installationId;
-  $('trial-recovery').hidden = !record.installationId;
+  $('trial-recovery').hidden = !record.installationId && !record.replacementReady;
+  $('current-installation-id').textContent = record.installationId ?? 'No active server';
+  $('retired-installation-id').textContent = record.retiredInstallations?.length ? 'Retired servers: ' + record.retiredInstallations.map(item => item.installationId).join(' · ') : record.retiredInstallationId ? `Retired server: ${record.retiredInstallationId}` : '';
   const expired = record.expiresAt && Date.now() >= Date.parse(record.expiresAt);
-  $('replacement-request').hidden = record.personalTrial || Boolean(record.replacementRequest) || expired;
+  $('replacement-request').hidden = !record.installationId || expired;
   if (record.personalTrial) {
     $('trial-activate').querySelector('button').textContent = 'Activate my 15-day trial';
     $('bind-confirm').nextElementSibling.textContent = 'Activation binds the license to this installation and starts your 15-day trial.';
     $('trial-terms').textContent = 'Writes stop after 15 days. Reads and exports remain available for 30 more days. Subscribe in Manage to keep using this installation.';
   }
+  if (record.replacementReady) {
+    $('trial-activate').querySelector('button').textContent = 'Activate existing licence on my new server';
+    $('bind-confirm').nextElementSibling.textContent = 'This new server will use my existing licence expiry and limits. This does not start a new trial.';
+    $('trial-terms').textContent = 'Your original expiry and limits are unchanged. The new server starts empty; retired server details are retained for licence history.';
+  }
   $('download-license').disabled = Boolean(record.replacementRequest);
-  $('replacement-status').textContent = record.replacementRequest ? 'Replacement requested. Your inviter must issue the new license. The previous license is marked revoked; download and apply its revocation if the old server is reachable.' : expired ? 'This license has expired. Replacement does not renew it; contact your inviter.' : record.replacementCount ? 'Your replacement license is ready. Download it above and install it on the approved replacement server.' : '';
-  $('download-replacement-revocation').hidden = !record.replacementRequest && !record.replacementCount;
-  $('trial-dates').textContent = record.expiresAt
+  $('replacement-status').textContent = record.replacementReady ? 'Previous server retired. Generate a setup link above and run the installer normally on your new or cleared computer. The existing licence expiry and limits are preserved. No replacement argument or admin approval is needed.' : expired ? 'This licence has expired. Replacing a server does not renew it.' : record.replacementCount ? 'Your licence is active on the current server. Retired servers remain in the licence history.' : '';
+  $('download-replacement-revocation').hidden = !record.replacementRequest && !record.replacementCount && !record.replacementReady;
+  $('trial-dates').textContent = record.replacementReady ? `Ready for fresh installation. Licence expires ${new Date(record.expiresAt).toLocaleString()}; replacing the server does not extend it.` : record.expiresAt
     ? `Bound to ${record.installationId}. Writes expire ${new Date(record.expiresAt).toLocaleString()}.`
     : record.kind === 'development'
       ? `Development access for up to ${record.maxUsers} vault users, licensed until ${new Date(record.entitlementExpiresAt).toLocaleString()}. Invitation available until ${new Date(record.linkExpiresAt).toLocaleString()}.`
@@ -207,9 +216,8 @@ $('replacement-request').addEventListener('submit', async event => {
   event.preventDefault(); if (!$('replacement-request').reportValidity()) return;
   const button = $('replacement-request').querySelector('button'); button.disabled = true;
   try {
-    const record = await (await api('/replacement-request', { installationId: $('replacement-id').value.trim(),
-      reason: $('replacement-reason').value.trim(), retired: $('replacement-retired').checked })).json();
-    showLicense(record); status('Replacement requested. Contact your inviter to issue the new license.');
+    const record = await (await api('/retire-installation', { installationId: currentInstallationId, retired: $('replacement-retired').checked })).json();
+    showLicense(record); await loadInstallerLink(false); status('Previous server retired. Generate a setup link and install normally. Your licence expiry and limits are unchanged.');
   } catch (error) { status(error.message); } finally { button.disabled = false; }
 });
 $('download-replacement-revocation').addEventListener('click', () => download('/replacement-revocation', 'replaced-license-revocation.json').catch(error => status(error.message)));

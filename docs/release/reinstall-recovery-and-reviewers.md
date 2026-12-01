@@ -6,16 +6,28 @@ There is no reinstall count limit. Use the existing private invitation to downlo
 
 The private page now keeps license/key downloads and recovery instructions visible for activated installations, including those offered an upgrade. First-install activation instructions are hidden after binding. A fresh database plus a replacement license cannot recover lost vault ciphertext or encryption keys.
 
-## Lost identity: request a replacement license
+## Lost server: replace it in Manage
 
-1. Customer retires the old installation and obtains the new installation UUID from their replacement server. The private invitation page accepts the new UUID, a short reason, and confirmation that the old installation is retired. Never send keys, passwords, bootstrap codes or vault contents.
-2. The request signs and records revocation of the existing license. Its signed revocation is available to the customer and owner. The old license cannot be downloaded or activated again through this invitation while the request is pending. Downloading packages remains available.
-3. A fixed-recipient alert notifies the owner when configured. The request desk shows the pending replacement. The owner checks the request and selects **Issue replacement license**. Only an authenticated operator may issue it.
-4. Issuance creates a new license ID bound to exactly the requested UUID, preserving the original plan, user limit, major-version entitlement, trial activation date and expiry. Sequence increases; expiry is never renewed. An expired license cannot request or receive a replacement. Signed revocations and replaced bindings remain in the encrypted audit history.
-5. The customer reopens the existing private link and downloads the replacement license. The owner can review the prepared replacement invitation and send it using the existing delivery channel. Issuance itself sends no customer email. If automated invitation delivery is disabled, the owner copies the prepared message and sends it through their email client.
-6. The customer installs the replacement license on the replacement server and applies the old-license revocation on the old server if reachable. Reissuing does not remotely stop an offline server. Future centralized Desktop/mobile/generic-web client license and revocation checks are a separate planned enforcement layer; they are not implemented here.
+1. Sign in to Manage and open Downloads and setup for the existing entitlement.
+   Check the full current installation ID, choose **Replace server**, and confirm
+   the old host is lost or retired. Installer-only and client download links
+   cannot authorize retirement.
+2. Manage archives the old signed licence and revocation, clears the active
+   installation binding and disables previous installer, client-download and
+   machine refresh grants. It retains licence history rather than deleting it.
+3. Generate a fresh setup link and run ordinary installation on the new or
+   cleared computer. Do not supply a replacement UUID or replacement flags.
+4. Normal activation signs a licence for exactly one new identity with the same
+   expiry, plan, limits and major-version entitlement. The licence sequence
+   increases; the original activation time is retained. Retries are idempotent;
+   concurrent new identities cannot both claim the entitlement. Expired access
+   is not renewed by replacing a server.
+5. Retired IDs cannot activate again. An offline old server is not remotely
+   stopped by recording revocation; enforcement remains SRV-023. A fresh server
+   does not restore lost ciphertext or keys.
 
-No production customer was rebound while implementing or testing this feature. Concurrency uses the same conditional D1 record updates as approval/activation, preventing conflicting issuance from silently overwriting one another.
+The earlier operator approval API remains for historical pending requests.
+New Manage replacements do not create approval requests.
 
 ## Operator access and release review
 
