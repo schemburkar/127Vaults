@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.26",
+    "date": "2026-12-01",
+    "summary": "Simpler fresh installs, lost-server replacement and client setup.",
+    "changes": [
+      "Replace a lost server through the installer with the existing licence expiry and limits, then continue setup without central approval.",
+      "Resume interrupted paid licence setup and configure automatic licence updates without transferring the licence again.",
+      "Guide local administration, certificate trust and first-owner creation before optional email setup for additional users.",
+      "Export the public CA certificate to Downloads/127Vaults and show its exact path, hash and macOS trust instructions.",
+      "Accept quoted, dragged and home-folder connection-file paths, and clearly separate the file from the client download link.",
+      "Rebuild the complete Windows, Linux and experimental Intel Mac package set."
+    ]
+  },
+  {
     "version": "0.1.25",
     "date": "2026-11-29",
     "summary": "Mac packages in Manage and Admin downloads.",
