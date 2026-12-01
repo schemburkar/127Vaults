@@ -1,0 +1,57 @@
+The guided wizard and install/join/server commands share one installer engine on
+Windows, Linux and macOS. Older flags remain accepted for existing automation.
+
+Compatibility examples:
+  --local-server setup                 = server setup
+  --local-server status                = server status
+  --local-server start                 = server start
+  --discover                           = server list
+  --local-server home-network --endpoint 192.168.1.20
+                                        = server network lan --address 192.168.1.20
+  --local-server this-computer          = server network local
+  --local-server tailscale              = server network tailscale
+  --plan                               = --dry-run
+  --tailscale                          = --network tailscale (fresh installation)
+  --endpoint ADDRESS                   = --address ADDRESS
+
+Versioned nonsecret JSON configuration (maximum 64 KiB, schemaVersion 1):
+  {
+    "schemaVersion": 1,
+    "components": ["server", "desktop"],
+    "network": "lan",
+    "address": "192.168.1.20",
+    "engine": "docker"
+  }
+
+Windows PowerShell:
+  .\127vaults-install.exe install --config ".\install.json" --dry-run
+  .\127vaults-install.exe server status --directory "D:\127Vaults\installer"
+Linux/macOS:
+  ./127vaults-install install --config ./install.json --dry-run
+  ./127vaults-install server status --directory "$HOME/custom installer"
+
+CLI options override matching JSON fields. Relative file paths in JSON resolve
+from the JSON file's directory; CLI paths resolve from the current directory.
+Use forward slashes or escaped backslashes in Windows JSON paths.
+Optional fields: directory, connectionFile, from, hostname, composeProvider,
+backupKeyFile, backupDir, noInstallPrerequisites, serverUrl, extensionIds,
+extensionHost. See the corresponding flag descriptions above. Unknown fields,
+setup links, passwords, tokens, yes and dryRun are rejected. Configure server
+commands separately: they use recorded packages/engine, not install components.
+
+Unattended install example (all platforms, after prerequisites are ready):
+  127vaults-install install --config install.json --yes
+Supply VAULTS_INSTALL_SETUP_LINK through your deployment tool's secret environment
+injection. Do not paste its value into a command or save it in configuration.
+The installer ignores an ambient setup-link variable for server management.
+An install preview may contact the download service to resolve eligible packages;
+it does not install or activate them. A server preview only reads saved state,
+does not contact the engine and cannot prove host/network readiness.
+
+Local administration and first-owner accounts are different. server setup guides
+you through local administration, CA trust, first owner, then optional SMTP for
+additional users. It requires an interactive terminal; --yes cannot replace it.
+Upgrade/recovery: --from adopts an extracted server without changing its identity;
+backup-key-file and backup-dir refer to protected upgrade recovery material.
+Keep existing licence only with a discovered/adopted licensed server. Lost-server
+replacement starts in Manage, then uses ordinary install with a fresh setup link.

@@ -1,5 +1,87 @@
 # 127Vaults installer
 
+## Everyday commands and guided setup
+
+Run without arguments for guided setup. On a computer with a recorded server,
+the first menu offers **Manage this server**, **Install apps**, **Connect to a
+server**, and **Update installed apps**. Management needs no setup link. On a new
+computer, choose whether to host a server or join one before selecting apps.
+
+`install` installs or updates packages using a private Manage setup link.
+`join` installs clients using both the administrator's public connection file
+and a separate private client download link. Links are entered at hidden prompts.
+`server setup` resumes local administration, CA trust, the first vault owner,
+then optional SMTP for inviting additional users. The local administrator and
+vault owner are separate accounts. `server status`, `server start`, and
+`server list` use local state/discovery without downloading packages.
+
+Windows PowerShell examples:
+
+```powershell
+.\127vaults-install.exe install --components server,desktop --network local
+.\127vaults-install.exe join --components desktop --connection-file "$HOME\Downloads\server.127vaults-server"
+.\127vaults-install.exe server setup
+.\127vaults-install.exe server network lan --address 192.168.1.20
+```
+
+Linux/macOS Terminal examples:
+
+```sh
+./127vaults-install install --components server,desktop --network local
+./127vaults-install join --components desktop --connection-file "$HOME/Downloads/server.127vaults-server"
+./127vaults-install server status
+./127vaults-install server network tailscale
+./127vaults-install server network local
+```
+
+Use the archive matching your operating system and CPU. Windows uses `.exe` in
+PowerShell and Docker Desktop's WSL2 backend; macOS uses Docker Desktop with its
+host permission prompts; Linux needs Docker/Podman accessible to the invoking
+user and may need `chmod +x ./127vaults-install`. Package availability is checked
+against the entitled catalogue. Use quotes around paths containing spaces.
+
+`--network local|lan|tailscale` configures a fresh server. For an existing server,
+use `server network MODE`. LAN needs this host's private IPv4 address, supplied
+with `--address` or prompted interactively. Tailscale must already be installed
+and signed in on the host. Adding an access mode retains existing listeners.
+CA/browser trust remains a separate action on each client.
+
+`--help` shows common options; `install --help`, `join --help`, and
+`server network --help` give task-specific examples. `--help-advanced` shows
+recovery options and legacy compatibility flags. Existing `--local-server`,
+`--endpoint`, `--tailscale`, and `--plan` automation continues to work.
+
+### Nonsecret configuration and previews
+
+```json
+{
+  "schemaVersion": 1,
+  "components": ["server", "desktop"],
+  "network": "lan",
+  "address": "192.168.1.20",
+  "engine": "docker"
+}
+```
+
+Pass this file with `install --config ./install.json --dry-run` (prefix the
+executable as in the platform examples). JSON is limited to 64 KiB, rejects
+unknown fields and requires schema version 1. Optional fields are documented in
+advanced help. Command-line fields override matching file settings. Relative
+paths in JSON resolve from its directory; command-line paths resolve from the
+working directory. Windows JSON paths need forward slashes or escaped backslashes.
+
+Never store private links, tokens, passwords or confirmation flags in this file.
+Unattended installations use `--yes`, explicit components, and a setup link
+provided by the deployment tool through `VAULTS_INSTALL_SETUP_LINK`. Operating
+system approvals and account passwords still require their normal handling.
+Ambient setup-link environment variables are ignored for `server` commands.
+
+Install previews can contact the download service for package eligibility, but
+do not install or activate packages. `server network lan --address 192.168.1.20
+--dry-run` only reads saved installation state: it does not acquire an installer
+lock, contact the engine, or verify network readiness. A preview does not prove
+that the host is ready for the actual operation.
+
 For the internal Intel Mac server test, install and start Docker Desktop first
 and confirm that `docker info` and `docker compose version` work in Terminal.
 Run `./127vaults-install --components server --engine docker` with a fresh test setup

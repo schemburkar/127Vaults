@@ -1,0 +1,35 @@
+Run with no arguments for guided setup or management of an installed server.
+
+Common examples (Windows PowerShell):
+  .\127vaults-install.exe install --components server,desktop --network local
+  .\127vaults-install.exe join --components desktop --connection-file "$HOME\Downloads\server.127vaults-server"
+  .\127vaults-install.exe server setup
+  .\127vaults-install.exe server network lan --address 192.168.1.20
+
+Common examples (Linux or macOS Terminal):
+  ./127vaults-install install --components server,desktop --network local
+  ./127vaults-install join --components desktop --connection-file "$HOME/Downloads/server.127vaults-server"
+  ./127vaults-install server status
+  ./127vaults-install server network tailscale
+
+install downloads packages using your private Manage setup link. join uses the
+administrator's public connection file AND a private client download link.
+Both prompt for links; do not put private links in shell history or JSON settings.
+server commands use this computer's saved installation and need no setup link.
+
+Use --dry-run to preview; --yes accepts an explicit unattended install plan.
+Neither supplies missing credentials or approves operating-system permissions.
+Use COMMAND --help for details and --help-advanced for recovery/configuration.
+
+Platform notes:
+  Windows: use PowerShell, .exe, and quoted paths. Docker Desktop needs its WSL2
+    backend running; prerequisites or CA trust can require your approval.
+  macOS: use the archive matching your CPU (the experimental Intel archive is
+    x64). Start Docker Desktop and accept its macOS prompts when requested.
+  Linux: use the matching archive and chmod +x ./127vaults-install if needed.
+    Docker/Podman must be accessible to your user; package installation may need
+    privilege approval. Desktop/PWA availability depends on the release catalogue.
+  LAN: use this server computer's private IPv4 address, not the client address.
+    Tailscale: install and sign in to Tailscale on the host before switching.
+    Existing listeners are retained when adding another access mode. Trust the
+    server CA on each client; changing network mode does not transfer browser trust.

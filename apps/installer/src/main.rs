@@ -2,6 +2,7 @@
 mod archive;
 mod backups;
 mod browser_trust;
+mod cli;
 mod discovery;
 mod enrollment_email;
 mod extension_setup;
@@ -39,23 +40,37 @@ enum LocalServerAction {
 #[command(
     name = "127vaults-install",
     version = vaults_installer::PACKAGE_VERSION,
-    about = "Install and upgrade your licensed 127Vaults apps"
+    about = "Install and manage your licensed 127Vaults apps",
+    after_help = include_str!("cli-help.txt")
 )]
 struct Args {
+    #[command(subcommand)]
+    command: Option<cli::InstallCommand>,
+    /// Read versioned nonsecret JSON settings (CLI options take precedence).
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    /// Server access mode. Existing servers use the server network command.
+    #[arg(long, value_enum, global = true)]
+    network: Option<cli::Network>,
+    /// Show advanced options, configuration fields, and compatibility flags.
+    #[arg(long, global = true)]
+    help_advanced: bool,
     /// Manage an installed server locally without a Manage setup link.
-    #[arg(long, value_enum, conflicts_with_all = ["invitation", "from", "plan"])]
+    #[arg(hide = true, global = true, long, value_enum, conflicts_with_all = ["invitation", "from"])]
     local_server: Option<LocalServerAction>,
     /// Review the local remaining-setup checklist without a setup link.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     review_setup: bool,
     /// Set up a server, join one, or update/repair installed components.
-    #[arg(long, value_enum)]
+    #[arg(hide = true, global = true, long, value_enum)]
     intent: Option<journey::Intent>,
     /// Public server connection file shared by your administrator.
-    #[arg(long)]
+    #[arg(global = true, long)]
     connection_file: Option<PathBuf>,
     /// Private setup link from Manage. Prefer `VAULTS_INSTALL_SETUP_LINK` to avoid shell history.
     #[arg(
+        hide = true,
+        global = true,
         long = "setup-link",
         visible_alias = "invitation",
         value_name = "SETUP_LINK",
@@ -63,57 +78,57 @@ struct Args {
         hide_env_values = true
     )]
     invitation: Option<String>,
-    #[arg(long, value_enum, value_delimiter = ',')]
+    #[arg(global = true, long, value_enum, value_delimiter = ',')]
     components: Vec<Product>,
     /// Installation state, packages and private Node runtime live here.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     directory: Option<PathBuf>,
     /// Adopt an existing extracted server installation, preserving its identity.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     from: Option<PathBuf>,
-    #[arg(long, value_parser = ["podman", "docker"])]
+    #[arg(hide = true, global = true, long, value_parser = ["podman", "docker"])]
     engine: Option<String>,
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     compose_provider: Option<PathBuf>,
     /// Private LAN IPv4 address for a fresh server (default: loopback).
-    #[arg(long)]
+    #[arg(global = true, long = "address", alias = "endpoint")]
     endpoint: Option<String>,
     /// Exact custom DNS name, with private-CA TLS (requires a newer server bundle).
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     hostname: Option<String>,
-    #[arg(long, conflicts_with = "endpoint")]
+    #[arg(hide = true, global = true, long, conflicts_with = "endpoint")]
     tailscale: bool,
     /// Existing protected 32-byte backup key; required for server upgrades.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     backup_key_file: Option<PathBuf>,
     /// New backup directory outside both bundles; required for upgrades.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     backup_dir: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     no_install_prerequisites: bool,
     /// Resolve eligible artifacts and planned changes without installing anything.
-    #[arg(long)]
+    #[arg(global = true, long = "dry-run", alias = "plan")]
     plan: bool,
-    /// Accept the install plan and trial activation; requires explicit components.
-    #[arg(long)]
+    /// Accept the install plan and licence activation; requires explicit components.
+    #[arg(global = true, long)]
     yes: bool,
     /// HTTPS address of the existing server for PWA setup on a client machine.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     server_url: Option<String>,
     /// IDs shown by Chrome/Edge after loading the extension (comma-separated).
-    #[arg(long, value_delimiter = ',', value_parser = extension_setup::parse_id)]
+    #[arg(hide = true, global = true, long, value_delimiter = ',', value_parser = extension_setup::parse_id)]
     extension_ids: Vec<String>,
     /// Installed native connector executable, if it cannot be found automatically.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     extension_host: Option<PathBuf>,
     /// List published local servers without a setup link or installation changes.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     discover: bool,
     /// Update an already licensed server without activating/downloading a trial license.
-    #[arg(long)]
+    #[arg(hide = true, global = true, long)]
     keep_existing_license: bool,
     /// Retired compatibility flag: replace the server in Manage, then run normal setup.
-    #[arg(long = "replace-lost-server", alias = "prepare-replacement", hide = true, conflicts_with_all = ["keep_existing_license", "from", "local_server", "discover", "plan", "review_setup"])]
+    #[arg(global = true, long = "replace-lost-server", alias = "prepare-replacement", hide = true, conflicts_with_all = ["keep_existing_license", "from", "local_server", "discover", "plan", "review_setup"])]
     prepare_replacement: bool,
     #[arg(skip)]
     expected_license: Option<serde_json::Value>,
@@ -233,7 +248,7 @@ fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
                     .as_deref()
                     .is_none_or(|e| matches!(e, "localhost" | "127.0.0.1")))
         {
-            return Err("Use an exact lowercase DNS hostname with --endpoint PRIVATE-IP or --tailscale; .local/.localhost aliases are unsupported".into());
+            return Err("Use an exact lowercase DNS hostname with --address PRIVATE-IP or --network tailscale; .local/.localhost aliases are unsupported".into());
         }
     }
     if let Some(endpoint) = &args.endpoint {
@@ -242,14 +257,14 @@ fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
                 address == std::net::Ipv4Addr::LOCALHOST || address.is_private()
             });
         if !private {
-            return Err("Use localhost, 127.0.0.1 or a private LAN IPv4 endpoint. Use --tailscale for native tailnet discovery".into());
+            return Err("Use localhost, 127.0.0.1 or a private LAN IPv4 endpoint. Use --network tailscale for native tailnet discovery".into());
         }
     }
     if args.endpoint.is_none() && !args.tailscale && args.hostname.is_none() {
         return Ok(());
     }
     if !args.components.contains(&Product::Server) {
-        return Err("--endpoint and --tailscale apply only to server installations".into());
+        return Err("--address and network options apply only to server installations".into());
     }
     let existing = state
         .records
@@ -281,14 +296,14 @@ fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
                 .as_deref()
                 .is_some_and(|requested| Some(requested) != endpoint)
         {
-            return Err("Existing server network settings are preserved. Changing endpoint or enabling Tailscale requires a separate backed-up network migration; omit the new network flags to upgrade".into());
+            return Err("Existing server network settings are preserved. Use server network local|lan|tailscale to add access; omit new network flags when updating packages".into());
         }
     }
     Ok(())
 }
 
 fn main() {
-    if let Err(error) = execute(Args::parse()) {
+    if let Err(error) = execute(cli::parse()) {
         let _ = cliclack::outro_cancel(error.to_string());
         std::process::exit(1);
     }
@@ -296,6 +311,10 @@ fn main() {
 
 #[allow(clippy::too_many_lines)] // Sequential orchestration; helpers own side effects.
 fn execute(mut args: Args) -> Result<()> {
+    if args.help_advanced {
+        return cli::advanced_help();
+    }
+    cli::resolve(&mut args)?;
     if args.prepare_replacement {
         return Err("Server replacement is managed in Manage → Downloads and setup → Replace server. Confirm retirement there, generate a setup link, then run this installer normally without a replacement argument".into());
     }
@@ -345,6 +364,12 @@ fn execute(mut args: Args) -> Result<()> {
         );
     }
     if args.discover {
+        if args.plan {
+            println!(
+                "Preview: list published local servers. No changes made; container engines were not contacted."
+            );
+            return Ok(());
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&discovery::discover(args.engine.as_deref())?)?
@@ -354,12 +379,12 @@ fn execute(mut args: Args) -> Result<()> {
     cliclack::intro("127Vaults · Setup")?;
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if let Some(action) = args.local_server {
+        cli::complete_network_address(&mut args, interactive)?;
         return manage_local_server(&mut args, action, interactive);
     }
     if interactive
         && !args.yes
         && !args.plan
-        && args.invitation.is_none()
         && args.intent.is_none()
         && args.components.is_empty()
         && args.from.is_none()
@@ -368,28 +393,77 @@ fn execute(mut args: Args) -> Result<()> {
             .records
             .iter()
             .any(|record| record.product == Product::Server && record.complete)
-        && cliclack::confirm("Manage this installed server's settings? Choose No to install client apps or join a server")
-            .initial_value(true)
-            .interact()?
+        && args.network.is_none()
+        && args.endpoint.is_none()
+        && !args.tailscale
     {
-        let action = cliclack::select("What would you like to do?")
+        let task = cliclack::select("A server is installed here. What would you like to do?")
             .item(
-                LocalServerAction::Setup,
-                "Finish local setup",
-                "Admin access, certificate trust, first owner and additional users",
+                "manage",
+                "Manage this server",
+                "Status, startup, local accounts or network access; no setup link",
             )
             .item(
-                LocalServerAction::Status,
-                "Check server status",
-                "Check the local server and license",
+                "install",
+                "Install apps",
+                "Download additional packages using a Manage setup link",
             )
             .item(
-                LocalServerAction::Start,
-                "Start server",
-                "Start the recorded server with its existing license",
+                "join",
+                "Connect to a server",
+                "Use a connection file and client download link",
+            )
+            .item(
+                "update",
+                "Update installed apps",
+                "Preserve the server identity, data and licence",
             )
             .interact()?;
-        return manage_local_server(&mut args, action, interactive);
+        args.intent = match task {
+            "install" => Some(journey::Intent::Host),
+            "join" => Some(journey::Intent::Join),
+            "update" => Some(journey::Intent::Repair),
+            _ => None,
+        };
+        if task == "manage" {
+            let action = cliclack::select("What would you like to do?")
+                .item(
+                    LocalServerAction::Setup,
+                    "Finish local setup",
+                    "Admin access, certificate trust, first owner and additional users",
+                )
+                .item(
+                    LocalServerAction::Status,
+                    "Check server status",
+                    "Check the local server and license",
+                )
+                .item(
+                    LocalServerAction::Start,
+                    "Start server",
+                    "Start the recorded server with its existing license",
+                )
+                .item(
+                    LocalServerAction::ThisComputer,
+                    "Add access on this computer",
+                    "Retain existing network access",
+                )
+                .item(
+                    LocalServerAction::HomeNetwork,
+                    "Add home network access",
+                    "Use this server's private IPv4 address; retain existing access",
+                )
+                .item(
+                    LocalServerAction::Tailscale,
+                    "Add Tailscale access",
+                    "Host Tailscale must be installed and signed in; retain existing access",
+                )
+                .interact()?;
+            if matches!(action, LocalServerAction::HomeNetwork) {
+                args.network = Some(cli::Network::Lan);
+            }
+            cli::complete_network_address(&mut args, interactive)?;
+            return manage_local_server(&mut args, action, interactive);
+        }
     }
     if args.components.is_empty() {
         if args.yes || !interactive {
@@ -431,12 +505,17 @@ fn execute(mut args: Args) -> Result<()> {
             .iter()
             .map(|r| r.product)
             .collect::<Vec<_>>();
-        args.components = cliclack::multiselect("Recommended apps — adjust if needed")
-            .item(
+        let selection = cliclack::multiselect("Recommended apps — adjust if needed");
+        let selection = if intent == journey::Intent::Join {
+            selection
+        } else {
+            selection.item(
                 Product::Server,
                 "Server",
                 "Private server, database and web app",
             )
+        };
+        args.components = selection
             .item(Product::Desktop, "Desktop", "Native vault client")
             .item(
                 Product::Extension,
@@ -483,6 +562,9 @@ fn execute(mut args: Args) -> Result<()> {
         .as_deref()
         .map(journey::Connection::read)
         .transpose()?;
+    if args.intent == Some(journey::Intent::Join) && connection.is_none() {
+        return Err("Joining requires --connection-file with the downloaded .127vaults-server file. Your private client download link is a separate input".into());
+    }
     if let Some(value) = &connection {
         args.server_url = Some(value.server_url.clone());
         cliclack::log::info(format!(
@@ -540,6 +622,7 @@ fn execute(mut args: Args) -> Result<()> {
     {
         choose_server_network(&mut args)?;
     }
+    cli::complete_network_address(&mut args, interactive)?;
     validate_network_selection(&args, &state)?;
     if let Some(path) = &args.compose_provider {
         args.compose_provider = Some(fs::canonicalize(path)?);
@@ -1494,6 +1577,9 @@ fn manage_local_server(
     action: LocalServerAction,
     interactive: bool,
 ) -> Result<()> {
+    if args.plan {
+        return cli::preview_server(args, action);
+    }
     if matches!(action, LocalServerAction::Setup) && !interactive {
         return Err("Local setup requires an interactive terminal".into());
     }
@@ -1521,6 +1607,13 @@ fn manage_local_server(
         .as_deref()
         .filter(|name| matches!(*name, "docker" | "podman"))
         .ok_or("The recorded server has no supported container engine")?;
+    if args
+        .engine
+        .as_deref()
+        .is_some_and(|requested| requested != engine)
+    {
+        return Err("Server management uses the recorded container engine; omit --engine or use the recorded engine".into());
+    }
     args.compose_provider.clone_from(&record.provider);
     prerequisites::engine(engine, &mut args.compose_provider, &root, false)?;
     let node = prerequisites::node(&root, false)?;
@@ -1535,11 +1628,11 @@ fn manage_local_server(
             (LocalServerAction::HomeNetwork, Some(value)) => value,
             (LocalServerAction::HomeNetwork, None) => {
                 return Err(
-                    "Home network requires --endpoint with this computer's private IPv4 address"
+                    "Home network requires --address with this computer's private IPv4 address"
                         .into(),
                 );
             }
-            (_, Some(_)) => return Err("--endpoint is only used for home-network migration".into()),
+            (_, Some(_)) => return Err("--address is only used for LAN network changes".into()),
             _ => "",
         };
         let mut command = Command::new(node);
