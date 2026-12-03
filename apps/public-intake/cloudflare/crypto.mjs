@@ -1,3 +1,4 @@
+import { issuerJwsInput, readIssuerJws } from '../../server/src/issuer-jws.mjs';
 // Web Crypto only: no filesystem or Node runtime dependencies in the Worker.
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -43,15 +44,23 @@ function pemBytes(pem, label) {
   if (typeof pem !== 'string' || !pem.includes(`-----BEGIN ${label}-----`)) throw Error('Invalid issuer key');
   return from64(pem.replace(`-----BEGIN ${label}-----`, '').replace(`-----END ${label}-----`, '').replace(/\s/g, ''));
 }
-export async function issuer(privatePem, publicPem) {
-  const privateKey = await crypto.subtle.importKey('pkcs8', pemBytes(privatePem, 'PRIVATE KEY'), 'Ed25519', false, ['sign']);
-  const publicKey = await crypto.subtle.importKey('spki', pemBytes(publicPem, 'PUBLIC KEY'), 'Ed25519', false, ['verify']);
+export async function issuer(privatePem, publicPem, algorithm = 'Ed25519') {
+  if (!['Ed25519','ML-DSA-65'].includes(algorithm)) throw Error('Invalid issuer algorithm');
+  const privateKey = algorithm === 'ML-DSA-65'
+    ? await crypto.subtle.importKey('jwk', JSON.parse(privatePem), algorithm, false, ['sign'])
+    : await crypto.subtle.importKey('pkcs8', pemBytes(privatePem, 'PRIVATE KEY'), algorithm, false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('spki', pemBytes(publicPem, 'PUBLIC KEY'), algorithm, false, ['verify']);
   const challenge = crypto.getRandomValues(new Uint8Array(32));
-  if (!await crypto.subtle.verify('Ed25519', publicKey, await crypto.subtle.sign('Ed25519', privateKey, challenge), challenge)) throw Error('Issuer mismatch');
+  if (!await crypto.subtle.verify(algorithm, publicKey, await crypto.subtle.sign(algorithm, privateKey, challenge), challenge)) throw Error('Issuer mismatch');
   return privateKey;
 }
 export async function signEnvelope(privateKey, keyId, domain, payload) {
   const encoded = bytes(JSON.stringify(payload));
+  if (privateKey.algorithm.name === 'ML-DSA-65') {
+    const {envelope,message} = issuerJwsInput(keyId,domain,encoded);
+    const signature = await crypto.subtle.sign('ML-DSA-65',privateKey,message);
+    return JSON.stringify({...envelope,signature:base64url(signature)}) + '\n';
+  }
   const prefix = bytes(domain + '\0');
   const message = new Uint8Array(prefix.length + encoded.length);
   message.set(prefix); message.set(encoded, prefix.length);
@@ -61,7 +70,15 @@ export async function signEnvelope(privateKey, keyId, domain, payload) {
 
 export async function verifyLicenseIssuer(source, keys) {
   try {
-    const envelope = JSON.parse(source), payload = from64(envelope.payload);
+    if (typeof source !== 'string' || source.length > 8192) return false;
+    const envelope = JSON.parse(source);
+    if (envelope && Object.hasOwn(envelope,'protected')) {
+      const record = readIssuerJws(envelope,'127Vaults license v1');
+      if (!Object.hasOwn(keys,record.keyId)) return false;
+      const key = await crypto.subtle.importKey('spki',pemBytes(keys[record.keyId],'PUBLIC KEY'),'ML-DSA-65',false,['verify']);
+      return await crypto.subtle.verify('ML-DSA-65',key,record.signature,record.message);
+    }
+    const payload = from64(envelope.payload);
     if (envelope.schemaVersion !== 1 || !keys[envelope.keyId]) return false;
     const key = await crypto.subtle.importKey('spki', pemBytes(keys[envelope.keyId], 'PUBLIC KEY'), 'Ed25519', false, ['verify']);
     const prefix = bytes('127Vaults license v1\0'), message = new Uint8Array(prefix.length + payload.length);

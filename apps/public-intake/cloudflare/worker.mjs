@@ -94,7 +94,7 @@ async function release(env) {
   const publicKey = catalogue.issuerPublicKeys[env.TRIAL_ISSUER_KEY_ID];
   let cached = issuerCache.get(env);
   if (!cached || cached.publicKey !== publicKey) {
-    cached = { publicKey, promise: issuer(env.TRIAL_ISSUER_PRIVATE_KEY, publicKey) }; issuerCache.set(env, cached);
+    cached = { publicKey, promise: issuer(env.TRIAL_ISSUER_PRIVATE_KEY, publicKey, env.TRIAL_ISSUER_ALGORITHM) }; issuerCache.set(env, cached);
   }
   const signingKey = await cached.promise;
   return { catalogue, publicKey, signingKey, identity: await catalogueIdentity(catalogue) };

@@ -723,7 +723,8 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
 });
 
 async function fixture(t, options = {}) {
-  const issuerPrivateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const signingKey = generateKeyPairSync(options.pqIssuer ? 'ml-dsa-65' : 'ed25519').privateKey;
+  const issuerPrivateKey = signingKey.export({ type: 'pkcs8', format: 'pem' });
   const publicKeys = { trial: createPublicKey(issuerPrivateKey).export({ type: 'spki', format: 'pem' }) };
   const operatorToken = randomBytes(32).toString('base64url'), intakeKey = randomBytes(32).toString('hex');
   const archive = 'synthetic private archive', sha256 = createHash('sha256').update(archive).digest('hex');
@@ -736,9 +737,11 @@ async function fixture(t, options = {}) {
   const bindings = { PUBLIC_INTAKE_ORIGIN: origin, OPERATOR_TOKEN: operatorToken, INTAKE_KEY: intakeKey,
     TRIAL_ISSUER_KEY_ID: 'trial', TRIAL_ISSUER_PRIVATE_KEY: issuerPrivateKey, TRIAL_CATALOGUE_KEY: 'releases/test/catalogue.json',
     TRIAL_SOURCE_REVISION: 'a'.repeat(40), TRIAL_CATALOGUE_SHA256: createHash('sha256').update(catalogueSource).digest('hex'),
+    ...(options.pqIssuer ? {TRIAL_ISSUER_ALGORITHM:'ML-DSA-65',TRIAL_ISSUER_PRIVATE_KEY:JSON.stringify(signingKey.export({format:'jwk'}))} : {}),
     ...(options.bindings ?? {}) };
   const mfOptions = { modules: true, modulesRoot: root, script: await testWorker(fileURLToPath(new URL('../cloudflare/worker.mjs', import.meta.url))),
     modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
+    ...(options.pqIssuer ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
     compatibilityDate: '2026-07-01', bindings, d1Databases: ['DB'], r2Buckets: ['ARTIFACTS'],
     ...(options.assetsDirectory ? { assets: { directory: options.assetsDirectory, binding: 'ASSETS',
       routerConfig: { has_user_worker: true, static_routing: { user_worker: ['/api/*'] } },
@@ -843,8 +846,8 @@ test('installer authenticates entitled releases and enforces a server-controlled
   assert.equal((await f.get(`${a.base}/artifacts/server`, a.token)).status, 200);
 });
 
-test('Cloudflare runtime: request, approval, R2 cookie download, compatible license, rotation and closure', async t => {
-  const f = await fixture(t);
+for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval, R2 cookie download, compatible license, rotation and closure ' + (pqIssuer ? 'ML-DSA-65' : 'Ed25519'), async t => {
+  const f = await fixture(t,{pqIssuer,cliRuntime:pqIssuer});
   assert.equal(await (await f.get('/')).text(), 'static website');
   assert.equal((await f.get(admin)).status, 401);
   assert.equal((await f.get('/api/access-admin/readiness')).status, 401);

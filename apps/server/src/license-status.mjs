@@ -1,3 +1,4 @@
+import { readIssuerJws } from './issuer-jws.mjs';
 import { createPublicKey, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -14,18 +15,8 @@ const iso = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d
 const fail = () => { throw new Error('invalid_license'); };
 
 export function verifyLicenseFile(file, publicKeys, installationId, serverMajorVersion = SERVER_MAJOR_VERSION) {
-  if (!uuid.test(installationId) || typeof file !== 'string' || Buffer.byteLength(file) > 8192) fail();
-  let envelope;
-  try { envelope = JSON.parse(file); } catch { fail(); }
-  if (!keys(envelope, ['schemaVersion', 'keyId', 'payload', 'signature']) || envelope.schemaVersion !== 1
-    || !/^[A-Za-z0-9_-]{1,40}$/.test(envelope.keyId) || !b64.test(envelope.payload)
-    || !b64.test(envelope.signature) || !Object.hasOwn(publicKeys, envelope.keyId)) fail();
-  const bytes = Buffer.from(envelope.payload, 'base64url');
-  const signature = Buffer.from(envelope.signature, 'base64url');
-  if (bytes.toString('base64url') !== envelope.payload || signature.length !== 64
-    || signature.toString('base64url') !== envelope.signature) fail();
-  let payload;
-  try { payload = JSON.parse(bytes.toString('utf8')); } catch { fail(); }
+  if (!uuid.test(installationId)) fail();
+  const {payload,keyId} = verifiedEnvelope(file, publicKeys, '127Vaults license v1', 8192);
   if (!keys(payload, ['licenseId', 'installationId', 'plan', 'majorVersion', 'maxActiveUsers', 'issuedAt', 'notBefore', 'expiresAt', 'sequence'])
     || !uuid.test(payload.licenseId) || payload.installationId !== installationId
     || !['personal', 'commercial', 'trial', 'development'].includes(payload.plan)
@@ -35,12 +26,8 @@ export function verifyLicenseFile(file, publicKeys, installationId, serverMajorV
     || !Number.isSafeInteger(payload.sequence) || payload.sequence < 1
     || !iso(payload.issuedAt) || !iso(payload.notBefore) || !iso(payload.expiresAt)
     || payload.issuedAt > payload.notBefore || payload.notBefore >= payload.expiresAt) fail();
-  let key;
-  try { key = createPublicKey(publicKeys[envelope.keyId]); } catch { fail(); }
-  if (key.asymmetricKeyType !== 'ed25519'
-    || !verify(null, Buffer.concat([Buffer.from('127Vaults license v1\0'), bytes]), key, signature)) fail();
   if (payload.plan === 'personal' && !compatiblePersonalMajor(payload.majorVersion, serverMajorVersion)) fail();
-  return { ...payload, keyId: envelope.keyId };
+  return { ...payload, keyId };
 }
 
 export function licenseStatus(license, now = new Date()) {
@@ -67,9 +54,37 @@ export function verifyLicenseRevocationFile(file, publicKeys, installationId, li
 }
 
 function verifySignedRecord(file, publicKeys, domain, maximum) {
-  if (typeof file !== 'string' || Buffer.byteLength(file) > maximum) fail();
+  return verifiedEnvelope(file,publicKeys,domain,maximum).payload;
+}
+function verifiedEnvelope(file, publicKeys, domain, maximum) {
+  if (typeof file !== 'string' || Buffer.byteLength(file) > 8192) fail();
+  // Each installation selects one signing suite through its locally provisioned pins.
+  // Multiple pins support same-suite rotation without admitting a classical fallback.
+  if (!publicKeys || typeof publicKeys !== 'object' || Array.isArray(publicKeys)) fail();
+  const entries = Object.entries(publicKeys);
+  if (!entries.length || entries.length > 8) fail();
+  let suite;
+  try {
+    for (const [id,pem] of entries) {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || typeof pem !== 'string' || pem.length > 4096
+        || !pem.startsWith('-----BEGIN PUBLIC KEY-----')) fail();
+      const type = createPublicKey(pem).asymmetricKeyType;
+      if (!['ml-dsa-65','ed25519'].includes(type) || suite && type !== suite) fail();
+      suite = type;
+    }
+  } catch { fail(); }
   let envelope;
   try { envelope = JSON.parse(file); } catch { fail(); }
+  if (envelope && Object.hasOwn(envelope,'protected')) {
+    try {
+      const record = readIssuerJws(envelope,domain);
+      if (!Object.hasOwn(publicKeys,record.keyId)) fail();
+      const key = createPublicKey(publicKeys[record.keyId]);
+      if (key.asymmetricKeyType !== 'ml-dsa-65' || !verify(null,record.message,key,record.signature)) fail();
+      return {payload:JSON.parse(Buffer.from(record.bytes).toString('utf8')),keyId:record.keyId};
+    } catch { fail(); }
+  }
+  if (Buffer.byteLength(file) > maximum) fail();
   if (!keys(envelope, ['schemaVersion', 'keyId', 'payload', 'signature']) || envelope.schemaVersion !== 1
     || !/^[A-Za-z0-9_-]{1,40}$/.test(envelope.keyId) || !b64.test(envelope.payload)
     || !b64.test(envelope.signature) || !Object.hasOwn(publicKeys, envelope.keyId)) fail();
@@ -83,7 +98,7 @@ function verifySignedRecord(file, publicKeys, domain, maximum) {
   try { key = createPublicKey(publicKeys[envelope.keyId]); } catch { fail(); }
   if (key.asymmetricKeyType !== 'ed25519'
     || !verify(null, Buffer.concat([Buffer.from(domain + '\0'), bytes]), key, signature)) fail();
-  return payload;
+  return {payload,keyId:envelope.keyId};
 }
 
 export function verifyLicenseValidationFile(file, publicKeys, installationId, license) {

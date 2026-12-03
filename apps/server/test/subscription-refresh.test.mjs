@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateKeyPairSync, randomUUID, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, randomBytes, createPrivateKey } from 'node:crypto';
 import { issueSelfHostedLicense } from '../../../scripts/ops/issue-self-hosted-license.mjs';
 import { issueLicenseRevocation } from '../../../scripts/ops/issue-license-revocation.mjs';
 import { subscriptionLicense } from '../src/subscription-refresh.mjs';
 import { verifyLicenseFile, verifyLicenseRevocationFile, verifyLicenseValidationFile, licenseStatus, loadLicenseStatus } from '../src/license-status.mjs';
 import { LicenseClock } from '../src/license-clock.mjs';
 
-async function fixture(t) {
+import { signIssuerRecord } from '../../../scripts/ops/sign-issuer-record.mjs';
+
+async function fixture(t, algorithm = 'ed25519') {
   const dir = await mkdtemp(join(tmpdir(), 'vaults-subscription-')); t.after(() => rm(dir, { recursive: true, force: true }));
-  const privateKeyPem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const privateKeyPem = generateKeyPairSync(algorithm).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const installationId = randomUUID(), now = Date.now();
   const issue = sequence => issueSelfHostedLicense({ privateKeyPem, keyId: 'test', installationId,
     plan: 'commercial', majorVersion: null, maxActiveUsers: 8, sequence,
@@ -29,8 +31,7 @@ async function fixture(t) {
     const accepted = verifyLicenseFile(license, keys, installationId);
     const payload = Buffer.from(JSON.stringify({ installationId, licenseId: accepted.licenseId, sequence: accepted.sequence,
       checkedAt: new Date(at).toISOString(), nextCheckAt: new Date(at + 7 * 86400000).toISOString(), validUntil: new Date(at + 30 * 86400000).toISOString() }));
-    return { license, validation: JSON.stringify({ schemaVersion: 1, keyId: 'test', payload: payload.toString('base64url'),
-      signature: sign(null, Buffer.concat([Buffer.from('127Vaults licence validation v1\0'), payload]), privateKeyPem).toString('base64url') }) };
+    return { license, validation: signIssuerRecord(createPrivateKey(privateKeyPem),'test','127Vaults licence validation v1',payload) };
   };
   return { ...options, dir, first, second, issue, privateKeyPem, refreshToken, positive };
 }
@@ -164,4 +165,13 @@ test('credential rotation can recover an overdue server without inheriting the p
   await writeFile(f.configFile, JSON.stringify({ ...config, refreshToken: randomBytes(32).toString('base64url') }));
   const result = await subscriptionLicense({ ...f, now: at, fetcher: async () => Response.json(f.positive(f.second.license, at)) });
   assert.equal(result.validationState, 'current');
+});
+test('ML-DSA renewal and lease survive restart offline and expire without extending trust', async t => {
+  const f = await fixture(t,'ml-dsa-65');
+  const online = await subscriptionLicense({...f,fetcher:async () => Response.json(f.positive())});
+  assert.equal(online.license,f.second.license);
+  assert.equal(online.validationState,'current');
+  const offline = now => subscriptionLicense({...f,now,fetcher:async () => {throw Error('offline');}});
+  assert.equal((await offline(f.now + 86400000)).validationState,'current');
+  assert.equal((await offline(f.now + 31 * 86400000)).validationState,'overdue');
 });

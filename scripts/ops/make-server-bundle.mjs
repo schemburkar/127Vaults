@@ -31,7 +31,7 @@ if (issuerKeysPath) {
   if (!issuerKeys || typeof issuerKeys !== 'object' || Array.isArray(issuerKeys)
     || Object.keys(issuerKeys).length < 1 || Object.keys(issuerKeys).length > 8) throw Error('Invalid issuer public-key catalogue.');
   for (const [keyId, pem] of Object.entries(issuerKeys)) {
-    if (!/^[A-Za-z0-9_-]{1,40}$/.test(keyId) || typeof pem !== 'string' || createPublicKey(pem).asymmetricKeyType !== 'ed25519') {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(keyId) || typeof pem !== 'string' || !pem.startsWith('-----BEGIN PUBLIC KEY-----') || !['ed25519','ml-dsa-65'].includes(createPublicKey(pem).asymmetricKeyType)) {
       throw Error('Invalid issuer public-key catalogue.');
     }
   }
@@ -78,6 +78,7 @@ for (const [source, target] of [
   ['apps/server/src/admin/credentials.mjs', 'lib/admin-credentials.mjs'],
   ['apps/server/src/license-status.mjs', 'lib/license-status.mjs'],
   ['apps/server/src/license-version.mjs', 'lib/license-version.mjs'],
+  ['apps/server/src/issuer-jws.mjs', 'lib/issuer-jws.mjs'],
   ['apps/server/src/license-validation-policy.mjs', 'lib/license-validation-policy.mjs'],
   ['apps/server/src/subscription-refresh.mjs', 'lib/subscription-refresh.mjs'],
   ['scripts/tls.mjs', 'lib/tls.mjs'],

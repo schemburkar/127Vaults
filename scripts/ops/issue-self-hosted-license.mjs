@@ -1,5 +1,6 @@
+import { signIssuerRecord } from './sign-issuer-record.mjs';
 // Offline operator tool. Keep the issuer private key outside this repository and customer bundles.
-import { createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,14 +13,12 @@ export function issueSelfHostedLicense({ privateKeyPem, keyId, installationId, p
     || maxActiveUsers < 1 || maxActiveUsers > 100000 || !Number.isFinite(now.getTime())
     || !Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now.getTime()) throw Error('Invalid license request.');
   const key = createPrivateKey(privateKeyPem);
-  if (key.asymmetricKeyType !== 'ed25519') throw Error('An Ed25519 issuer key is required.');
   const issuedAt = now.toISOString();
   const payload = { licenseId: randomUUID(), installationId, plan,
     majorVersion: plan === 'personal' ? majorVersion : null, maxActiveUsers, issuedAt,
     notBefore: issuedAt, expiresAt: new Date(expiresAt).toISOString(), sequence };
   const bytes = Buffer.from(JSON.stringify(payload));
-  const license = JSON.stringify({ schemaVersion: 1, keyId, payload: bytes.toString('base64url'),
-    signature: sign(null, Buffer.concat([Buffer.from('127Vaults license v1\0'), bytes]), key).toString('base64url') }) + '\n';
+  const license = signIssuerRecord(key,keyId,'127Vaults license v1',bytes);
   const publicKeyPem = createPublicKey(key).export({ type: 'spki', format: 'pem' });
   verifyLicenseFile(license, { [keyId]: publicKeyPem }, installationId, majorVersion ?? 0);
   return { license, publicKeys: JSON.stringify({ [keyId]: publicKeyPem }, null, 2) + '\n' };

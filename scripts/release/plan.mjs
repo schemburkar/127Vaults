@@ -30,7 +30,7 @@ export function outside(repository, value, name) {
 }
 export function labelValue(value) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) || value.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) {
-    throw Error('Label must be a safe filename label (1–80 letters, numbers, dots, underscores or hyphens).');
+    throw Error('Label must be a safe filename label (1-80 letters, numbers, dots, underscores or hyphens).');
   }
   return value;
 }
@@ -109,7 +109,7 @@ export async function createPlan(request) {
       || Object.keys(issuerPublicKeys).length < 1 || Object.keys(issuerPublicKeys).length > 8) throw Error('Invalid issuer public-key catalogue.');
     for (const [id, pem] of Object.entries(issuerPublicKeys)) {
       if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || typeof pem !== 'string' || !pem.startsWith('-----BEGIN PUBLIC KEY-----')
-        || createPublicKey(pem).asymmetricKeyType !== 'ed25519') throw Error('Invalid issuer public key.');
+        || !['ed25519','ml-dsa-65'].includes(createPublicKey(pem).asymmetricKeyType)) throw Error('Invalid issuer public key.');
     }
     source.fingerprint = hash(source.fingerprint + '\0' + JSON.stringify(issuerPublicKeys));
   }

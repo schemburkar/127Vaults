@@ -1,5 +1,6 @@
+import { signIssuerRecord } from './sign-issuer-record.mjs';
 // Offline issuer tool. A revocation is bound to one installation and license ID.
-import { createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +13,9 @@ export function issueLicenseRevocation({ privateKeyPem, keyId, installationId, l
     throw Error('Invalid revocation request.');
   }
   const key = createPrivateKey(privateKeyPem);
-  if (key.asymmetricKeyType !== 'ed25519') throw Error('An Ed25519 issuer key is required.');
   const payload = Buffer.from(JSON.stringify({ revocationId: randomUUID(), installationId, licenseId,
     issuedAt: now.toISOString(), revokedAt: effectiveRevocation.toISOString() }));
-  const revocation = JSON.stringify({ schemaVersion: 1, keyId, payload: payload.toString('base64url'),
-    signature: sign(null, Buffer.concat([Buffer.from('127Vaults license revocation v1\0'), payload]), key).toString('base64url') }) + '\n';
+  const revocation = signIssuerRecord(key,keyId,'127Vaults license revocation v1',payload);
   const publicKeyPem = createPublicKey(key).export({ type: 'spki', format: 'pem' });
   verifyLicenseRevocationFile(revocation, { [keyId]: publicKeyPem }, installationId, licenseId);
   return revocation;

@@ -111,7 +111,7 @@ export function createTrialHandler({ origin, key, dataFile, dataDir, operatorTok
     || !dataFile || !dataDir || !/^[A-Za-z0-9_-]{43,128}$/.test(operatorToken ?? '')
     || !/^[A-Za-z0-9_-]{1,40}$/.test(issuerKeyId ?? '')) throw Error('Invalid trial configuration.');
   const issuer = createPrivateKey(issuerPrivateKey);
-  if (issuer.asymmetricKeyType !== 'ed25519') throw Error('Ed25519 trial issuer required.');
+  if (!['ed25519','ml-dsa-65'].includes(issuer.asymmetricKeyType)) throw Error('Unsupported trial issuer.');
   const publicKey = createPublicKey(issuer).export({ type: 'spki', format: 'pem' });
   if (catalogue.issuerPublicKeys?.[issuerKeyId] !== publicKey) throw Error('Trial issuer differs from the approved bundle catalogue.');
   const recordKey = createHash('sha256').update(key).update('private-trials-v1').digest();

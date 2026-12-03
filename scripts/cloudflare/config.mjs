@@ -1,4 +1,4 @@
-import { createHash, createPublicKey } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -34,13 +34,14 @@ function deploymentPath(path, label) {
 }
 export function validateConfig(value, file) {
   const allowed = ['schemaVersion', 'accountId', 'origin', 'workerName', 'databaseName', 'bucketName', 'releaseId',
-    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory'];
+    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'issuerAlgorithm', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory'];
   if (!value || Object.keys(value).some(key => !allowed.includes(key)) || value.schemaVersion !== 1
     || !/^[a-f0-9]{32}$/.test(value.accountId) || !validIntakeOrigin(value.origin)
     || new URL(value.origin).port || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(new URL(value.origin).hostname)
     || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(value.workerName) || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(value.databaseName)
     || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(value.bucketName) || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(value.releaseId)
     || !/^[A-Za-z0-9_-]{1,40}$/.test(value.issuerKeyId ?? '')
+    || (value.issuerAlgorithm !== undefined && !['Ed25519','ML-DSA-65'].includes(value.issuerAlgorithm))
     || (value.location && !['weur', 'eeur', 'apac', 'oc', 'wnam', 'enam'].includes(value.location))
     || (value.emailFrom && !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}$/.test(value.emailFrom))
     || Boolean(value.requestAlertTo) !== Boolean(value.requestAlertFrom)
@@ -154,7 +155,12 @@ export async function loadSecrets(config, catalogue) {
   if (!/^[a-f0-9]{64}$/i.test(values.INTAKE_KEY) || !/^[A-Za-z0-9_-]{43,128}$/.test(values.OPERATOR_TOKEN)) throw Error('Invalid deployment secrets');
   const publicKey = createPublicKey(values.TRIAL_ISSUER_PRIVATE_KEY).export({ type: 'spki', format: 'pem' });
   if (catalogue.issuerPublicKeys?.[config.issuerKeyId] !== publicKey) throw Error('Issuer does not match the selected server release');
-  await issuer(values.TRIAL_ISSUER_PRIVATE_KEY, publicKey);
+  if (config.issuerAlgorithm === 'ML-DSA-65') {
+    const key = createPrivateKey(values.TRIAL_ISSUER_PRIVATE_KEY);
+    if (key.asymmetricKeyType !== 'ml-dsa-65') throw Error('Issuer algorithm mismatch');
+    values.TRIAL_ISSUER_PRIVATE_KEY = JSON.stringify(key.export({format:'jwk'}));
+  }
+  await issuer(values.TRIAL_ISSUER_PRIVATE_KEY, publicKey, config.issuerAlgorithm);
   if (config.emailFrom && !config.customerEmail) {
     values.TRIAL_EMAIL_API_TOKEN = await read('cloudflare-email-token');
     if (!/^[\x21-\x7e]{20,512}$/.test(values.TRIAL_EMAIL_API_TOKEN)) throw Error('Invalid email API token');
@@ -197,6 +203,7 @@ export function dodoSecretsDirectory(config) {
 export function wranglerConfig(config, state, assetsDirectory) {
   if (!/^[a-f0-9-]{36}$/i.test(state.databaseId ?? '')) throw Error('Provision the D1 database first');
   return { name: config.workerName, account_id: config.accountId, main: join(workerDirectory, 'worker.mjs'),
+    ...(config.issuerAlgorithm === 'ML-DSA-65' ? {compatibility_flags:['webcrypto_modern_algorithms']} : {}),
     compatibility_date: '2026-07-01', workers_dev: false, preview_urls: false, upload_source_maps: false,
     routes: [{ pattern: new URL(config.origin).hostname, custom_domain: true }],
     assets: { directory: assetsDirectory, binding: 'ASSETS', run_worker_first: ['/api/*'], html_handling: 'drop-trailing-slash', not_found_handling: 'none' },
@@ -204,6 +211,7 @@ export function wranglerConfig(config, state, assetsDirectory) {
     r2_buckets: [{ binding: 'ARTIFACTS', bucket_name: config.bucketName }],
     ...(config.requestAlertTo ? { send_email: [{ name: 'REQUEST_ALERTS', destination_address: config.requestAlertTo }] } : {}),
     vars: { PUBLIC_INTAKE_ORIGIN: config.origin, TRIAL_ISSUER_KEY_ID: config.issuerKeyId,
+      ...(config.issuerAlgorithm ? {TRIAL_ISSUER_ALGORITHM:config.issuerAlgorithm} : {}),
       DODO_ENABLED: config.billing ? '1' : '0',
       ...(config.billing ? { DODO_MODE: config.billing.mode ?? 'test_mode', DODO_BUSINESS_ID: config.billing.businessId,
         DODO_PLANS: JSON.stringify(config.billing.plans),
