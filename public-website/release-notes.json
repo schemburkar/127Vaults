@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.27",
+    "date": "2026-12-03",
+    "summary": "Simpler installer setup and signed licence checks for managed servers.",
+    "changes": [
+      "Replace a lost managed server from Manage, then activate the replacement through ordinary installer setup without changing the licence expiry or limits.",
+      "Use simpler installer commands, platform examples and clearer guided setup, joining and server management.",
+      "Updated managed servers check licence status every seven days, with up to 30 days offline from the last signed validation. Confirmed revocation or expiry of the offline allowance blocks writes and adding users while preserving encrypted reads for recovery, subject to existing licence expiry rules.",
+      "See the last successful licence check, next scheduled check and offline deadline in Server Admin. Existing managed installations need the updated server bundle and an installer rerun to configure validation."
+    ]
+  },
+  {
     "version": "0.1.26",
     "date": "2026-12-01",
     "summary": "Simpler fresh installs, lost-server replacement and client setup.",
