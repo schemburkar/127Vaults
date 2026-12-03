@@ -257,7 +257,7 @@ pub fn unlock_offline(
     {
         return Err("offline unlock record is invalid".to_owned());
     }
-    let (_, origin, server_id, _) = http_client(config_dir)?;
+    let (client, origin, server_id, _) = http_client(config_dir)?;
     if !record.matches_trust(&origin, &server_id) {
         return Err("offline unlock record does not match the trusted endpoint".to_owned());
     }
@@ -286,7 +286,7 @@ pub fn unlock_offline(
     let signing = stored_signing_key(config_dir, &server_id, &record.device_id, false)?;
     let (settings_store, settings_record, settings_data) = local_settings(config_dir, &core, root)?;
     let session = Session {
-        client: Client::new(),
+        client,
         origin,
         cookie: String::new(),
         csrf: String::new(),

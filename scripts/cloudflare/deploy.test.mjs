@@ -98,6 +98,27 @@ async function fixture(t) {
   return { directory, config, catalogue };
 }
 
+test('ML-DSA deployment selects matching keys and enables its runtime on Manage and Admin', async t => {
+  const f = await fixture(t);
+  const key = generateKeyPairSync('ml-dsa-65').privateKey;
+  const publicKey = createPublicKey(key).export({ type: 'spki', format: 'pem' });
+  await writeFile(join(f.config.secretsDirectory, 'issuer.pem'), key.export({ type: 'pkcs8', format: 'pem' }));
+  const catalogue = { ...f.catalogue, issuerPublicKeys: { trial: publicKey } };
+  const config = { ...f.config, issuerAlgorithm: 'ML-DSA-65', sites: {
+    adminOrigin: 'https://admin.example.com', customerOrigin: 'https://manage.example.com', adminEmails: ['owner@example.com'] } };
+  const secrets = await loadSecrets(config, catalogue);
+  assert.equal(JSON.parse(secrets.TRIAL_ISSUER_PRIVATE_KEY).alg, 'ML-DSA-65');
+  const state = { databaseId: '11111111-1111-4111-8111-111111111111' };
+  for (const surface of ['customer', 'admin']) {
+    const generated = siteConfig(config, state, surface, f.directory);
+    assert.deepEqual(generated.compatibility_flags, ['webcrypto_modern_algorithms']);
+    assert.equal(generated.vars.TRIAL_ISSUER_ALGORITHM, 'ML-DSA-65');
+    assert.equal(generated.vars.TRIAL_ISSUER_PRIVATE_KEY, undefined);
+  }
+  await assert.rejects(loadSecrets({ ...config, issuerAlgorithm: 'Ed25519' }, catalogue));
+  await assert.rejects(loadSecrets(config, f.catalogue), /Issuer does not match/);
+});
+
 test('provisioning is resumable, pins D1 identity and refuses public R2 custom domains', async () => {
   const calls = [], config = { accountId: 'a'.repeat(32), databaseName: 'trial-db', bucketName: 'trial-bucket', location: 'apac' };
   let exists = false;

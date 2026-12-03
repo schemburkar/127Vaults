@@ -1,4 +1,4 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,17 @@ import { LicenseClock } from '../src/license-clock.mjs';
 
 import { signIssuerRecord } from '../../../scripts/ops/sign-issuer-record.mjs';
 
-async function fixture(t, algorithm = 'ed25519') {
+// Run the same lifecycle and hostile-input checks for both supported issuer suites.
+function test(name, body) {
+  for (const algorithm of ['ed25519', 'ml-dsa-65']) {
+    nodeTest(`${name} [${algorithm}]`, t => {
+      t.issuerAlgorithm = algorithm;
+      return body(t);
+    });
+  }
+}
+
+async function fixture(t, algorithm = t.issuerAlgorithm) {
   const dir = await mkdtemp(join(tmpdir(), 'vaults-subscription-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const privateKeyPem = generateKeyPairSync(algorithm).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const installationId = randomUUID(), now = Date.now();
@@ -166,7 +176,7 @@ test('credential rotation can recover an overdue server without inheriting the p
   const result = await subscriptionLicense({ ...f, now: at, fetcher: async () => Response.json(f.positive(f.second.license, at)) });
   assert.equal(result.validationState, 'current');
 });
-test('ML-DSA renewal and lease survive restart offline and expire without extending trust', async t => {
+nodeTest('ML-DSA renewal and lease survive restart offline and expire without extending trust', async t => {
   const f = await fixture(t,'ml-dsa-65');
   const online = await subscriptionLicense({...f,fetcher:async () => Response.json(f.positive())});
   assert.equal(online.license,f.second.license);

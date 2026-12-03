@@ -86,6 +86,14 @@ try {
     await delay(100); assert.deepEqual([...new Set(groups)],[id]);
     console.log('Node reference client:',group,'TLS 1.3, verified certificate, protected route 401');
   }
+  if (process.argv.includes('--firefox')) {
+    const {probeFirefox} = await import('./pqc-firefox.mjs');
+    groups = [];
+    await probeFirefox(dir,port);
+    await delay(100);
+    assert.deepEqual([...new Set(groups)], [classicalOnly ? 29 : 4588]);
+    console.log('Firefox protected route 401, selected group ID',groups[0]);
+  }
   groups = [];
   const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli','--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
     {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port)},windowsHide:true});

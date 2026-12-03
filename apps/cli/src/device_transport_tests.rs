@@ -840,7 +840,7 @@ pub(crate) fn session(origin: &str) -> Session {
     let directory = crate::test_support::temp_dir()
         .join(format!("127vaults-device-test-{}", uuid::Uuid::new_v4()));
     let session = Session {
-        client: Client::builder()
+        client: crate::native_http_builder()
             .timeout(Duration::from_secs(10))
             .no_proxy()
             .build()
@@ -2433,7 +2433,7 @@ fn live_tls_postgres_device_lifecycle() {
     let ca =
         fs::read(std::env::var("VAULTS_DEVICE_FIXTURE_CA").expect("missing fixture CA")).unwrap();
     let mut session = session(&origin);
-    session.client = Client::builder()
+    session.client = crate::native_http_builder()
         .https_only(true)
         .tls_built_in_root_certs(false)
         .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())

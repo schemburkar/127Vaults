@@ -107,9 +107,14 @@ export async function createPlan(request) {
     issuerPublicKeys = JSON.parse(await readFile(resolve(request.issuerPublicKeys), 'utf8'));
     if (!issuerPublicKeys || typeof issuerPublicKeys !== 'object' || Array.isArray(issuerPublicKeys)
       || Object.keys(issuerPublicKeys).length < 1 || Object.keys(issuerPublicKeys).length > 8) throw Error('Invalid issuer public-key catalogue.');
+    let issuerSuite;
     for (const [id, pem] of Object.entries(issuerPublicKeys)) {
       if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || typeof pem !== 'string' || !pem.startsWith('-----BEGIN PUBLIC KEY-----')
-        || !['ed25519','ml-dsa-65'].includes(createPublicKey(pem).asymmetricKeyType)) throw Error('Invalid issuer public key.');
+        || pem.length > 4096) throw Error('Invalid issuer public key.');
+      const suite = createPublicKey(pem).asymmetricKeyType;
+      if (!['ed25519','ml-dsa-65'].includes(suite)) throw Error('Invalid issuer public key.');
+      if (issuerSuite && issuerSuite !== suite) throw Error('Issuer public keys must use one signing suite.');
+      issuerSuite = suite;
     }
     source.fingerprint = hash(source.fingerprint + '\0' + JSON.stringify(issuerPublicKeys));
   }

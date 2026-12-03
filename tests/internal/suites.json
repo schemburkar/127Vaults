@@ -510,6 +510,21 @@
       "suite": "desktop",
       "previousPath": "scripts/prepare-windows-desktop-fixture.mjs",
       "path": "tests/internal/desktop/prepare-windows-desktop-fixture.mjs"
+    },
+    {
+      "id": "pqc-transport",
+      "suite": "server",
+      "path": "tests/internal/server/pqc-transport.mjs"
+    },
+    {
+      "id": "pqc-issuer",
+      "suite": "licensing",
+      "path": "tests/internal/licensing/pqc-issuer.mjs"
+    },
+    {
+      "id": "pqc-issuer-flow",
+      "suite": "licensing",
+      "path": "tests/internal/licensing/pqc-issuer-flow.mjs"
     }
   ]
 }

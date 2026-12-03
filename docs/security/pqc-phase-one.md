@@ -9,7 +9,7 @@
 | Manage and Admin stored records | apps/public-intake/cloudflare/crypto.mjs implements symmetric Web Crypto record encryption. | Retain AES-256-GCM. Independently test wrapping-key custody, rotation and restore. |
 | Manage authentication | apps/public-intake/cloudflare/customer-passkeys.mjs supports ES256 and RS256. | Preserve enrolled passkeys. Future signature support requires browsers and authenticators as well as a compatible verifier. |
 | Admin authentication | apps/public-intake/cloudflare/cloud-admin.mjs checks an operator credential/session and optionally an upstream RS256 Access token. | Validate operator-session lifecycle separately from upstream identity-provider token and certificate support. |
-| First-party issuer | apps/public-intake/cloudflare/crypto.mjs signs domain-separated payload bytes with Ed25519. license-validation.mjs and scripts/ops/issue-{self-hosted-license,license-revocation}.mjs identify the three purposes. | Verify ML-DSA across Worker and verifier runtimes with synthetic, unusable payloads. Before rollout, specify authenticated key rotation, algorithm/key ID binding, size limits, rollback protection and old/offline client semantics. |
+| First-party issuer | apps/public-intake/cloudflare/crypto.mjs supports legacy Ed25519 and opt-in ML-DSA-65 JWS. license-validation.mjs and scripts/ops/issue-{self-hosted-license,license-revocation}.mjs identify the three purposes. | Keep each installation on one locally pinned suite; provision trust through the operator before changing suites. Preserve offline expiry and sequence rollback checks. |
 
 [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) defines ML-DSA. [Cloudflare Workers changelog](https://developers.cloudflare.com/changelog/post/2026-09-28-webcrypto-modern-algorithms/) dates its opt-in Web Crypto support to October 1, 2026 and specifies the webcrypto_modern_algorithms compatibility flag. The production compatibility date is set by scripts/cloudflare/config.mjs. All measurements below are local fixture results unless attributed to the parent.
 
@@ -28,8 +28,116 @@ The transport fixture starts the actual server entry point against a fresh Postg
 | --- | --- |
 | Node 24.20.0 / OpenSSL 3.5.7 reference client, hybrid-only offer | TLS 1.3 selected X25519MLKEM768 (4588). |
 | Same reference client, classical-only offer | TLS 1.3 selected X25519 (29). This measures classical compatibility. |
-| Native CLI trusted HTTP builder, locked reqwest/rustls, default groups | Selected X25519 (29). The test exercised the product client builder directly with the isolated installation CA. |
+| Initial native CLI trusted HTTP builder, before dc45fff | Selected X25519 (29). Superseded by the continuation measurements below. |
 | Browser/PWA, packaged desktop and extension | Unverified against this instance. The native builder check covers only the tested code path. Browser testing still needs a browser profile with isolated CA trust. |
 | Licence, revocation and validation | For each purpose, local workerd 1.20261012.1 signed fresh ML-DSA-65 fixture bytes with the opt-in flag. Node Web Crypto verified the signature and rejected modified payload and signature bytes. Node labels the API experimental. |
 
-The issuer check exercises purpose-prefixed bytes with an invalid business payload. Production envelope parsing, key distribution, algorithm policy, client upgrade/offline behavior, hosted Worker configuration and FIPS module validation remain outside this evidence. Next, evaluate a maintained hybrid-capable TLS provider with the same native client fixture and its existing CA validation. Separately review a versioned issuer format and authenticated trust transition before changing signing or verification.
+The initial issuer check exercises purpose-prefixed bytes with an invalid business payload. The continuation adds production envelope and lifecycle checks; deployed configuration and FIPS module validation remain outside this evidence.
+
+## Continuation in the regular checkout, 2026-12-03
+
+Local `main` now includes dc45fff (native AWS-LC/rustls hybrid preference) and
+0102df0 (ML-DSA issuer support). The unfinished Firefox fixture was copied from
+the worktree without removing its original files. No production vault, issuer
+key, deployment, remote branch or release was changed.
+
+| Local check | Result and limit |
+| --- | --- |
+| Actual Vault HTTPS, native trusted builder and Firefox 159 | Both selected X25519MLKEM768 (4588), verified the disposable CA and received the protected route's 401. Both rejected an untrusted certificate. This is transport evidence, not an authenticated browser/PWA ceremony. |
+| Classical-only Vault server | Node, Firefox and the native client selected X25519 (29) and reached the same protected route. Hybrid preference retains classical-server compatibility. |
+| Firefox device-key capability | `crypto.subtle.generateKey('ML-DSA-65', false, ['sign','verify'])` returned `NotSupportedError` in the tested engine. No private key was exported. |
+| Manage/Admin issuance | Actual local Worker request/approval/download/rotation/closure flow passed for Ed25519 and ML-DSA-65. Billing issuance, validation and revocation also verified through the server parser. All email/provider transports were mocked. |
+| Issuer lifecycle | The complete subscription suite runs with fresh keys under both suites: restart, outages, forged/oversized/replayed leases, revocation, refresh credential rotation, offline expiry, recovery and clock rollback. Operator installation tests cover higher-sequence suite transition, subsequent rotation and rollback refusal. |
+| Packaging/deployment configuration | Release planning rejects mixed suites before building an unusable pin set. Manage/Admin generated config includes the opt-in runtime flag and algorithm, keeps private keys out of vars, and rejects mismatched issuer material. No publication was performed. |
+| Vault compatibility | Rust crypto tests cover existing root/vault unwrap, tampering, bounds and credential rewrap preserving old vaults. The isolated server regression covers real OPAQUE/PostgreSQL, enrollment/rotation, signed sync, upgrade and backup checks. Native tests cover durable offline queues, conflicts and encrypted import. These checks do not establish PQ authentication. |
+
+The broader native suite exposed raw reqwest constructors without a selected
+provider. Offline unlock now retains the already configured trusted client;
+test clients use the shared provider builder. Production key generation and
+data formats are unchanged by this correction.
+
+### Trust and rollout contract
+
+ML-DSA JWS binds algorithm, key ID and purpose in the signed protected header.
+The server bounds the source to 8192 bytes before JSON parsing, validates the
+envelope/header shape and canonical base64url, requires a 3309-byte signature,
+and verifies against an operator-provisioned public key. Pins allow at most
+eight keys, each at most 4096 characters, all in one suite. An incoming record
+cannot add a key or request a suite fallback. Removed pins and altered headers,
+payloads and signatures fail closed.
+
+Existing Ed25519 installations remain valid. Changing suites requires an
+upgraded verifier and an explicit operator installation of the new pins and a
+higher-sequence licence. Older verifiers cannot consume ML-DSA envelopes; do not
+change their issuer first. Same-suite overlap is supported, and removing an old
+pin retires it. Offline cached validation never extends its signed validity;
+expired grace becomes read-only and clock rollback stays locked. This is local
+operator trust provisioning, not an automatic cross-suite trust announcement.
+
+### Remaining boundaries and exact blockers
+
+- **Browser device/enrollment/sync signatures:** the tested browser cannot create
+  the required nonextractable ML-DSA key. `browser-enrollment.mjs` and
+  `signed-sync.mjs`, native ed25519-dalek and the sync v1 32-byte key/64-byte
+  signature contract remain classical. A coordinated versioned migration needs
+  a maintained browser key implementation with an acceptable custody model;
+  substituting an exportable JavaScript key would change that boundary.
+- **Vault password authentication:** the pinned opaque-ke 4.0.1 profile uses
+  Ristretto255. TLS key exchange does not replace its OPRF or authentication
+  protocol. There is no reviewed PQ replacement profile/migration in this repo;
+  keep OPAQUE and its existing protections until that protocol dependency is
+  available and independently reviewed. No ad hoc PAKE was introduced.
+- **Manage passkeys:** current registration and verification explicitly allow
+  COSE -7/-257 in customer-passkeys.mjs. The Firefox Web Crypto probe is not a
+  WebAuthn authenticator capability test. No ML-DSA authenticator ceremony was
+  established, so existing passkeys remain enrolled and unchanged.
+- **Admin upstream identity/certificates:** the existing Access RS256 verifier
+  and provider-controlled certificate chain remain classical. Local changes
+  cannot upgrade upstream signing credentials. Operator sessions retain their
+  existing authentication and CSRF checks.
+- **Packaged/platform coverage:** Firefox measurements cover this engine and
+  the native test covers the shared Rust client builder used by desktop.
+  Installed PWA, extension, packaged GUI and other OS handshakes are not measured
+  here. No claim of complete end-to-end PQ protection or deployed rollout is made.
+- **Storage and recovery:** symmetric vault/record encryption was retained.
+  Whole-installation backup restore, physical recovery-kit use and production
+  wrapping-key rotation were not performed. A storage-format migration is not
+  part of these changes.
+
+### Repeatable local commands and receipts
+
+Use `node tests/internal/run.mjs --run pqc-issuer-flow` for Worker/server issuer
+interoperability and `--run pqc-transport -- --firefox` for browser/native HTTPS.
+Repeat the latter with `--classical-server` to test compatibility.
+`VAULTS_PLAYWRIGHT_MODULE` selects the installed Playwright module and
+`PLAYWRIGHT_BROWSERS_PATH` its engines. The Firefox helper uses an isolated
+profile/NSS database; build its local helper image when absent:
+
+```sh
+podman build -t localhost/127vaults-nss-fixture:local -f tests/internal/server/pqc-nss.Containerfile .
+```
+
+`OPENSSL_BIN` can select OpenSSL. No production trust store is modified. The
+local continuation logs are retained under `.tools/verification/pqc-continuation/`;
+the isolated security runner retains its digest, counts, limits and timestamp in
+`docs/security/server-hardening-verification.json`. Its two skipped cases are the
+separate PostgreSQL admin-directory and admin-management suites, not the real
+OPAQUE/security-hardening tests. See those receipts for the checked scope.
+
+Final checks: 239 isolated server/security passes (2 skips), 142 native passes
+(4 opt-in integration tests ignored), 21 crypto passes, 6 desktop passes, 214
+Worker/publication passes, and 18 final issuer/configuration/fixture-discovery
+passes. Cargo formatting and CLI all-target Clippy passed. The additional
+same-suite packaging assertions passed in the release tests. The initial native
+provider failure and first-run pnpm setup-output failure were corrected or
+cleared and the affected suites rerun successfully.
+
+`dev.ps1`/`scripts/dev.mjs` retain their existing commands and namespace rules;
+launcher tests and syntax checks passed. Both publication workflows were
+reviewed: sites calls `publish-sites.ps1 -Revision`, while release calls
+`publish-workflow.ps1` with revision, version, label, attempt and Mac packages.
+Their arguments and receipts are unchanged. Their shared release planning and
+Worker config paths have regression coverage above; ML-DSA stays opt-in and
+existing Ed25519 deployment configuration remains the default. Neither workflow
+was dispatched. Release-time CodeQL for an eventual exact release commit remains
+a release gate, not evidence supplied by these local tests.
