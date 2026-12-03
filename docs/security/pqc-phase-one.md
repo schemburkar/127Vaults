@@ -224,3 +224,23 @@ upstream certificate/identity-provider signatures still need their integrations.
 Purpose values for these paths are primitives, not claims of enforced PQ
 protection. Symmetric vault encryption is retained. No public security claim,
 production key, deployment or release was changed.
+
+### Credential-change authorization
+
+PQ-enrolled devices now require an additional purpose-7 ML-DSA authorization at
+both credential-rotation preparation and commit. It covers the exact existing
+canonical request authorized by Ed25519: origin/session binding, account/device,
+current/new credential epoch, replacement device, registration transcript,
+wrapped root and encrypted settings. A valid session and classical signature
+cannot bypass a missing or wrong-purpose PQ proof. Legacy devices preserve the
+existing checks until their authenticated PQ enrollment.
+
+The native client constructs each canonical authorization once and signs that
+same value with both suites. The real PostgreSQL/OPAQUE regression verifies
+missing-PQ refusal before preparation, missing/wrong-purpose refusal before
+commit, successful password rotation preserving the random root and PQ identity,
+revocation of the old session, and successful two-proof login at the new epoch.
+The WASM bridge now exposes the existing reviewed `rewrap_root` operation
+without exporting its key, allowing the same preservation check across runtimes.
+This supersedes credential-rotation authorization in the remaining-scope list
+above; sync history/checkpoint and the other named boundaries remain separate.

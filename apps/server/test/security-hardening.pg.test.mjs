@@ -116,7 +116,32 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     await store.complete(protectedAuth,{...rotation,previousPqSignature:b64(core.sign_device(signer,8,rotationBytes))});
     await assert.rejects(store.complete(protectedAuth,{...rotation,previousPqSignature:b64(core.sign_device(signer,8,rotationBytes))}));
     user.pqSigner=next;
-    assert.equal((await store.status(await login(user))).generation,2);
+    const currentAuth=await login(user);
+    assert.equal((await store.status(currentAuth)).generation,2);
+    const credentials=new PgCredentialRotationStore(pool),password=randomBytes(32),step=bridge.client_registration_start(user.secret,password);
+    const preparationInput=preparation(currentAuth,user,'password',b64(step.message()));
+    await assert.rejects(credentials.prepare(currentAuth,preparationInput));
+    preparationInput.pqAuthorizationSignature=b64(core.sign_device(next,7,credentialPreparationBytes({...preparationInput,auth:currentAuth})));
+    const epoch=await credentials.prepare(currentAuth,preparationInput);
+    const prepared=await registration.startRotation({accountId:user.accountId,deviceId:user.deviceId,request:b64(step.message())},
+      {purpose:'password-rotation',credentialEpoch:epoch,sessionId:currentAuth.sessionId,approverDeviceId:user.deviceId});
+    const record=Buffer.from(bridge.client_registration_finish(step.state(),user.secret,password,bytes(prepared.response),bytes(prepared.binding)));
+    const template=Buffer.from(user.template);template.writeBigUInt64BE(BigInt(epoch),69);
+    const rotatedRoot=core.rewrap_root(user.root,template,password,user.secret);
+    const candidate={accountId:user.accountId,deviceId:user.deviceId,signingPublicKey:b64(user.key.publicKey.export({format:'der',type:'spki'}).subarray(-32)),opaqueUpload:b64(record),wrappedRootDescriptor:b64(rotatedRoot.context()),wrappedRootEnvelope:b64(rotatedRoot.envelope()),registrationArtifact:prepared.registrationArtifact};
+    candidate.activationSignature=b64(sign(null,registrationActivationBytes(candidate,record),user.key.privateKey));
+    const artifact=registration.verifyArtifact(candidate,'password-rotation'),completed=await createRegistrationCompletion(opaque,registration,'password-rotation')(candidate);
+    const input={kind:'password',candidate:completed,artifact};
+    const rotationMessage=credentialRotationBytes({auth:currentAuth,epoch,...input});
+    input.authorizationSignature=b64(sign(null,rotationMessage,user.key.privateKey));
+    await assert.rejects(credentials.commit(currentAuth,input));
+    input.pqAuthorizationSignature=b64(core.sign_device(next,5,rotationMessage));
+    await assert.rejects(credentials.commit(currentAuth,input));
+    input.pqAuthorizationSignature=b64(core.sign_device(next,7,rotationMessage));
+    assert.equal((await credentials.commit(currentAuth,input)).credentialEpoch,2);
+    await assert.rejects(authService.authenticate(currentAuth.token));
+    user.password=password;user.root=rotatedRoot;
+    assert.equal((await login(user)).credentialEpoch,2);step.free();
   });
   await t.test('registration limits isolate callers through the relay and private ingress',async t=>{
     const csrf='c'.repeat(43),token=newInviteToken(),email='relay-registration@example.invalid';

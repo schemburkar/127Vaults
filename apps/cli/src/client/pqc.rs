@@ -15,7 +15,9 @@ pub(super) struct Record {
 
 fn path(directory: &Path, device: &str) -> Result<std::path::PathBuf, String> {
     let id = uuid::Uuid::parse_str(device).map_err(|_| "Invalid device identity")?;
-    Ok(directory.join(format!("device-pqc-{id}.json")))
+    let path = directory.join(format!("device-pqc-{id}.json"));
+    crate::namespace::validate_profile(&path)?;
+    Ok(path)
 }
 
 pub(super) fn load(directory: &Path, device: &str) -> Result<Option<Record>, String> {
@@ -72,9 +74,27 @@ pub(super) fn proof(
     record: &Record,
     message: &[u8],
 ) -> Result<String, String> {
+    proof_for(
+        core,
+        root,
+        device,
+        record,
+        Purpose::DeviceAuthentication,
+        message,
+    )
+}
+
+pub(super) fn proof_for(
+    core: &mut Core,
+    root: KeyHandle,
+    device: &str,
+    record: &Record,
+    purpose: Purpose,
+    message: &[u8],
+) -> Result<String, String> {
     let signer = restore(core, root, device, record)?;
     let result = core
-        .sign_device(signer, Purpose::DeviceAuthentication, message)
+        .sign_device(signer, purpose, message)
         .map_err(|_| "Device authentication proof failed".to_owned());
     let _ = core.release(signer);
     result.map(|bytes| URL_SAFE_NO_PAD.encode(bytes))

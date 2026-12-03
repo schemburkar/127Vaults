@@ -187,6 +187,29 @@ pub(super) fn finish_local(
 }
 
 impl Session {
+    fn pq_credential_authorization(
+        core: &mut Core,
+        root: KeyHandle,
+        directory: &Path,
+        device: &str,
+        label: &[u8],
+        value: &Value,
+    ) -> Result<Option<String>, String> {
+        let Some(record) = pqc::load(directory, device)? else {
+            return Ok(None);
+        };
+        let mut message = label.to_vec();
+        message.extend(canonical_bytes(value).map_err(|_| "Invalid credential authorization")?);
+        pqc::proof_for(
+            core,
+            root,
+            device,
+            &record,
+            vaults_crypto::pqc::Purpose::CredentialRotation,
+            &message,
+        )
+        .map(Some)
+    }
     #[allow(clippy::too_many_lines)] // Keep the signed prepare/commit ceremony in protocol order.
     pub fn rotate_credentials(
         &mut self,
@@ -256,17 +279,36 @@ impl Session {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "Invalid system clock")?
             .as_millis();
+        let preparation_context = json!({"origin":crate::http_origin(&self.origin)?,"kind":kind,
+            "tenantId":self.tenant_id,"accountId":account,"deviceId":self.device_id,"credentialEpoch":self.epoch,
+            "sessionBinding":sha(self.csrf.as_bytes()),"newDeviceId":new_device,"request":request,"nonce":nonce,"issuedAt":issued_at});
         let authorization = signed(
             b"127Vaults/credential-preparation/1\0",
-            &json!({"origin":crate::http_origin(&self.origin)?,"kind":kind,
-            "tenantId":self.tenant_id,"accountId":account,"deviceId":self.device_id,"credentialEpoch":self.epoch,
-            "sessionBinding":sha(self.csrf.as_bytes()),"newDeviceId":new_device,"request":request,"nonce":nonce,"issuedAt":issued_at}),
+            &preparation_context,
             &self.signing,
         )?;
+        let mut preparation = json!({"request":request,"deviceId":new_device,"nonce":nonce,"issuedAt":issued_at,"authorizationSignature":authorization});
+        if let Some(proof) = Self::pq_credential_authorization(
+            &mut self.core,
+            self.root,
+            &self.profile_dir,
+            &self.device_id,
+            b"127Vaults/credential-preparation/1\0",
+            &preparation_context,
+        )? {
+            preparation["pqAuthorizationSignature"] = proof.into();
+        }
         let route = format!("/api/v1/devices/rotate-{kind}");
-        let begun = post(&self.client, &self.origin, &format!("{route}/start"), &self.csrf, &self.cookie,
-            &json!({"request":request,"deviceId":new_device,"nonce":nonce,"issuedAt":issued_at,"authorizationSignature":authorization}))?
-            .json::<Value>().map_err(|_| "Invalid credential preparation response")?;
+        let begun = post(
+            &self.client,
+            &self.origin,
+            &format!("{route}/start"),
+            &self.csrf,
+            &self.cookie,
+            &preparation,
+        )?
+        .json::<Value>()
+        .map_err(|_| "Invalid credential preparation response")?;
         let raw_binding = bytes(&begun, "binding")?;
         let (origin, tenant, account_bytes, device, epoch, attempt, server_key) =
             parse_binding(&raw_binding)?;
@@ -335,14 +377,26 @@ impl Session {
         let candidate = json!({"accountId":account,"deviceId":new_device,"signingPublicKey":URL_SAFE_NO_PAD.encode(public_key),
             "opaqueUpload":URL_SAFE_NO_PAD.encode(&upload),"registrationArtifact":artifact,"activationSignature":URL_SAFE_NO_PAD.encode(signing.sign(&activation).to_bytes()),
             "wrappedRootDescriptor":URL_SAFE_NO_PAD.encode(wrapped.context),"wrappedRootEnvelope":URL_SAFE_NO_PAD.encode(&wrapped.envelope)});
-        let authorization = signed(
-            b"127Vaults/credential-rotation/1\0",
-            &json!({"kind":kind,"tenantId":self.tenant_id,"accountId":account,
+        let rotation_context = json!({"kind":kind,"tenantId":self.tenant_id,"accountId":account,
             "deviceId":self.device_id,"sessionId":text(&artifact_value,"sessionId")?,"credentialEpoch":epoch,"newDeviceId":new_device,
             "signingPublicKey":candidate["signingPublicKey"],"opaqueRecord":sha(&record),"descriptor":sha(&wrapped.context),"envelope":sha(&wrapped.envelope),
-            "attempt":URL_SAFE_NO_PAD.encode(attempt),"settings":{"baseRevision":base_revision,"revision":revision,"envelope":sha(&URL_SAFE_NO_PAD.decode(&settings_envelope).map_err(|_| "Invalid settings")?)}}),
+            "attempt":URL_SAFE_NO_PAD.encode(attempt),"settings":{"baseRevision":base_revision,"revision":revision,"envelope":sha(&URL_SAFE_NO_PAD.decode(&settings_envelope).map_err(|_| "Invalid settings")?)}});
+        let authorization = signed(
+            b"127Vaults/credential-rotation/1\0",
+            &rotation_context,
             &self.signing,
         )?;
+        let mut commit = json!({"candidate":candidate,"settings":settings,"authorizationSignature":authorization});
+        if let Some(proof) = Self::pq_credential_authorization(
+            &mut self.core,
+            self.root,
+            &self.profile_dir,
+            &self.device_id,
+            b"127Vaults/credential-rotation/1\0",
+            &rotation_context,
+        )? {
+            commit["pqAuthorizationSignature"] = proof.into();
+        }
         let pending = Pending {
             version: 1,
             old_device_id: self.device_id.clone(),
@@ -376,7 +430,7 @@ impl Session {
                 signing.as_bytes(),
             )?;
         }
-        let response = post(&self.client,&self.origin,&route,&self.csrf,&self.cookie,&json!({"candidate":candidate,"settings":settings,"authorizationSignature":authorization}))
+        let response = post(&self.client,&self.origin,&route,&self.csrf,&self.cookie,&commit)
             .map_err(|_| "Rotation outcome is unconfirmed. Keep your new credentials. Run credential resume with them, or credential abort with your old credentials after server verification.".to_owned())?
             .json::<Value>().map_err(|_| "Rotation outcome is unconfirmed; run credential resume with your new credentials")?;
         if response["credentialEpoch"] != epoch

@@ -4,6 +4,7 @@ import { HttpBoundaryError, parseJsonObject, readRequestBody, writeError, writeJ
 import { createRegistrationCompletion } from './opaque-adapter.mjs';
 import { canonicalBytes } from '../../../packages/sync/src/index.mjs';
 import { validateSettingsEnvelope } from './vault-settings-handler.mjs';
+import { decodePqcField, PQC_SIGNATURE_BYTES, PQC_PURPOSE, verifyPqcSignature } from './pqc-signatures.mjs';
 
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -75,6 +76,12 @@ export class PgCredentialRotationStore {
     if (!row || Number(row.credential_epoch)!==auth.credentialEpoch) throw new AuthError(403);
     return row;
   }
+  async requirePqAuthorization(client,auth,signature,message) {
+    const key=(await client.query('SELECT public_key FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2',[auth.tenantId,auth.deviceId])).rows[0]?.public_key;
+    if(!key)return;
+    let proof;try{proof=decodePqcField(signature,PQC_SIGNATURE_BYTES)}catch{throw new AuthError(403)}
+    if(!verifyPqcSignature(key,PQC_PURPOSE.credentialRotation,message,proof))throw new AuthError(403);
+  }
   prepare(auth,input) { return this.transaction(async client => {
     const row=await this.context(client,auth),epoch=Number(row.credential_epoch)+1;
     if (!Number.isSafeInteger(epoch)) throw new AuthError(400);
@@ -82,6 +89,7 @@ export class PgCredentialRotationStore {
     const message=credentialPreparationBytes({...input,auth});
     const key=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),row.signing_public_key]),format:'der',type:'spki'});
     if(!verify(null,message,key,decodeField(input.authorizationSignature,64)))throw new AuthError(403);
+    await this.requirePqAuthorization(client,auth,input.pqAuthorizationSignature,message);
     if(input.kind==='password'&&input.deviceId!==auth.deviceId)throw new AuthError(403);
     const prefix=`rotation:${auth.accountId}:`,marker=prefix+sha(decodeField(input.nonce,32));
     // The account row locked by context serializes admission. Keep consumed
@@ -93,7 +101,7 @@ export class PgCredentialRotationStore {
     await client.query("INSERT INTO vaults.security_request_limits(tenant_id,purpose,source,created_at) VALUES($1,'registration',$2,clock_timestamp())",[auth.tenantId,marker]);
     return epoch;
   }); }
-  commit(auth,{kind,candidate,artifact,authorizationSignature,settings=null}) {
+  commit(auth,{kind,candidate,artifact,authorizationSignature,pqAuthorizationSignature,settings=null}) {
     return this.transaction(async client => {
       const row=await this.context(client,auth),epoch=Number(row.credential_epoch)+1;
       if (!['password','account-secret'].includes(kind) || artifact.purpose!==(kind==='password'?'password-rotation':'secret-rotation')
@@ -102,6 +110,7 @@ export class PgCredentialRotationStore {
           || candidate.accountId!==auth.accountId || !uuid(candidate.deviceId)) throw new AuthError(403);
       const publicKey=createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),row.signing_public_key]),format:'der',type:'spki'});
       if (!verify(null,credentialRotationBytes({auth,kind,epoch,candidate,artifact,settings}),publicKey,decodeField(authorizationSignature,64))) throw new AuthError(403);
+      await this.requirePqAuthorization(client,auth,pqAuthorizationSignature,credentialRotationBytes({auth,kind,epoch,candidate,artifact,settings}));
       validateRoot(candidate,auth,epoch);
       if (kind==='password' && (candidate.deviceId!==auth.deviceId || !decodeField(candidate.signingPublicKey,32).equals(row.signing_public_key))) throw new AuthError(403);
       if (kind==='account-secret' && candidate.deviceId===auth.deviceId) throw new AuthError(400);
@@ -150,7 +159,9 @@ export function createCredentialRotationHandler({store,authenticate,origin,regis
       const auth=await authenticate(cookies[0].slice(AUTH_COOKIE.length+1));
       requireUnsafeRequest(req,origin,req.headers['x-127v-csrf'],auth.csrf);
       const kind=match[1],purpose=kind==='password'?'password-rotation':'secret-rotation';
-      const value=parseJsonObject(req,await readRequestBody(req,64*1024),match[2]?['request','deviceId','nonce','issuedAt','authorizationSignature']:['candidate','authorizationSignature','settings']);
+      const value=parseJsonObject(req,await readRequestBody(req,64*1024));
+      const required=match[2]?['request','deviceId','nonce','issuedAt','authorizationSignature']:['candidate','authorizationSignature','settings'];
+      if(required.some(key=>!Object.hasOwn(value,key))||Object.keys(value).some(key=>![...required,'pqAuthorizationSignature'].includes(key)))throw new AuthError(400);
       if (match[2]) {
         if(!uuid(value.deviceId) || kind==='password'&&value.deviceId!==auth.deviceId)throw new AuthError(400);
         const epoch=await store.prepare(auth,{...value,kind,origin});
@@ -160,7 +171,7 @@ export function createCredentialRotationHandler({store,authenticate,origin,regis
         if (!value.candidate || Object.keys(value.candidate).sort().join(',')!=='accountId,activationSignature,deviceId,opaqueUpload,registrationArtifact,signingPublicKey,wrappedRootDescriptor,wrappedRootEnvelope') throw new AuthError(400);
         const artifact=registration.verifyArtifact(value.candidate,purpose);
         const candidate=await createRegistrationCompletion(opaque,registration,purpose)(value.candidate);
-        writeJson(res,200,await store.commit(auth,{kind,candidate,artifact,authorizationSignature:value.authorizationSignature,settings:value.settings}));
+        writeJson(res,200,await store.commit(auth,{kind,candidate,artifact,authorizationSignature:value.authorizationSignature,pqAuthorizationSignature:value.pqAuthorizationSignature,settings:value.settings}));
       }
     } catch(error) {
       const status=error instanceof AuthError || error instanceof HttpBoundaryError?error.status:503;

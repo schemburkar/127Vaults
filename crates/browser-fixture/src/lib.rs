@@ -362,6 +362,28 @@ impl ExperimentalEcf1Core {
         })
     }
     /// # Errors
+    /// Rewraps the same random root after authenticated credential rotation.
+    /// # Errors
+    /// Rejects scope/epoch changes, invalid credentials or entropy failure.
+    pub fn rewrap_root(
+        &mut self,
+        root: &ExperimentalRoot,
+        template: &[u8],
+        password: &[u8],
+        account_secret: &[u8],
+    ) -> Result<ExperimentalRoot, JsError> {
+        let made = self
+            .core
+            .rewrap_root(root.handle, template, password, account_secret)
+            .map_err(ecf1_error)?;
+        Ok(ExperimentalRoot {
+            handle: made.handle.ok_or_else(|| JsError::new("INTERNAL_ERROR"))?,
+            context: made.context.to_vec(),
+            envelope: made.envelope,
+        })
+    }
+
+    /// # Errors
     /// Rejects an invalid root handle or entropy failure.
     pub fn create_empty_directory(&self, root: &ExperimentalRoot) -> Result<Vec<u8>, JsError> {
         self.core
