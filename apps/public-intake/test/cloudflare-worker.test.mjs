@@ -356,12 +356,20 @@ test('Dodo definite checkout rejection permits correction, while an ambiguous ti
 test('Dodo installation replacement delivers a signed revocation to the retired server without binding it to the new installation', async t => {
   const f = await billingFixture(t), replacement = randomUUID();
   assert.equal((await f.post(`${f.a.base}/replacement-request`, { installationId: replacement, reason: 'Host replacement', retired: true }, f.a.token)).status, 202);
-  const retired = await handleBilling(f.req(`/api/billing/${f.id}/refresh`, { installationId: f.installationId }, f.offer.refreshToken), f.env, f.store, f.release, Date.now(), false);
+  const refresh = () => f.mf.dispatchFetch(`${origin}/api/billing/${f.id}/refresh`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${f.offer.refreshToken}` },
+    body: JSON.stringify({ installationId: f.installationId }),
+  });
+  const retiredResponse = await refresh();
+  assert.equal(retiredResponse.status, 200, await retiredResponse.clone().text());
+  const retired = await retiredResponse.json();
   const old = verifyLicenseFile(retired.license, f.publicKeys, f.installationId);
   assert.equal(verifyLicenseRevocationFile(retired.revocation, f.publicKeys, f.installationId, old.licenseId).licenseId, old.licenseId);
   const result = await f.post(`${admin}/${f.id}/replace-installation`, { installationId: replacement, retired: true }, f.operatorToken);
   assert.equal(result.status, 200, await result.clone().text());
-  const after = await handleBilling(f.req(`/api/billing/${f.id}/refresh`, { installationId: f.installationId }, f.offer.refreshToken), f.env, f.store, f.release, Date.now(), false);
+  const afterResponse = await refresh();
+  assert.equal(afterResponse.status, 200, await afterResponse.clone().text());
+  const after = await afterResponse.json();
   assert.equal(after.status, 'replaced'); assert.equal(after.license, retired.license); assert.equal(after.revocation, retired.revocation);
   const newLicense = verifyLicenseFile((await f.store.get(f.id)).trial.license, f.publicKeys, replacement);
   assert.equal(newLicense.sequence, old.sequence + 1);
