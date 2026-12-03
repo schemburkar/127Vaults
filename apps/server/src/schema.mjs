@@ -33,9 +33,12 @@ export const schemaV10MigrationSql = await readFile(new URL('./schema-v10-migrat
 const schemaV10Recipe = `${schemaV9Recipe}\n-- schema-10-boundary\n${normalize(schemaV10MigrationSql)}`;
 export const schemaV10Checksum = sha256(schemaV10Recipe);
 export const schemaV11MigrationSql = await readFile(new URL('./schema-v11-migration.sql', import.meta.url), 'utf8');
-export const schemaChecksum = sha256(`${schemaV10Recipe}\n-- schema-11-boundary\n${normalize(schemaV11MigrationSql)}`);
-export const schemaVersion = 11;
-export const schemaSql = `${schemaV1Sql}\n${schemaV2MigrationSql}\n${schemaV3MigrationSql}\n${schemaV4MigrationSql}\n${schemaV5MigrationSql}\n${schemaV6MigrationSql}\n${schemaV7MigrationSql}\n${schemaV8MigrationSql}\n${schemaV9MigrationSql}\n${schemaV10MigrationSql}\n${schemaV11MigrationSql}`;
+const schemaV11Recipe = `${schemaV10Recipe}\n-- schema-11-boundary\n${normalize(schemaV11MigrationSql)}`;
+export const schemaV11Checksum = sha256(schemaV11Recipe);
+export const schemaV12MigrationSql = await readFile(new URL('./schema-v12-migration.sql', import.meta.url), 'utf8');
+export const schemaChecksum = sha256(`${schemaV11Recipe}\n-- schema-12-boundary\n${normalize(schemaV12MigrationSql)}`);
+export const schemaVersion = 12;
+export const schemaSql = `${schemaV1Sql}\n${schemaV2MigrationSql}\n${schemaV3MigrationSql}\n${schemaV4MigrationSql}\n${schemaV5MigrationSql}\n${schemaV6MigrationSql}\n${schemaV7MigrationSql}\n${schemaV8MigrationSql}\n${schemaV9MigrationSql}\n${schemaV10MigrationSql}\n${schemaV11MigrationSql}\n${schemaV12MigrationSql}`;
 
 export async function requireSchema(client) {
   const result = await client.query('SELECT version, checksum FROM vaults.schema_version');

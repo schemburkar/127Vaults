@@ -12,7 +12,7 @@ import init, {
 import { PASSKEY_META, PASSKEY_KEY, readMetadata, passkeyFields } from '/app/passkeys.mjs';
 import { PwaReplica, isInstalledApp, networkUnavailable, replicaRead, recordRevision, collapseQueue, requireEntitlement } from '/app/pwa-replica.mjs';
 import { requestBrowserEnrollment, finishBrowserEnrollment } from '/app/browser-enrollment.mjs';
-import { enrollPqcDevice, pqcDeviceProof } from '/app/pqc-device.mjs';
+import { enrollPqcDevice, pqcDeviceProof, pqcDeviceSignature } from '/app/pqc-device.mjs';
 import { VaultLifecycleClient } from '/app/vault-lifecycle.mjs';
 import { verifySyncHistory, verifyLatestPayload, verifyCheckpoints, checkpointHash, verifyQueuedOperation } from '/app/signed-sync.mjs';
 const installedApp = isInstalledApp();
@@ -368,7 +368,7 @@ async function checkBrowserApproval() {
   if (busy) return;
   setBusy(true);
   try {
-    const approved = await finishBrowserEnrollment(pendingBrowserEnrollment, remoteCall, async value => { await saveIdentity(value, 'enrollment'); pendingBrowserEnrollment = value; });
+    const approved = await finishBrowserEnrollment(pendingBrowserEnrollment, remoteCall, async value => { await saveIdentity(value, 'enrollment'); pendingBrowserEnrollment = value; }, (key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true});
     if (!approved) { $("browser-enrollment-status").textContent = 'Still waiting. Approve the code on your registered device, then check again.'; return; }
     await saveIdentity(approved);
     await saveIdentity(null, 'enrollment');
@@ -811,7 +811,7 @@ async function authenticateOnline(secret, password) {
     csrf = logged.csrf;
     serverAuthenticated = true;
     if (identity.pqc?.confirmed && !logged.pqc?.authenticated) throw Error('SERVER_IDENTITY_CHANGED');
-    if (logged.pqc?.available && !logged.pqc.authenticated) {
+    if (logged.pqc?.available && !logged.pqc.authenticated && !replica?.pending) {
       identity = await enrollPqcDevice({ core, root: nextRoot, identity, send: remoteCall,
         persist: async value => { if (generation !== sessionGeneration) throw Error('LOCKED'); await saveIdentity(value); identity = value; },
         check: () => { if (generation !== sessionGeneration) throw Error('LOCKED'); } });
@@ -1105,8 +1105,10 @@ async function operationHistory(targetVault, send = remoteCall) {
       if (send === call && replica?.state.snapshotAt) operations = operations.map((row, index) => ({ ...row, cursor: row.cursor ?? index + 1 }));
       const knownKeys = Object.assign({}, ...Object.entries(replica?.state.records || {}).filter(([path]) => path.endsWith('/operations')).map(([, history]) => history.devicePublicKeys || {}));
       if (identity.publicKey) knownKeys[identity.deviceId] = identity.publicKey;
+      const knownPqKeys=Object.fromEntries(Object.values(replica?.state.records||{}).flatMap(history=>(history.operations||[]).filter(row=>row.operation?.pqPublicKey).map(row=>[row.operation.deviceId+':'+row.operation.pqGeneration,row.operation.pqPublicKey])));
+      if(identity.pqc)knownPqKeys[identity.deviceId+':'+(identity.pqc.generation||1)]=identity.pqc.publicKey;
       const result = await verifySyncHistory({ cursor: page.cursor, operations, devicePublicKeys, hasMore: false }, {
-        tenantId: context.tenantId, vaultId: targetVault, knownKeys, ownDeviceId: identity.deviceId, ownPrivateKey: identity.privateKey,
+        tenantId: context.tenantId, vaultId: targetVault, knownKeys, knownPqKeys, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true}, ownDeviceId: identity.deviceId, ownPrivateKey: identity.privateKey,
       });
       if (generation !== sessionGeneration) throw Error('LOCKED');
       return result;
@@ -1125,7 +1127,7 @@ async function verifyOfflineHistory() {
     if (generation !== sessionGeneration || replica !== activeReplica) throw Error('LOCKED');
     const checkpoints = activeReplica.state.records[`/api/v1/vaults/${row.vaultId}/checkpoint`];
     if (checkpoints) await verifyCheckpoints(checkpoints.checkpoints, history, { tenantId: authContext.tenantId, vaultId: row.vaultId,
-      publicKey: checkpoints.checkpointPublicKey, pinnedKey: identity.checkpointPublicKey });
+      publicKey: checkpoints.checkpointPublicKey, pinnedKey: identity.checkpointPublicKey, pinnedPqKey: checkpoints.checkpointPqPublicKey, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true} });
     if (latest?.kind === 'item.delete') {
       await verifyLatestPayload(history, listed.catalogue);
     } else if (latest) {
@@ -1144,7 +1146,7 @@ async function verifyPendingEntry(entry) {
     const created = un(entry.body.vaultEnvelope), vaultId = created.slice(44, 60);
     const handle = core.open_private_vault(activeRoot, un(entry.body.directory), vaultId, created);
     try { verifyListedCatalogue(handle, { catalogue: entry.body.catalogue, indices: [] }); } finally { core.release_vault(handle); handle.free?.(); }
-  } else await verifyQueuedOperation(entry, { tenantId: authContext.tenantId, deviceId: identity.deviceId, privateKey: identity.privateKey });
+  } else await verifyQueuedOperation(entry, { tenantId: authContext.tenantId, deviceId: identity.deviceId, privateKey: identity.privateKey, pqPublicKey:identity.pqc?.publicKey, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true} });
   if (generation !== sessionGeneration || root !== activeRoot) throw Error('LOCKED');
 }
 async function downloadCheckpoints(vaultId, history) {
@@ -1162,8 +1164,8 @@ async function downloadCheckpoints(vaultId, history) {
     checkpoints.push(...page.checkpoints);
     if (!page.hasMore) break;
   }
-  await verifyCheckpoints(checkpoints, history, { tenantId: authContext.tenantId, vaultId, publicKey, pinnedKey: saved?.checkpointPublicKey });
-  return { checkpoints, checkpointPublicKey: publicKey };
+  await verifyCheckpoints(checkpoints, history, { tenantId: authContext.tenantId, vaultId, publicKey, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true}, pinnedPqKey:saved?.checkpointPqPublicKey, pinnedKey: saved?.checkpointPublicKey });
+  return { checkpoints, checkpointPublicKey: publicKey, checkpointPqPublicKey:checkpoints.at(-1)?.pqPublicKey||null };
 }
 async function downloadReplica() {
   const activeRoot = root, generation = sessionGeneration;
@@ -1733,7 +1735,7 @@ async function beginEnrollment() {
       );
     await call(`/api/v1/device-enrollment/${binding.enrollmentId}/approval`, {
       method: "POST",
-      body: { approvalSignature },
+      body: { approvalSignature, ...(identity.pqc?{pqApprovalSignature:pqcDeviceSignature(core,root,identity,3,te.encode(canonical(binding)))}:{}) },
     });
     $("enrollment-request").value = "";
     status(
@@ -1819,7 +1821,7 @@ async function signedMutation(
       bodyBytes,
     ),
     body = {
-      protocolVersion: 1,
+      protocolVersion: signingIdentity.pqc ? 2 : 1,
       tenantId: context.tenantId,
       vaultId: targetVault,
       deviceId: signingIdentity.deviceId,
@@ -1828,6 +1830,7 @@ async function signedMutation(
       previousDeviceOpId: previous,
       kind,
       itemId,
+      ...(signingIdentity.pqc?{pqPublicKey:signingIdentity.pqc.publicKey,pqGeneration:signingIdentity.pqc.generation||1}:{}),
       payloadHash: hex(new Uint8Array(await sha256(framed))),
     },
     opId = hex(new Uint8Array(await sha256(te.encode(canonical(body))))),
@@ -1841,7 +1844,7 @@ async function signedMutation(
       ),
     );
   if (generation !== sessionGeneration || !root || signingIdentity !== identity) throw Error('LOCKED');
-  return { ...body, opId, signature };
+  return { ...body, opId, signature, ...(signingIdentity.pqc?{pqSignature:pqcDeviceSignature(core,root,signingIdentity,5,te.encode(canonical({...body,opId})))}:{}) };
 }
 function normalizeWebsite(value) {
   value = value.trim();

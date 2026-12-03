@@ -109,8 +109,42 @@ pub mod signed_sync {
             .map_err(|_| "signature verification failed")
     }
 
+    fn verify_pq(
+        value: &Value,
+        fields: &[&str],
+        purpose: vaults_crypto::pqc::Purpose,
+    ) -> Result<(), &'static str> {
+        if value["protocolVersion"] == 1 {
+            if value.get("pqPublicKey").is_some() || value.get("pqSignature").is_some() {
+                return Err("unexpected PQ fields");
+            }
+            return Ok(());
+        }
+        let public = value["pqPublicKey"]
+            .as_str()
+            .filter(|s| s.len() == 2603)
+            .ok_or("invalid PQ public key")?;
+        let signature = value["pqSignature"]
+            .as_str()
+            .filter(|s| s.len() == 4412)
+            .ok_or("invalid PQ signature")?;
+        let public = URL_SAFE_NO_PAD
+            .decode(public)
+            .map_err(|_| "invalid PQ public key")?;
+        let signature = URL_SAFE_NO_PAD
+            .decode(signature)
+            .map_err(|_| "invalid PQ signature")?;
+        vaults_crypto::pqc::verify(
+            &public,
+            purpose,
+            &canonical_bytes(&body(value, fields)?)?,
+            &signature,
+        )
+        .map_err(|_| "PQ signature verification failed")
+    }
+
     pub fn checkpoint_hash(value: &Value) -> Result<String, &'static str> {
-        let signed = body(
+        let mut signed = body(
             value,
             &[
                 "protocolVersion",
@@ -123,6 +157,14 @@ pub mod signed_sync {
                 "signature",
             ],
         )?;
+        if value["protocolVersion"] == 2 {
+            for field in ["pqPublicKey", "pqSignature"] {
+                signed[field] = value
+                    .get(field)
+                    .ok_or("missing PQ checkpoint field")?
+                    .clone();
+            }
+        }
         let mut encoded = String::new();
         canonical(&signed, &mut encoded)?;
         Ok(hex::encode(Sha256::digest(encoded.as_bytes())))
@@ -136,7 +178,7 @@ pub mod signed_sync {
         epoch: u64,
         previous: Option<&Value>,
     ) -> Result<(), &'static str> {
-        if value["protocolVersion"] != 1
+        if !matches!(value["protocolVersion"].as_u64(), Some(1 | 2))
             || value["tenantId"] != tenant
             || value["vaultId"] != vault
             || value["epoch"] != epoch
@@ -159,19 +201,29 @@ pub mod signed_sync {
         {
             return Err("checkpoint rollback detected");
         }
-        verify(
-            value,
-            &[
-                "protocolVersion",
-                "tenantId",
-                "vaultId",
-                "epoch",
-                "cursor",
-                "previousCheckpointHash",
-                "operationHeadHash",
-            ],
-            public_key,
-        )
+        if let Some(pin) = previous.and_then(|v| v.get("pqPublicKey"))
+            && value.get("pqPublicKey") != Some(pin)
+        {
+            return Err("PQ checkpoint key changed");
+        }
+        verify_checkpoint_signature(value, public_key, tenant, vault, epoch)
+    }
+
+    fn checkpoint_signature(value: &Value, public_key: &[u8; 32]) -> Result<(), &'static str> {
+        let mut fields = vec![
+            "protocolVersion",
+            "tenantId",
+            "vaultId",
+            "epoch",
+            "cursor",
+            "previousCheckpointHash",
+            "operationHeadHash",
+        ];
+        if value["protocolVersion"] == 2 {
+            fields.push("pqPublicKey");
+        }
+        verify(value, &fields, public_key)?;
+        verify_pq(value, &fields, vaults_crypto::pqc::Purpose::SyncCheckpoint)
     }
 
     pub fn verify_checkpoint_signature(
@@ -181,7 +233,7 @@ pub mod signed_sync {
         vault: &str,
         epoch: u64,
     ) -> Result<(), &'static str> {
-        if value["protocolVersion"] != 1
+        if !matches!(value["protocolVersion"].as_u64(), Some(1 | 2))
             || value["tenantId"] != tenant
             || value["vaultId"] != vault
             || value["epoch"] != epoch
@@ -189,19 +241,7 @@ pub mod signed_sync {
         {
             return Err("checkpoint scope mismatch");
         }
-        verify(
-            value,
-            &[
-                "protocolVersion",
-                "tenantId",
-                "vaultId",
-                "epoch",
-                "cursor",
-                "previousCheckpointHash",
-                "operationHeadHash",
-            ],
-            public_key,
-        )
+        checkpoint_signature(value, public_key)
     }
 
     pub fn verify_operation(
@@ -211,7 +251,7 @@ pub mod signed_sync {
         vault: &str,
         epoch: u64,
     ) -> Result<(), &'static str> {
-        if value["protocolVersion"] != 1
+        if !matches!(value["protocolVersion"].as_u64(), Some(1 | 2))
             || value["tenantId"] != tenant
             || value["vaultId"] != vault
             || value["epoch"] != epoch
@@ -233,6 +273,12 @@ pub mod signed_sync {
         if value.get("clientTime").is_some() {
             fields.push("clientTime");
         }
+        if value["protocolVersion"] == 2 {
+            if value["pqGeneration"].as_u64().is_none_or(|n| n == 0) {
+                return Err("invalid PQ generation");
+            }
+            fields.extend(["pqPublicKey", "pqGeneration"]);
+        }
         let unsigned = body(value, &fields)?;
         let mut encoded = String::new();
         canonical(&unsigned, &mut encoded)?;
@@ -242,7 +288,8 @@ pub mod signed_sync {
             return Err("operation ID verification failed");
         }
         fields.push("opId");
-        verify(value, &fields, public_key)
+        verify(value, &fields, public_key)?;
+        verify_pq(value, &fields, vaults_crypto::pqc::Purpose::SyncOperation)
     }
 
     pub fn next_operation_head(previous: &str, operation: &Value) -> Result<String, &'static str> {

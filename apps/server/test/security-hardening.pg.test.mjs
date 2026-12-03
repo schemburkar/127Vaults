@@ -1,3 +1,4 @@
+import { createSignedOperation, verifyCheckpoint, GENESIS_HASH } from '../../../packages/sync/src/index.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
@@ -8,8 +9,8 @@ import { createRelayIngress, requestSource } from '../src/relay-ingress.mjs';
 import { createPrivateRelay } from '../src/private-relay.mjs';
 import { createOnboardingHandler } from '../src/onboarding-handler.mjs';
 import pg from 'pg';
-import { schemaSql, schemaV9Checksum, schemaV10MigrationSql, schemaV11MigrationSql, requireSchema } from '../src/schema.mjs';
-import { migrateSchema9To10, migrateSchema10To11, schemaStatus } from '../src/schema-migration.mjs';
+import { schemaSql, schemaV9Checksum, schemaV10MigrationSql, schemaV11MigrationSql, schemaV12MigrationSql, requireSchema } from '../src/schema.mjs';
+import { migrateSchema9To10, migrateSchema10To11, migrateSchema11To12, schemaStatus } from '../src/schema-migration.mjs';
 import { PgDevicePqcStore, devicePqcBindingBytes } from '../src/device-pqc.mjs';
 import { AuthService } from '../src/auth-service.mjs';
 import { PgAuthStore } from '../src/auth-pg.mjs';
@@ -36,7 +37,7 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
   assert.equal(target.hostname,'127.0.0.1');assert.equal(target.pathname,'/vaults_security');
   const pool=new pg.Pool({connectionString:url,max:4});t.after(()=>pool.end());
   assert.equal((await pool.query("SELECT to_regclass('vaults.schema_version') relation")).rows[0].relation,null,'requires an EMPTY disposable database');
-  await pool.query(schemaSql.slice(0,-schemaV10MigrationSql.length-schemaV11MigrationSql.length-2));
+  await pool.query(schemaSql.slice(0,-schemaV10MigrationSql.length-schemaV11MigrationSql.length-schemaV12MigrationSql.length-3));
   await pool.query('INSERT INTO vaults.schema_version(version,checksum) VALUES(9,$1)',[schemaV9Checksum]);
   const wasm=createRequire(import.meta.url)('../wasm-auth/vaults_browser_fixture.cjs');
   const bridge=wasm.ExperimentalOpaqueBridge,opaque=new OpaqueAdapter(bridge),setup=Buffer.from(bridge.server_setup());
@@ -69,7 +70,7 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
       await migrateSchema9To10(client,{dryRun:true});assert.equal((await schemaStatus(client)).version,9);
       await migrateSchema9To10(client);
       await migrateSchema10To11(client,{dryRun:true});assert.equal((await schemaStatus(client)).version,10);
-      await migrateSchema10To11(client);await requireSchema(client);
+      await migrateSchema10To11(client);await migrateSchema11To12(client,{dryRun:true});await migrateSchema11To12(client);await requireSchema(client);
       assert.deepEqual((await pool.query('SELECT account_id,opaque_record,wrapped_root_descriptor,wrapped_root_envelope FROM vaults.authentication_credentials ORDER BY account_id')).rows,before);
     } finally {client.release()}
   });
@@ -108,6 +109,35 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     user.pqSigner=signer;
     const protectedAuth=await login(user);
     assert.equal((await store.status(protectedAuth)).suite,'Ed25519+ML-DSA-65');
+    // Fresh enrolled device: exercise both durable PQ sync and delegated approval.
+    const serverEd=generateKeyPairSync('ed25519'),serverPq=generateKeyPairSync('ml-dsa-65');
+    const sync=new PgSignedSyncStore(pool,serverEd.privateKey,{pqPrivateKey:serverPq.privateKey});
+    const vaults=new PgPrivateVaultStore(pool,sync),made=core.create_private_vault(user.root,user.directory);
+    await vaults.mutate({auth:protectedAuth,method:'POST',path:'/api/v1/vaults',raw:randomBytes(16),requestId:randomUUID(),baseDirectoryRevision:uuid(user.directory.slice(36,52)),directoryBytes:Buffer.from(made.directory()),vaultEnvelope:Buffer.from(made.vault().envelope()),catalogueBytes:Buffer.from(made.catalogue()),action:'vault.create'});
+    const vaultId=(await pool.query('SELECT id FROM vaults.private_vaults WHERE account_id=$1',[user.accountId])).rows[0].id;
+    const body={tenantId:tenant,vaultId,deviceId:user.deviceId,epoch:1,causalBase:0,kind:'item.create',itemId:randomUUID(),payloadHash:randomBytes(32).toString('hex')};
+    await assert.rejects(sync.append(protectedAuth,createSignedOperation(body,user.key.privateKey)),{code:'pq_signature_required'});
+    const pq=generateKeyPairSync('ml-dsa-65');
+    await assert.rejects(sync.append(protectedAuth,createSignedOperation(body,user.key.privateKey,pq.privateKey)),{code:'invalid_pq_signature'});
+    const signed=createSignedOperation({...body,protocolVersion:2,pqPublicKey:b64(signer.public_key()),pqGeneration:1},user.key.privateKey);
+    // canonical() sorts keys; omit the Ed signature rather than encoding it.
+    const {signature:edSignature,...unsigned}=signed;delete unsigned.pqSignature;
+    signed.pqSignature=b64(core.sign_device(signer,5,canonical(unsigned)));
+    assert.equal((await sync.append(protectedAuth,signed)).cursor,1);
+    assert.equal((await sync.append(protectedAuth,signed)).duplicate,true);
+    assert.equal((await sync.fetch(protectedAuth,{vaultId})).operations[0].operation.pqSignature,signed.pqSignature);
+    const cp=await sync.createCheckpoint(protectedAuth,vaultId);
+    verifyCheckpoint(cp,{tenantId:tenant,vaultId,epoch:1,publicKey:serverEd.publicKey});
+    assert.equal(cp.previousCheckpointHash,GENESIS_HASH);assert.equal(cp.protocolVersion,2);
+    const lifecycle=new PgDeviceLifecycleStore(pool),joining=generateKeyPairSync('ed25519'),joiningId=randomUUID(),joiningPublic=b64(joining.publicKey.export({format:'der',type:'spki'}).subarray(-32));
+    const request={deviceId:joiningId,publicKey:joiningPublic,purpose:'enrollment-request',username:user.username};
+    const pending=await lifecycle.requestEnrollment({username:user.username,newDeviceId:joiningId,newDevicePublicKey:joiningPublic,requestSignature:b64(sign(null,canonical(request),joining.privateKey)),source:'pqc-delegation-fixture'});
+    const approval=await lifecycle.inspectEnrollment(protectedAuth,{code:pending.code});
+    const approvalBody={enrollmentId:pending.enrollmentId,approvalSignature:b64(sign(null,canonical(approval),user.key.privateKey))};
+    await assert.rejects(lifecycle.approveEnrollmentRequest(protectedAuth,approvalBody));
+    await lifecycle.approveEnrollmentRequest(protectedAuth,{...approvalBody,pqApprovalSignature:b64(core.sign_device(signer,3,canonical(approval)))});
+    assert.equal((await lifecycle.pollEnrollment(pending)).approverPqPublicKey,b64(signer.public_key()));
+    await lifecycle.completeEnrollmentRequest({...pending,possessionSignature:b64(sign(null,canonical({...approval,purpose:'device-possession'}),joining.privateKey))});
     const next=core.create_device_signer(user.root,id(user.deviceId));
     const rotated=await store.start(protectedAuth,{publicKey:b64(next.public_key())}),rotationBytes=devicePqcBindingBytes(rotated);
     const rotation={challengeId:rotated.challengeId,signature:b64(sign(null,rotationBytes,user.key.privateKey)),pqSignature:b64(core.sign_device(next,8,rotationBytes))};

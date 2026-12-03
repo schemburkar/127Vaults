@@ -8,7 +8,7 @@ test('restore accepts current schema backups only for the matching installation 
   assert.equal(restoreBackupSchema({...metadata,requiredVersion:'schema-9'},'fixture-original'),9);
   assert.throws(()=>restoreBackupSchema(metadata,'other-installation'));
   assert.throws(()=>restoreBackupSchema({...metadata,database:'other'},'fixture-original'));
-  for (const requiredVersion of ['schema-8','schema-12','schema-10\n','schema-010',undefined]) {
+  for (const requiredVersion of ['schema-8','schema-13','schema-10\n','schema-010',undefined]) {
     assert.throws(()=>restoreBackupSchema({...metadata,requiredVersion},'fixture-original'));
   }
 });

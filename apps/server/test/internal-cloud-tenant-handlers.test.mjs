@@ -1,3 +1,4 @@
+import {generateKeyPairSync} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInternalCloudTenantHandlers } from '../internal-cloud/tenant-handlers.mjs';
@@ -8,7 +9,7 @@ const tenantId = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://alice.asia.example.com';
 const handle = createInternalCloudTenantHandlers({
   bridge: { server_public_key: () => Buffer.alloc(32) }, tokenKey: Buffer.alloc(32),
-  checkpointPrivateKey: {}, checkpointPublicKey: 'public-key'
+  checkpointPrivateKey: generateKeyPairSync('ed25519').privateKey, checkpointPublicKey: 'public-key'
 });
 const canonicalUrl = origin + '/t/alice/';
 const context = { tenant: { id: tenantId, region: 'asia' }, origin, canonicalUrl,

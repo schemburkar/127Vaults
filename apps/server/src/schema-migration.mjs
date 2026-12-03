@@ -1,4 +1,4 @@
-import { schemaChecksum, schemaV1Checksum, schemaV2Checksum, schemaV3Checksum, schemaV4Checksum, schemaV5Checksum, schemaV6Checksum, schemaV2MigrationSql, schemaV3MigrationSql, schemaV4MigrationSql, schemaV5MigrationSql, schemaV6MigrationSql, schemaV7MigrationSql, schemaV7Checksum, schemaV8MigrationSql, schemaV8Checksum, schemaV9MigrationSql, schemaV9Checksum, schemaV10MigrationSql, schemaV10Checksum, schemaV11MigrationSql } from './schema.mjs';
+import { schemaChecksum, schemaV1Checksum, schemaV2Checksum, schemaV3Checksum, schemaV4Checksum, schemaV5Checksum, schemaV6Checksum, schemaV2MigrationSql, schemaV3MigrationSql, schemaV4MigrationSql, schemaV5MigrationSql, schemaV6MigrationSql, schemaV7MigrationSql, schemaV7Checksum, schemaV8MigrationSql, schemaV8Checksum, schemaV9MigrationSql, schemaV9Checksum, schemaV10MigrationSql, schemaV10Checksum, schemaV11MigrationSql, schemaV11Checksum, schemaV12MigrationSql } from './schema.mjs';
 
 const MANIFEST_ERROR = 'Unknown or changed schema; migration refused.';
 const countsSql = `SELECT
@@ -24,7 +24,8 @@ export async function schemaStatus(client) {
   if (Number(version) === 8 && checksum === schemaV8Checksum) return { state: 'migration-required', version: 8 };
   if (Number(version) === 9 && checksum === schemaV9Checksum) return { state: 'migration-required', version: 9 };
   if (Number(version) === 10 && checksum === schemaV10Checksum) return { state: 'migration-required', version: 10 };
-  if (Number(version) === 11 && checksum === schemaChecksum) return { state: 'current', version: 11 };
+  if (Number(version) === 11 && checksum === schemaV11Checksum) return { state: 'migration-required', version: 11 };
+  if (Number(version) === 12 && checksum === schemaChecksum) return { state: 'current', version: 12 };
   return { state: 'unknown', version: Number(version) };
 }
 
@@ -214,10 +215,25 @@ export async function migrateSchema10To11(client, { dryRun = false } = {}) {
     await client.query(schemaV11MigrationSql);
     const after = (await client.query(countsSql)).rows[0];
     for (const name of ['accounts','devices','sessions','vaults','items']) if (String(after[name]) !== String(before[name])) throw new Error('Schema migration row-count validation failed.');
-    await client.query('UPDATE vaults.schema_version SET version=11, checksum=$1 WHERE singleton=true', [schemaChecksum]);
+    await client.query('UPDATE vaults.schema_version SET version=11, checksum=$1 WHERE singleton=true', [schemaV11Checksum]);
     if (dryRun) await client.query('ROLLBACK'); else await client.query('COMMIT');
     return { from: 10, to: 11, dryRun };
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
 }
 
 export { MANIFEST_ERROR };
+export async function migrateSchema11To12(client, { dryRun = false } = {}) {
+  await client.query('BEGIN');
+  try {
+    await client.query("SET LOCAL lock_timeout='5s'");
+    await client.query('SELECT pg_advisory_xact_lock(127,1)');
+    const manifest=await client.query('SELECT version, checksum FROM vaults.schema_version FOR UPDATE');
+    if(manifest.rowCount!==1||Number(manifest.rows[0].version)!==11||manifest.rows[0].checksum!==schemaV11Checksum)throw Error(MANIFEST_ERROR);
+    const before=(await client.query(countsSql)).rows[0];
+    await client.query(schemaV12MigrationSql);
+    const after=(await client.query(countsSql)).rows[0];
+    for(const name of ['accounts','devices','sessions','vaults','items'])if(String(before[name])!==String(after[name]))throw Error('Schema migration row-count validation failed.');
+    await client.query('UPDATE vaults.schema_version SET version=12, checksum=$1 WHERE singleton=true',[schemaChecksum]);
+    await client.query(dryRun?'ROLLBACK':'COMMIT');return{from:11,to:12,dryRun};
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}
+}

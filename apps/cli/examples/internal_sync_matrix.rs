@@ -175,7 +175,7 @@ fn enroll_fixture(a: &Path, b: &Path) -> Result<(), String> {
     for file in ["trust.conf", "installation-ca.pem"] {
         std::fs::copy(a.join(file), b.join(file)).map_err(|e| e.to_string())?;
     }
-    let owner = open(a, false)?;
+    let mut owner = open(a, false)?;
     let (sender, receiver) = std::sync::mpsc::channel();
     let enrolling = b.to_path_buf();
     let worker = std::thread::spawn(move || {

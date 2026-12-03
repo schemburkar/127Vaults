@@ -1,3 +1,10 @@
+import { serverPqcKey } from '../src/pqc-signatures.mjs';
+
+function tenantCheckpointPqcKey(privateKey, tenantId) {
+  const encoded = privateKey.export({format:'der',type:'pkcs8'});
+  try { return serverPqcKey(encoded.subarray(-32),tenantId); }
+  finally { encoded.fill(0); }
+}
 // Internal Cloud API composition. This is not imported by the self-hosted
 // executable and is not copied into its image. Every store receives the pool
 // created by the verified regional request boundary.
@@ -70,7 +77,7 @@ export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpoint
       store: new PgOnboardingStore(pool, { tenantId: tenant.id, loadEntitlement: loadEnrollmentEntitlement }), mailer, tokenKey
     });
     const registration = new RegistrationAdapter({ opaque, setup, installation: tenant.id, serverPublicKey: publicKey, tokenKey, origin, authorizeStart: input => onboarding.authorizeRegistration(input) });
-    const syncStore = new PgSignedSyncStore(pool, checkpointPrivateKey);
+    const syncStore = new PgSignedSyncStore(pool, checkpointPrivateKey, {pqPrivateKey:tenantCheckpointPqcKey(checkpointPrivateKey,tenant.id)});
     const deviceStore = new PgDeviceLifecycleStore(pool,{tenantId:tenant.id});
     const handlers = [
       createAuthHandler(authService, origin, ceremony),

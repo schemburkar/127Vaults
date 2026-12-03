@@ -669,6 +669,10 @@ fn unlock_with_rotation_device(
         .to_owned();
     if session_response["pqc"]["available"] == true
         && session_response["pqc"]["authenticated"] != true
+        && ReplicaStore::new(config_dir)
+            .list()?
+            .iter()
+            .all(|r| r.pending.is_empty())
     {
         pqc::enroll(
             config_dir,
@@ -1560,7 +1564,7 @@ impl Session {
         Ok(Some(id))
     }
     /// Approves a new device using this authenticated trusted device.
-    pub fn approve_device_code(&self, code: &str) -> Result<(), String> {
+    pub fn approve_device_code(&mut self, code: &str) -> Result<(), String> {
         let inspected = self.device_enrollment(code)?;
         self.sign_device_approval(&inspected)?;
         Ok(())
@@ -1587,7 +1591,7 @@ impl Session {
     }
 
     pub fn approve_reviewed_device(
-        &self,
+        &mut self,
         code: &str,
         enrollment_id: &str,
         device_id: &str,
@@ -1601,18 +1605,29 @@ impl Session {
     }
 
     fn sign_device_approval(
-        &self,
+        &mut self,
         inspected: &crate::devices::EnrollmentInspection,
     ) -> Result<(), String> {
         let bytes = inspected.signing_bytes()?;
         let signature = URL_SAFE_NO_PAD.encode(self.signing.sign(&bytes).to_bytes());
+        let mut body = json!({"approvalSignature":signature});
+        if let Some(record) = pqc::load(&self.profile_dir, &self.device_id)? {
+            body["pqApprovalSignature"] = json!(pqc::proof_for(
+                &mut self.core,
+                self.root,
+                &self.device_id,
+                &record,
+                vaults_crypto::pqc::Purpose::EnrollmentApproval,
+                &bytes
+            )?);
+        }
         self.post_auth(
             &format!(
                 "/api/v1/device-enrollment/{}/approval",
                 inspected.enrollment_id
             ),
             reqwest::Method::POST,
-            &json!({"approvalSignature":signature}),
+            &body,
         )?;
         Ok(())
     }
@@ -2385,6 +2400,27 @@ impl Session {
             let mut operation_head = vaults_protocol::signed_sync::GENESIS_HASH.to_owned();
             let mut operation_heads = vec![operation_head.clone()];
             let mut device_heads = std::collections::HashMap::<String, String>::new();
+            let mut pq_seen = std::collections::HashSet::<String>::new();
+            let mut pq_pins = std::collections::HashMap::<(String, u64), String>::new();
+            if let Some(cached) = &self.replica_store.load(&vault_id)? {
+                for row in &cached.operations {
+                    let op = &row["operation"];
+                    if let (Some(actor), Some(generation), Some(key)) = (
+                        op["deviceId"].as_str(),
+                        op["pqGeneration"].as_u64(),
+                        op["pqPublicKey"].as_str(),
+                    ) {
+                        pq_pins.insert((actor.to_owned(), generation), key.to_owned());
+                    }
+                }
+            }
+            if let Some(record) = pqc::load(&self.profile_dir, &self.device_id)? {
+                pq_pins.insert(
+                    (self.device_id.clone(), 1),
+                    pqc::public_key(&record).to_owned(),
+                );
+            }
+
             for (expected_cursor, row) in (1_u64..).zip(operations) {
                 if row["cursor"].as_u64() != Some(expected_cursor) {
                     return Err(
@@ -2418,6 +2454,20 @@ impl Session {
                     self.epoch,
                 )
                 .map_err(|error| format!("{error}; local replica was preserved"))?;
+                if operation["protocolVersion"] == 2 {
+                    let generation = operation["pqGeneration"]
+                        .as_u64()
+                        .ok_or("invalid PQ generation")?;
+                    let key = operation["pqPublicKey"].as_str().ok_or("invalid PQ key")?;
+                    let index = (actor.to_owned(), generation);
+                    if pq_pins.get(&index).is_some_and(|pin| pin != key) {
+                        return Err("PQ device key changed; local replica was preserved".into());
+                    }
+                    pq_pins.insert(index, key.to_owned());
+                    pq_seen.insert(actor.to_owned());
+                } else if pq_seen.contains(actor) {
+                    return Err("PQ operation downgrade; local replica was preserved".into());
+                }
                 let expected_predecessor = device_heads.get(actor).map(String::as_str);
                 if operation["previousDeviceOpId"].as_str() != expected_predecessor {
                     return Err(
@@ -3834,7 +3884,13 @@ impl Session {
             );
             payload.extend_from_slice(part);
         }
-        let operation_body = json!({"protocolVersion":1,"tenantId":self.tenant_id,"vaultId":vault_id,"deviceId":self.device_id,"epoch":self.epoch,"causalBase":cursor,"previousDeviceOpId":previous,"kind":if deleting {"item.delete"} else if resolved_item.is_some(){"item.update"}else{"item.create"},"itemId":new_id,"payloadHash":hex::encode(Sha256::digest(payload))});
+        let mut operation_body = json!({"protocolVersion":1,"tenantId":self.tenant_id,"vaultId":vault_id,"deviceId":self.device_id,"epoch":self.epoch,"causalBase":cursor,"previousDeviceOpId":previous,"kind":if deleting {"item.delete"} else if resolved_item.is_some(){"item.update"}else{"item.create"},"itemId":new_id,"payloadHash":hex::encode(Sha256::digest(payload))});
+        let pq_record = pqc::load(&self.profile_dir, &self.device_id)?;
+        if let Some(record) = &pq_record {
+            operation_body["protocolVersion"] = json!(2);
+            operation_body["pqPublicKey"] = json!(pqc::public_key(record));
+            operation_body["pqGeneration"] = json!(1);
+        }
         let op_id = hex::encode(Sha256::digest(
             vaults_protocol::signed_sync::canonical_bytes(&operation_body)
                 .map_err(str::to_owned)?,
@@ -3852,6 +3908,20 @@ impl Session {
                 )
                 .to_bytes(),
         );
+        if let Some(record) = &pq_record {
+            let message =
+                vaults_protocol::signed_sync::canonical_bytes(&Value::Object(signed.clone()))
+                    .map_err(str::to_owned)?;
+            let proof = pqc::proof_for(
+                &mut self.core,
+                self.root,
+                &self.device_id,
+                record,
+                vaults_crypto::pqc::Purpose::SyncOperation,
+                &message,
+            )?;
+            signed.insert("pqSignature".to_owned(), Value::String(proof));
+        }
         signed.insert("signature".to_owned(), Value::String(signature));
         let mut body = json!({"requestId":uuid::Uuid::new_v4(),"baseCatalogueRevision":base,"catalogue":URL_SAFE_NO_PAD.encode(&made.catalogue),"index":URL_SAFE_NO_PAD.encode(&made.index),"body":URL_SAFE_NO_PAD.encode(&made.body),"signedOperation":Value::Object(signed)});
         if deleting {

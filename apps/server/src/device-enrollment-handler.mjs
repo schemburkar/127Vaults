@@ -4,7 +4,7 @@ import { DeviceLifecycleStoreError } from './device-lifecycle-pg.mjs';
 import { HttpBoundaryError, readRequestBody, writeError, writeJson } from './http-boundary.mjs';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const fields={request:['username','newDeviceId','newDevicePublicKey','requestSignature'],poll:['pollToken'],inspect:['code'],approval:['approvalSignature'],complete:['pollToken','possessionSignature']};
+const fields={request:['username','newDeviceId','newDevicePublicKey','requestSignature'],poll:['pollToken'],inspect:['code'],approval:['approvalSignature','pqApprovalSignature'],complete:['pollToken','possessionSignature']};
 const cookie=req=>String(req.headers.cookie??'').split(';').map(x=>x.trim()).find(x=>x.startsWith(`${AUTH_COOKIE}=`))?.slice(AUTH_COOKIE.length+1);
 
 export function createDeviceEnrollmentHandler(store,authenticate,origin){return async(req,res)=>{
@@ -16,7 +16,7 @@ export function createDeviceEnrollmentHandler(store,authenticate,origin){return 
     if(v1){
       const action=Array.isArray(v1)?v1[2]:v1.action,id=Array.isArray(v1)?v1[1]:null;
       if(id&&!UUID.test(id))throw new DeviceLifecycleStoreError('invalid_request',400);
-      const value=strictJson(req,await readRequestBody(req),fields[action]);
+      const value=strictJson(req,await readRequestBody(req),fields[action],['pqApprovalSignature']);
       if(action==='inspect'||action==='approval'){
         const token=cookie(req);if(!token)throw new AuthError();const auth=await authenticate(token);requireUnsafeRequest(req,origin,req.headers['x-127v-csrf'],auth.csrf);
         if(action==='inspect')writeJson(res,200,await store.inspectEnrollment(auth,value));

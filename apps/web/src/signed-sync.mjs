@@ -10,13 +10,13 @@ const invalid = () => { throw Error('INVALID_SYNC_HISTORY'); };
 
 // Server history is used as the causal base of the next signed write. Verify
 // it before trusting that base, including histories read from the local replica.
-export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys = {}, ownDeviceId, ownPrivateKey, epoch }) {
+export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys = {}, knownPqKeys = {}, verifyPq, ownDeviceId, ownPrivateKey, epoch }) {
   if (!history || !Array.isArray(history.operations) || !cursor(history.cursor) || history.hasMore === true
     || history.cursor !== history.operations.length) invalid();
-  const heads = new Map(), keys = new Map(), seen = new Set();
+  const heads = new Map(), keys = new Map(), seen = new Set(), pqSeen=new Set(), pqPins={...knownPqKeys};
   for (const [index, row] of history.operations.entries()) {
     const operation = row.operation;
-    if (row.cursor !== index + 1 || !operation || operation.protocolVersion !== 1
+    if (row.cursor !== index + 1 || !operation || ![1,2].includes(operation.protocolVersion)
       || operation.tenantId !== tenantId || operation.vaultId !== vaultId || !uuid(operation.deviceId)
       || !Number.isSafeInteger(operation.epoch) || operation.epoch < 1 || (epoch && operation.epoch > epoch)
       || !cursor(operation.causalBase) || operation.causalBase >= row.cursor
@@ -26,9 +26,20 @@ export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys 
     const publicRaw = history.devicePublicKeys?.[operation.deviceId];
     if (knownKeys[operation.deviceId] && publicRaw && knownKeys[operation.deviceId] !== publicRaw) throw Error('SYNC_DEVICE_KEY_CHANGED');
     const body = Object.fromEntries(['protocolVersion', 'tenantId', 'vaultId', 'deviceId', 'epoch', 'causalBase', 'previousDeviceOpId', 'kind', 'itemId', 'payloadHash'].map(key => [key, operation[key]]));
+    if(operation.protocolVersion===2){body.pqPublicKey=operation.pqPublicKey;body.pqGeneration=operation.pqGeneration;}
     if (operation.clientTime !== undefined) { if (typeof operation.clientTime !== 'string') invalid(); body.clientTime = operation.clientTime; }
     if (await digest(encoder.encode(canonical(body))) !== operation.opId) invalid();
     const message = encoder.encode(canonical({ ...body, opId: operation.opId }));
+    if(operation.protocolVersion===2){
+      if(!Number.isSafeInteger(operation.pqGeneration)||operation.pqGeneration<1
+        ||typeof operation.pqPublicKey!=='string'||operation.pqPublicKey.length!==2603
+        ||typeof operation.pqSignature!=='string'||operation.pqSignature.length!==4412||typeof verifyPq!=='function')invalid();
+      const pin=pqPins[`${operation.deviceId}:${operation.pqGeneration}`];
+      if(pin&&pin!==operation.pqPublicKey)throw Error('SYNC_DEVICE_KEY_CHANGED');
+      try{if(await verifyPq(un(operation.pqPublicKey),5,message,un(operation.pqSignature))!==true)invalid()}catch{invalid()}
+      pqPins[`${operation.deviceId}:${operation.pqGeneration}`]=operation.pqPublicKey;
+      pqSeen.add(operation.deviceId);
+    }else if(pqSeen.has(operation.deviceId)||['pqPublicKey','pqSignature','pqGeneration'].some(key=>key in operation))invalid();
     try {
       const signature = un(operation.signature);
       if (signature.length !== 64) invalid();
@@ -70,7 +81,7 @@ export async function verifyLatestPayload(history, catalogue, index, body) {
   for (const chunk of chunks) { new DataView(framed.buffer).setUint32(offset, chunk.length); offset += 4; framed.set(chunk, offset); offset += chunk.length; }
   if (await digest(framed) !== last.payloadHash) throw Error('SYNC_PAYLOAD_MISMATCH');
 }
-export async function verifyQueuedOperation(entry, { tenantId, deviceId, privateKey }) {
+export async function verifyQueuedOperation(entry, { tenantId, deviceId, privateKey, pqPublicKey, verifyPq }) {
   const operation = entry.body?.signedOperation;
   const path = entry.path.match(/^\/api\/v1\/vaults\/([0-9a-f-]+)\/items(?:\/([0-9a-f-]+))?$/);
   if (!path || !operation || operation.tenantId !== tenantId || operation.deviceId !== deviceId
@@ -79,16 +90,21 @@ export async function verifyQueuedOperation(entry, { tenantId, deviceId, private
     || operation.kind !== (entry.method === 'POST' ? 'item.create' : entry.method === 'DELETE' ? 'item.delete' : 'item.update')
     || (entry.method === 'DELETE' && (!path[2] || 'index' in entry.body || 'body' in entry.body))) invalid();
   const body = Object.fromEntries(['protocolVersion', 'tenantId', 'vaultId', 'deviceId', 'epoch', 'causalBase', 'previousDeviceOpId', 'kind', 'itemId', 'payloadHash'].map(key => [key, operation[key]]));
+  if(operation.protocolVersion===2){body.pqPublicKey=operation.pqPublicKey;body.pqGeneration=operation.pqGeneration;}
   if (operation.clientTime !== undefined) body.clientTime = operation.clientTime;
   if (await digest(encoder.encode(canonical(body))) !== operation.opId) invalid();
   const proof = new Uint8Array(await crypto.subtle.sign('Ed25519', privateKey, encoder.encode(canonical({ ...body, opId: operation.opId }))));
   const signature = un(operation.signature);
   if (signature.length !== proof.length || proof.some((byte, index) => byte !== signature[index])) invalid();
+  if(operation.protocolVersion===2){
+    if(typeof verifyPq!=='function'||pqPublicKey&&operation.pqPublicKey!==pqPublicKey)invalid();
+    try{if(await verifyPq(un(operation.pqPublicKey),5,encoder.encode(canonical({...body,opId:operation.opId})),un(operation.pqSignature))!==true)invalid()}catch{invalid()}
+  }
   await verifyLatestPayload({ operations: [{ operation }] }, entry.body.catalogue, entry.body.index, entry.body.body);
 }
 
 export const checkpointHash = checkpoint => digest(encoder.encode(canonical(checkpoint)));
-export async function verifyCheckpoints(checkpoints, history, { tenantId, vaultId, publicKey, previous = null, pinnedKey = null }) {
+export async function verifyCheckpoints(checkpoints, history, { tenantId, vaultId, publicKey, previous = null, pinnedKey = null, verifyPq, pinnedPqKey = null }) {
   if (!publicKey || (pinnedKey && pinnedKey !== publicKey)) throw Error('SYNC_CHECKPOINT_KEY_CHANGED');
   let key;
   try { const raw = un(publicKey); if (raw.length !== 32) throw Error(); key = await crypto.subtle.importKey('raw', raw, 'Ed25519', false, ['verify']); }
@@ -97,15 +113,21 @@ export async function verifyCheckpoints(checkpoints, history, { tenantId, vaultI
   for (const { operation } of history.operations) heads.push(await digest(encoder.encode(canonical({ previousHead: heads.at(-1), opId: operation.opId, signature: operation.signature }))));
   let prior = previous;
   for (const checkpoint of checkpoints) {
-    const { signature, ...body } = checkpoint;
-    if (checkpoint.protocolVersion !== 1 || checkpoint.tenantId !== tenantId || checkpoint.vaultId !== vaultId
+    const { signature, pqSignature, ...body } = checkpoint;
+    if (![1,2].includes(checkpoint.protocolVersion) || checkpoint.tenantId !== tenantId || checkpoint.vaultId !== vaultId
       || !Number.isSafeInteger(checkpoint.epoch) || checkpoint.epoch < 1 || !cursor(checkpoint.cursor)
       || checkpoint.cursor > history.cursor || (prior && checkpoint.cursor < prior.cursor)
       || !hash(checkpoint.operationHeadHash) || checkpoint.operationHeadHash !== heads[checkpoint.cursor]
       || checkpoint.previousCheckpointHash !== (prior ? await checkpointHash(prior) : '0'.repeat(64))) throw Error('INVALID_SYNC_CHECKPOINT');
     try { const bytes = un(signature); if (bytes.length !== 64 || !await crypto.subtle.verify('Ed25519', key, bytes, encoder.encode(canonical(body)))) throw Error(); }
     catch { throw Error('INVALID_SYNC_CHECKPOINT'); }
+    if(prior?.pqPublicKey&&checkpoint.pqPublicKey!==prior.pqPublicKey)throw Error('SYNC_CHECKPOINT_KEY_CHANGED');
+    if(checkpoint.protocolVersion===2){
+      if(pinnedPqKey&&pinnedPqKey!==checkpoint.pqPublicKey||typeof verifyPq!=='function')throw Error('SYNC_CHECKPOINT_KEY_CHANGED');
+      try{if(await verifyPq(un(checkpoint.pqPublicKey),6,encoder.encode(canonical(body)),un(pqSignature))!==true)throw Error()}catch{throw Error('INVALID_SYNC_CHECKPOINT')}
+    }else if(pqSignature||checkpoint.pqPublicKey)throw Error('INVALID_SYNC_CHECKPOINT');
     prior = checkpoint;
   }
+  if(pinnedPqKey&&prior?.pqPublicKey!==pinnedPqKey)throw Error('SYNC_CHECKPOINT_KEY_CHANGED');
   return prior;
 }

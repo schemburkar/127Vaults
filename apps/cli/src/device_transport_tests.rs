@@ -2454,9 +2454,9 @@ fn live_tls_postgres_device_lifecycle() {
             .sign(&vaults_protocol::signed_sync::canonical_bytes(&request).unwrap())
             .to_bytes(),
     );
+    let enrollment_client = session.client.clone();
     let send = |path: &str, body: &Value| {
-        let response = session
-            .client
+        let response = enrollment_client
             .post(format!("{origin}{path}"))
             .json(body)
             .send()

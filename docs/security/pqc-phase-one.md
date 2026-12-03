@@ -271,3 +271,71 @@ node tests/internal/server/pqc-transport.mjs --firefox --authenticate --classica
 The production web assets and generated WASM must be built first with the
 existing `node scripts/build-fixture.mjs` and web build/check command. The
 ordinary credential-free transport check remains available without this flag.
+
+### Hybrid sync, checkpoints and delegated device approval (schema 12)
+
+New browser and native writes use sync protocol 2 when an encrypted device ML-DSA
+identity exists. Ed25519 and ML-DSA-65 sign the same canonical operation plus its
+operation ID, under PQ purpose 5. The ID binds the PQ public key and generation.
+The server compares that key and generation with the enrolled device pin before
+accepting a new write. Accepted legacy receipts remain replayable; automatic PQ
+enrollment waits for existing offline queues to drain. Historical version 1
+operations remain readable. Clients verify both signatures, retain generation
+pins from cached history, and reject a return to classical operations after PQ
+operations for the same device in that history.
+
+Production self-hosted and tenant handlers sign checkpoints with both suites.
+The PQ checkpoint key is derived from the existing random 32-byte checkpoint
+seed through HKDF-SHA-512 with public salt `127Vaults server signatures v1` and
+public info `ML-DSA-65 checkpoint seed:<installation UUID>`. These labels contain
+no secrets; tenant UUIDs separate keys. Node's maintained ML-DSA implementation
+imports the derived seed; temporary DER and derived seed buffers are cleared.
+Failure aborts startup/request handling. Checkpoint purpose 6 and the PQ public
+key are bound by both signatures. Hashes include both signatures. Clients refuse
+checkpoint PQ-key replacement or downgrade after the first PQ checkpoint.
+Initial migration still relies on the already pinned classical checkpoint key;
+this does not retroactively make pre-migration trust quantum resistant.
+
+Schema 12 adds bounded PQ evidence and device-key history without rewriting
+ciphertext or existing signatures. Enrollment and rotation archive their signed
+transition certificates. Certificate distribution and independent verification
+of a newly encountered peer's trust chain remain future work: first observation
+of a peer's operation key is authenticated by the existing Ed25519 identity.
+Cached generation pins prevent subsequent replacement of that generation.
+
+An enrolled approver now supplies purpose-3 PQ approval as well as Ed25519 for
+both enrollment APIs. The rendezvous stores the approving PQ key and signature;
+completion rechecks the still-active approver and its current PQ pin. Browser
+and native joining clients verify returned PQ approvals. Legacy approvals remain
+available only for approvers that have not enrolled a PQ identity.
+
+Validation for this batch includes native/protocol unit tests, browser tests,
+Node-to-Rust/WASM hybrid signature verification, migration/upgrade/backup tests,
+and the isolated PostgreSQL security regression. The PostgreSQL check exercises
+missing/wrong PQ write rejection, durable hybrid append/fetch/receipt replay,
+hybrid checkpoints, and mandatory PQ delegated approval. Four native tests need
+explicit external fixtures/OS-store access; the server regression retains its
+explicit admin database skips. Actual Firefox application verification from the
+previous batch covers authentication; actual native/browser sync UI interaction
+has not been rerun for this batch.
+
+The dev launcher now reads the current schema version from the server module
+instead of its stale hard-coded schema 6 readiness check. `dev.ps1` delegates to
+that launcher unchanged. Both publication workflows still invoke their existing
+scripts; schema-aware upgrade/restore entry points now admit schema 12. No
+publication, workflow dispatch, push, live vault or customer email is involved.
+
+Remaining authentication boundaries are still Manage email/passkey login and
+Cloud Access-backed administration. They must not be represented as fully PQ
+authenticated. The reviewed OPAQUE dependency still uses a classical group;
+replacing it requires a maintained reviewed PQ augmented-PAKE implementation.
+The current IETF PQ-PAKE work is a draft, not a drop-in replacement:
+https://datatracker.ietf.org/doc/html/draft-vos-cfrg-pqpake . Existing password and
+independent-device protections remain in place; no custom PAKE was introduced.
+
+Final batch checks: isolated server/PostgreSQL 246 passed, 2 explicit skips;
+native CLI 143 passed, 4 explicit ignores; protocol 2 passed; browser and hybrid
+interop 101 passed; launcher/publication regressions 120 passed. Affected Rust
+Clippy targets, production web build, syntax and whitespace checks passed.
+Detailed logs remain in `.tools/verification/pqc-continuation/`; the source-bound
+PostgreSQL receipt is committed as `server-hardening-verification.json`.

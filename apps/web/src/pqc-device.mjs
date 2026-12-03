@@ -19,9 +19,12 @@ export function restorePqcDevice(core, root, identity) {
 }
 
 export function pqcDeviceProof(core, root, identity, proof) {
+  return pqcDeviceSignature(core,root,identity,1,proof);
+}
+export function pqcDeviceSignature(core, root, identity, purpose, proof) {
   if (!identity.pqc) return undefined;
   const signer = restorePqcDevice(core, root, identity);
-  try { return b64(core.sign_device(signer, 1, proof)); }
+  try { return b64(core.sign_device(signer, purpose, proof)); }
   finally { core.release_device_signer(signer); signer.free?.(); }
 }
 

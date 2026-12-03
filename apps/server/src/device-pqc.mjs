@@ -82,6 +82,8 @@ export class PgDevicePqcStore {
       await client.query(`INSERT INTO vaults.device_pqc_keys(tenant_id,device_id,public_key,generation,enrolled_at) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(tenant_id,device_id) DO UPDATE SET public_key=excluded.public_key,generation=excluded.generation,enrolled_at=excluded.enrolled_at`,
       [auth.tenantId, auth.deviceId, key, binding.generation, now]);
+      await client.query('INSERT INTO vaults.device_pqc_key_history(tenant_id,device_id,generation,public_key,certificate) VALUES($1,$2,$3,$4,$5)',
+        [auth.tenantId,auth.deviceId,binding.generation,key,{binding,signature,pqSignature,...(previousPqSignature?{previousPqSignature}:{})}]);
       await client.query('UPDATE vaults.device_pqc_challenges SET consumed_at=$4 WHERE tenant_id=$1 AND device_id=$2 AND challenge=$3', [auth.tenantId, auth.deviceId, challenge, now]);
       // Classical-only sessions must not survive a successful PQ trust transition.
       await client.query('UPDATE vaults.sessions SET revoked_at=$3 WHERE tenant_id=$1 AND device_id=$2 AND revoked_at IS NULL', [auth.tenantId, auth.deviceId, now]);

@@ -1544,6 +1544,29 @@ fn enroll_device_with_identity(
                 .map_err(|_| "invalid approval signature")?,
         )
         .map_err(|_| "trusted-device approval signature was invalid".to_owned())?;
+    if approved.get("pqApprovalSignature").is_some()
+        || approved.get("approverPqPublicKey").is_some()
+    {
+        let key = approved["approverPqPublicKey"]
+            .as_str()
+            .filter(|s| s.len() == 2603)
+            .ok_or("invalid PQ approval key")?;
+        let signature = approved["pqApprovalSignature"]
+            .as_str()
+            .filter(|s| s.len() == 4412)
+            .ok_or("invalid PQ approval signature")?;
+        vaults_crypto::pqc::verify(
+            &URL_SAFE_NO_PAD
+                .decode(key)
+                .map_err(|_| "invalid PQ approval key")?,
+            vaults_crypto::pqc::Purpose::EnrollmentApproval,
+            &serde_json::to_vec(&binding).map_err(|_| "invalid approval")?,
+            &URL_SAFE_NO_PAD
+                .decode(signature)
+                .map_err(|_| "invalid PQ approval signature")?,
+        )
+        .map_err(|_| "invalid PQ approval signature")?;
+    }
     let mut possession = binding.as_object().cloned().ok_or("invalid approval")?;
     possession.insert(
         "purpose".to_owned(),

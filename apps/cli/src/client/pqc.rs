@@ -13,6 +13,10 @@ pub(super) struct Record {
     confirmed: bool,
 }
 
+pub(super) fn public_key(record: &Record) -> &str {
+    &record.public_key
+}
+
 fn path(directory: &Path, device: &str) -> Result<std::path::PathBuf, String> {
     let id = uuid::Uuid::parse_str(device).map_err(|_| "Invalid device identity")?;
     let path = directory.join(format!("device-pqc-{id}.json"));

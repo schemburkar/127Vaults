@@ -26,6 +26,7 @@ import { createDeviceLifecycleHandler } from './device-lifecycle-handler.mjs';
 import { createDeviceEnrollmentHandler } from './device-enrollment-handler.mjs';
 import { PgDevicePqcStore } from './device-pqc.mjs';
 import { createDevicePqcHandler } from './device-pqc-handler.mjs';
+import { serverPqcKey } from './pqc-signatures.mjs';
 import { readSecretFile, readinessToken, runtimeDatabaseConfig } from './runtime-config.mjs';
 import { createOpsTelemetry } from './ops-log.mjs';
 import { createAdminHandler } from './admin/handler.mjs';
@@ -116,7 +117,8 @@ const loadEntitlement = async (tenantId, now) => loadLicenseStatus({licenseFile:
   installationId:tenantId,now,clock:licenseClock});
 const onboardingService=new OnboardingService({store:new PgOnboardingStore(pool,{loadEntitlement}),mailer,tokenKey});
 const authenticate=token=>authService.authenticate(token);
-const syncStore=new PgSignedSyncStore(pool,checkpointPrivateKey);
+const pqCheckpointKey=serverPqcKey(checkpointSeed,installation);
+const syncStore=new PgSignedSyncStore(pool,checkpointPrivateKey,{pqPrivateKey:pqCheckpointKey});
 const deviceStore=new PgDeviceLifecycleStore(pool);
 const adminManagement=new PgAdminManagement(pool,{tokenKey,loadEntitlement});
 const adminOptions={pool,operators:loadOperators(env.VAULTS_ADMIN_OPERATORS_FILE,{allowVirtualizedPermissions:env.VAULTS_ALLOW_VIRTUALIZED_SECRET_PERMISSIONS==='1'}),schemaVersion,management:adminManagement,loadEntitlement,

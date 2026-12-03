@@ -8,9 +8,14 @@ export const ATTEMPT_TTL_MS = 2 * 60 * 1000;
 export const INTERMEDIATE_TTL_MS = 60 * 1000;
 export const FAILURE_DELAYS = [0, 0, 0, 0, 5, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 3600, 3600, 3600, 3600, 3600];
 
-export function strictJson(req, bytes, allowed) {
+export function strictJson(req, bytes, allowed, optional = []) {
   if (bytes.length > AUTH_BODY_LIMIT) throw new AuthError(413);
-  try { return parseJsonObject(req, bytes, allowed); }
+  try {
+    if (!optional.length) return parseJsonObject(req, bytes, allowed);
+    const value = parseJsonObject(req, bytes);
+    if (Object.keys(value).some(key => !allowed.includes(key)) || allowed.some(key => !optional.includes(key) && !(key in value))) throw new HttpBoundaryError(400);
+    return value;
+  }
   catch (error) { if (error instanceof HttpBoundaryError) throw new AuthError(error.status); throw error; }
 }
 
