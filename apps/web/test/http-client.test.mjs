@@ -2,6 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRemoteCall } from '../src/http-client.mjs';
 
+test('bounded security responses reject declared and streamed excess before JSON parsing', async () => {
+  const options = { installedApp: false, getCsrf: () => 'fixture' };
+  const call = response => createRemoteCall({ ...options, send: async () => response });
+  assert.deepEqual(await call(Response.json({ ok: true }))('/api/pqc', { responseLimit: 64 }), { ok: true });
+  await assert.rejects(call(new Response('{}', { headers: { 'Content-Length': '65' } }))('/api/pqc', { responseLimit: 64 }), /INVALID_SERVER_RESPONSE/);
+  let cancelled = false;
+  const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(65)); }, cancel() { cancelled = true; } });
+  await assert.rejects(call(new Response(stream))('/api/pqc', { responseLimit: 64 }), /INVALID_SERVER_RESPONSE/);
+  assert.equal(cancelled, true);
+  await assert.rejects(call(Response.json({}))('/api/pqc', { responseLimit: -1 }), /INVALID_SERVER_RESPONSE/);
+});
+
 test('writes use current CSRF, same-origin credentials and the existing timeout', async () => {
   let token = 'first';
   const requests = [];

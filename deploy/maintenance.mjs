@@ -106,7 +106,7 @@ export async function updatePreview({bundle,from,keyFile,backupDirectory,engine=
   await validateKey(keyFile);
   if(verify){await verify(bundle);await verify(from);}
   const current=await installation({bundle:from,engine},run);
-  if(![8,9,10].includes(current.schemaVersion)) throw Error('This update supports database schema 8, 9 or 10 only.');
+  if(![8,9,10,11].includes(current.schemaVersion)) throw Error('This update supports database schema 8, 9, 10 or 11 only.');
   const manifest=JSON.parse(await readFile(join(bundle,'manifest.json'),'utf8'));
   const majorSource=await readFile(join(bundle,'lib/license-version.mjs'),'utf8');
   const targetMajor=Number(/export const SERVER_MAJOR_VERSION = (\d+);/.exec(majorSource)?.[1]);
@@ -128,7 +128,7 @@ export async function updatePreview({bundle,from,keyFile,backupDirectory,engine=
     }
   }
   const certificate=new X509Certificate(await readFile(join(current.privateDir,'live/server.crt')));
-  return {installationId:current.installationId,currentSchema:current.schemaVersion,targetSchema:10,
+  return {installationId:current.installationId,currentSchema:current.schemaVersion,targetSchema:11,
     targetVersion:manifest.version??'See bundle manifest',targetMajor,purchasedMajor,certificateExpires:certificate.validTo,
     license:current.license?.mode??'unavailable',
     steps:['Create authenticated encrypted database and identity backups before stopping the server.','Stop the server, apply compatible schema migrations and start the new version. Expect downtime; clients can use their previously unlocked offline copies.','Preserve the installation ID, CA, users, license and existing database volume. Never initialize a replacement.','Verify an existing client login and sync before removing the old bundle.']};

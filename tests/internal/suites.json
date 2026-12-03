@@ -517,6 +517,11 @@
       "path": "tests/internal/server/pqc-transport.mjs"
     },
     {
+      "id": "pqc-device-keys",
+      "suite": "server",
+      "path": "tests/internal/server/pqc-device-keys.mjs"
+    },
+    {
       "id": "pqc-issuer",
       "suite": "licensing",
       "path": "tests/internal/licensing/pqc-issuer.mjs"

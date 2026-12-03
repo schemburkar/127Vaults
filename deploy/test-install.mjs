@@ -12,7 +12,7 @@ import { discoverTailscale, discoverTailscaleIdentity, enableTailnetForward, tai
 
 export function restoreBackupSchema(metadata, installationId) {
   if (metadata?.serverId !== installationId || metadata.database !== 'vaults_experimental'
-    || !/^schema-(9|10)$/.test(metadata.requiredVersion)) {
+    || !/^schema-(9|10|11)$/.test(metadata.requiredVersion)) {
     throw Error('Database backup does not match this restore identity or supported schema.');
   }
   return Number(metadata.requiredVersion.slice(7));

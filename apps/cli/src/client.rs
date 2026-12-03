@@ -1,5 +1,6 @@
 #![allow(clippy::missing_errors_doc, clippy::must_use_candidate)]
 mod credential_rotation;
+mod pqc;
 mod removal;
 pub use credential_rotation::{abort_rotation, resume_rotation, rotation_status};
 mod transport;
@@ -627,13 +628,20 @@ fn unlock_with_rotation_device(
     proof.extend_from_slice(&epoch.to_be_bytes());
     proof.extend_from_slice(&root_hash);
     let signing = stored_signing_key(config_dir, &server_id, &device_id, pending_device.is_some())?;
+    let mut pq_record = pqc::load(config_dir, &device_id)?;
+    let mut device_proof =
+        json!({"signature":URL_SAFE_NO_PAD.encode(signing.sign(&proof).to_bytes())});
+    if let Some(record) = &pq_record {
+        device_proof["pqSignature"] =
+            pqc::proof(&mut core, root, &device_id, record, &proof)?.into();
+    }
     let response = post(
         &client,
         &origin,
         &format!("/api/v1/auth/{attempt_id}/device-proof"),
         &csrf,
         &cookie,
-        &json!({"signature":URL_SAFE_NO_PAD.encode(signing.sign(&proof).to_bytes())}),
+        &device_proof,
     )?;
     let session_cookie = response
         .headers()
@@ -642,12 +650,50 @@ fn unlock_with_rotation_device(
         .and_then(|v| v.split(';').next())
         .ok_or("invalid session cookie")?
         .to_owned();
-    let csrf = response
+    let session_response = response
         .json::<Value>()
-        .map_err(|_| "invalid session response")?["csrf"]
+        .map_err(|_| "invalid session response")?;
+    if session_response["pqc"]["authenticated"] == true
+        && let Some(record) = &mut pq_record
+    {
+        pqc::confirm(config_dir, &device_id, record)?;
+    }
+    if pq_record.as_ref().is_some_and(pqc::confirmed)
+        && session_response["pqc"]["authenticated"] != true
+    {
+        return Err("Server device protection changed; local identity was preserved".into());
+    }
+    let csrf = session_response["csrf"]
         .as_str()
         .ok_or("invalid session response")?
         .to_owned();
+    if session_response["pqc"]["available"] == true
+        && session_response["pqc"]["authenticated"] != true
+    {
+        pqc::enroll(
+            config_dir,
+            &mut core,
+            root,
+            &device_id,
+            &trusted_tenant.tenant_id,
+            &uuid::Uuid::from_bytes(account).to_string(),
+            epoch,
+            &signing,
+            &client,
+            &origin,
+            &session_cookie,
+            &csrf,
+        )?;
+        core.lock();
+        return unlock_with_rotation_device(
+            config_dir,
+            username,
+            secret_hex,
+            password,
+            pending_device,
+            promote_rotation,
+        );
+    }
     let sync_transport = HttpSyncTransport::new(
         client.clone(),
         origin.clone(),

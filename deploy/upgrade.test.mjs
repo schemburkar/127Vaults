@@ -29,7 +29,7 @@ test('upgrade backs up and rehearses before starting and retains exact configura
   assert(actions.findIndex(a=>a.includes('database rehearse'))<actions.findIndex(a=>a.includes('schema apply')));
   assert(actions.findIndex(a=>a.includes('schema dry-run'))<actions.findIndex(a=>a.includes('schema apply')));
   assert(actions.findIndex(a=>a.includes('schema apply'))<actions.findIndex(a=>a.includes('install start')));
-  assert.equal(JSON.parse(await readFile(join(f.options.backupDirectory,'upgrade-receipt.json'),'utf8')).schemaVersion,10);
+  assert.equal(JSON.parse(await readFile(join(f.options.backupDirectory,'upgrade-receipt.json'),'utf8')).schemaVersion,11);
   assert(actions.find(a=>a.includes('install start')).includes('--private-dir'));
   assert(existsSync(join(f.options.backupDirectory,'upgrade-receipt.json')));
 });
@@ -41,7 +41,7 @@ test('failed backup restarts the old server and never creates the new configurat
 });
 
 test('upgrade assigns a fixed relay address to older installations and preserves their original configuration',async t=>{
-  const f=await fixture(t,undefined,10),old=f.env.replace('VAULTS_RELAY_IP=172.28.42.4\n','');
+  const f=await fixture(t,undefined,11),old=f.env.replace('VAULTS_RELAY_IP=172.28.42.4\n','');
   await writeFile(join(f.from,'.env'),old);
   await upgradeInstallation(f.options);
   assert.equal(await readFile(join(f.from,'.env'),'utf8'),old);
@@ -60,13 +60,13 @@ test('failed migration preserves backups and never auto-restarts the old schema 
 });
 
 
-test('schema 10 upgrades verify the existing schema without reapplying a migration',async t=>{
-  const f=await fixture(t,undefined,10);await upgradeInstallation(f.options);
+test('schema 11 upgrades verify the existing schema without reapplying a migration',async t=>{
+  const f=await fixture(t,undefined,11);await upgradeInstallation(f.options);
   assert(!f.calls.some(c=>c.args.includes('apply')));
-  assert.equal(JSON.parse(await readFile(join(f.options.backupDirectory,'upgrade-receipt.json'),'utf8')).schemaVersion,10);
+  assert.equal(JSON.parse(await readFile(join(f.options.backupDirectory,'upgrade-receipt.json'),'utf8')).schemaVersion,11);
 });
 
 test('unknown schemas are refused before stopping the old server',async t=>{
-  const f=await fixture(t,undefined,11);await assert.rejects(upgradeInstallation(f.options),/schema 8, 9 or 10/);
+  const f=await fixture(t,undefined,12);await assert.rejects(upgradeInstallation(f.options),/schema 8, 9, 10 or 11/);
   assert(!f.calls.some(c=>c.args[0]==='stop'));
 });

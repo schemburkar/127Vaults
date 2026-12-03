@@ -69,7 +69,7 @@ test('certificate renewal passes the chosen engine, preserves CA, and restarts o
 test('update preview checks both bundles and supported schema before any update action',async t=>{
   const f=await fixture(t),target=join(f.root,'new-bundle');await mkdir(join(target,'lib'),{recursive:true});await writeFile(join(target,'lib/license-version.mjs'),'export const SERVER_MAJOR_VERSION = 0;');await writeFile(join(target,'manifest.json'),JSON.stringify({version:'0.2.0'}));
   const verified=[];const preview=await updatePreview({bundle:target,from:f.bundle,keyFile:f.keyFile,backupDirectory:join(f.root,'upgrade-backup')},{run:f.run,verify:async dir=>verified.push(dir)});
-  assert.equal(preview.targetSchema,10);assert.deepEqual(verified,[target,f.bundle]);assert.equal(preview.installationId,id);assert.ok(preview.steps.some(line=>line.includes('downtime')));
+  assert.equal(preview.targetSchema,11);assert.deepEqual(verified,[target,f.bundle]);assert.equal(preview.installationId,id);assert.ok(preview.steps.some(line=>line.includes('downtime')));
   const unsupported=async(program,args,...rest)=>args.includes('status')?JSON.stringify({installationId:id,schemaVersion:99}):f.run(program,args,...rest);
   await assert.rejects(updatePreview({bundle:target,from:f.bundle,keyFile:f.keyFile,backupDirectory:join(f.root,'upgrade-backup')},{run:unsupported}),/schema/);
 });

@@ -24,6 +24,8 @@ import { createSignedSyncHandler } from './sync-handler.mjs';
 import { PgDeviceLifecycleStore } from './device-lifecycle-pg.mjs';
 import { createDeviceLifecycleHandler } from './device-lifecycle-handler.mjs';
 import { createDeviceEnrollmentHandler } from './device-enrollment-handler.mjs';
+import { PgDevicePqcStore } from './device-pqc.mjs';
+import { createDevicePqcHandler } from './device-pqc-handler.mjs';
 import { readSecretFile, readinessToken, runtimeDatabaseConfig } from './runtime-config.mjs';
 import { createOpsTelemetry } from './ops-log.mjs';
 import { createAdminHandler } from './admin/handler.mjs';
@@ -100,7 +102,7 @@ const opaque=new OpaqueAdapter(Bridge);
 let setup=(await pool.query('SELECT setup_bytes FROM vaults.opaque_server_setup LIMIT 1').catch(()=>({rows:[]}))).rows[0]?.setup_bytes;
 if(!setup){setup=Buffer.from(Bridge.server_setup());const tenant=(await pool.query('SELECT id FROM vaults.installation WHERE singleton=true')).rows[0]?.id;if(!tenant)fail('Installation is not initialized.');await pool.query('INSERT INTO vaults.opaque_server_setup(tenant_id,setup_bytes) VALUES($1,$2) ON CONFLICT DO NOTHING',[tenant,setup]);}
 const publicKey=Buffer.from(Bridge.server_public_key(setup));
-const authService=new AuthService({store:new PgAuthStore(pool,tokenKey,publicKey),opaque});
+const authService=new AuthService({store:new PgAuthStore(pool,tokenKey,publicKey),opaque,pqcEnrollment:true});
 const installation=(await pool.query('SELECT id FROM vaults.installation WHERE singleton=true')).rows[0].id;
 let mailer;
 if (env.SMTP_HOST) {
@@ -136,6 +138,7 @@ function handlersFor(config) {
   const deviceLifecycleHandler=createDeviceLifecycleHandler(deviceStore,authenticate,config.origin);
   const credentialRotationHandler=createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin:config.origin,registration,opaque});
   const deviceEnrollmentHandler=createDeviceEnrollmentHandler(deviceStore,authenticate,config.origin);
+  const devicePqcHandler=createDevicePqcHandler(new PgDevicePqcStore(pool),authenticate,config.origin);
   const ownershipHandler=createOwnershipHandler(adminManagement,authenticate,config.origin);
   const adminHandler=createAdminHandler({...adminOptions,origin:config.origin,localOnly:config === transport && transport.mode === 'loopback' && !localAdmin});
   const licenseHandler=createLicenseHandler({pool,authenticate,origin:config.origin,licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
@@ -147,7 +150,7 @@ function handlersFor(config) {
     revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
   return {
     beforeAssets: [adminHandler, ownershipHandler, setupHandler],
-    afterAssets: [authHandler, licenseWriteGuard, onboardingHandler, licenseHandler, deviceEnrollmentHandler,
+    afterAssets: [authHandler, licenseWriteGuard, onboardingHandler, licenseHandler, deviceEnrollmentHandler, devicePqcHandler,
       credentialRotationHandler, deviceLifecycleHandler, syncHandler, privateVaultHandler, vaultRemovalHandler, vaultSettingsHandler]
   };
 }
@@ -170,6 +173,7 @@ const webFiles=new Map([
   ['/app/client-errors.mjs',['../../web/src/client-errors.mjs','text/javascript; charset=utf-8']],
   ['/app/pwa-replica.mjs',['../../web/src/pwa-replica.mjs','text/javascript; charset=utf-8']],
   ['/app/browser-enrollment.mjs',['../../web/src/browser-enrollment.mjs','text/javascript; charset=utf-8']],
+  ['/app/pqc-device.mjs',['../../web/src/pqc-device.mjs','text/javascript; charset=utf-8']],
   ['/app/vault-lifecycle.mjs',['../../web/src/vault-lifecycle.mjs','text/javascript; charset=utf-8']],
   ['/app/signed-sync.mjs',['../../web/src/signed-sync.mjs','text/javascript; charset=utf-8']],
   ['/app/passkeys.mjs',['../../extension/src/passkeys.mjs','text/javascript; charset=utf-8']],

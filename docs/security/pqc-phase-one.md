@@ -141,3 +141,86 @@ Worker config paths have regression coverage above; ML-DSA stays opt-in and
 existing Ed25519 deployment configuration remains the default. Neither workflow
 was dispatched. Release-time CodeQL for an eventual exact release commit remains
 a release gate, not evidence supplied by these local tests.
+
+## Shared-core PQ device authentication
+
+The new Rust/WASM path supersedes the earlier browser-device-key blocker.
+Firefox still lacks native Web Crypto ML-DSA, but the shared core now signs with
+ML-DSA-65 through opaque handles. There is no seed export method in the browser
+ABI. This is software core custody, not a hardware-backed key claim.
+
+RustCrypto `ml-dsa` is pinned to 0.1.2 with allocation, zeroization and fallible
+randomness. Reviewed sources: [crate documentation](https://docs.rs/ml-dsa/0.1.2/ml_dsa/),
+[decomposition advisory](https://github.com/RustCrypto/signatures/security/advisories/GHSA-hcp2-x6j4-29j7),
+[hint-index advisory](https://github.com/RustCrypto/signatures/security/advisories/GHSA-5x2r-hc65-25f9),
+and [UseHint advisory](https://github.com/RustCrypto/signatures/security/advisories/GHSA-h37v-hp6w-2pp8).
+The pinned version is later than all three fixes. This dependency review is not
+an independent audit of the integration or library.
+
+### Secret and public input trace
+
+`Core::create_device_signer` obtains a fresh 32-byte seed from `getrandom`. It
+retains the seed in a zeroizing entry scoped to that core instance. Temporary
+seed copies and expanded keys use zeroization. The existing root-subkey HKDF
+helper derives a wrapping key from the unlocked random account root, using the
+public salt label `127Vaults/ECF1/root-subkeys` and public purpose label
+`127Vaults/ECF1/device-signing-seed/ML-DSA-65/1`. The authenticated context binds
+tenant, account and device. Its epoch is signing-envelope format epoch 1,
+independent of password epochs: rewrapping the same root preserves the signer.
+
+The existing XChaCha20-Poly1305 envelope helper generates a fresh 24-byte nonce.
+The 205-byte persistence envelope contains authenticated metadata and an
+encrypted seed. Different roots, accounts, devices, pins and altered ciphertext
+are refused. Signing uses fresh `getrandom::SysRng` randomness. An injected
+entropy failure returns no signature. Lock/release invalidates the handle.
+Native files and browser IndexedDB retain public pins and encrypted envelopes.
+
+Signature framing names suite/version, one of eight public purposes, bounded
+length and message. Public keys are exactly 1952 bytes and signatures 3309
+bytes; messages are bounded to 65536 bytes before signing. Unknown purposes and
+malformed encodings fail closed. Enrollment input is bounded before parsing.
+Native/browser security response readers enforce 8192 bytes before JSON parsing.
+
+### Authentication and trust transition
+
+Schema 11 adds device public pins, five-minute one-use challenges and a session
+flag. Frozen schemas 1–10 are unchanged. Migration rehearsal preserves existing
+rows and ciphertext. Backup, restore and upgrade scripts recognize schema 11;
+unknown manifests fail closed. Older executables refuse its new manifest.
+
+Enrollment requires an active session authenticated within ten minutes, exact
+Origin/current CSRF, current Ed25519 device possession and possession of the new
+ML-DSA key. The challenge binds tenant/account/device, credential epoch, old/new
+pins, generation and expiry. Replacing a PQ pin also needs the previous PQ key.
+No HTTP operation removes a PQ requirement. Successful enrollment or rotation
+revokes the device's sessions.
+
+Browser/PWA and native unlock stage the encrypted seed before the server can
+enforce it. With an upgraded server they enroll, then repeat full sign-in. The
+server requires both Ed25519 and purpose-framed ML-DSA over the existing
+OPAQUE/root transcript before creating a PQ-authenticated session. It rechecks
+the pin during session creation. Confirmed client records refuse a later
+classical-only response. A lost enrollment reply leaves the staged identity
+available for the next sign-in. The shared native path also serves desktop and
+native extension handoff. Internal Cloud mounts the same handler through its
+tenant-scoped pool; the overlay applies RLS to all new tenant tables.
+
+### Verification and remaining scope
+
+`node tests/internal/run.mjs --run pqc-device-keys` exercised actual Firefox
+WASM signing for all eight purposes and independent Node/OpenSSL verification,
+encrypted restart, tampering, bounds and lock/release. The receipt is
+`.tools/verification/pqc-continuation/device-keys.json`. Real PostgreSQL/OPAQUE
+tests cover enrollment, two-proof sign-in, missing-proof refusal, session
+revocation and previous-key-authorized rotation. Browser tests cover durable
+ordering, interrupted replies and changed bindings; a native HTTP test verifies
+both transmitted proofs. Native and browser seed restoration remains valid
+after credential rewrap of the same root.
+
+This adds a PQ device factor; it does not turn Ristretto OPAQUE into a PQ PAKE.
+Sync-history/checkpoint signatures, direct enrollment approval signatures,
+credential-rotation authorization, Manage/Admin account authentication and
+upstream certificate/identity-provider signatures still need their integrations.
+Purpose values for these paths are primitives, not claims of enforced PQ
+protection. Symmetric vault encryption is retained. No public security claim,
+production key, deployment or release was changed.

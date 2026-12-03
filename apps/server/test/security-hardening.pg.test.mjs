@@ -8,8 +8,9 @@ import { createRelayIngress, requestSource } from '../src/relay-ingress.mjs';
 import { createPrivateRelay } from '../src/private-relay.mjs';
 import { createOnboardingHandler } from '../src/onboarding-handler.mjs';
 import pg from 'pg';
-import { schemaSql, schemaV9Checksum, schemaV10MigrationSql, requireSchema } from '../src/schema.mjs';
-import { migrateSchema9To10, schemaStatus } from '../src/schema-migration.mjs';
+import { schemaSql, schemaV9Checksum, schemaV10MigrationSql, schemaV11MigrationSql, requireSchema } from '../src/schema.mjs';
+import { migrateSchema9To10, migrateSchema10To11, schemaStatus } from '../src/schema-migration.mjs';
+import { PgDevicePqcStore, devicePqcBindingBytes } from '../src/device-pqc.mjs';
 import { AuthService } from '../src/auth-service.mjs';
 import { PgAuthStore } from '../src/auth-pg.mjs';
 import { deviceProofBytes } from '../src/auth-policy.mjs';
@@ -35,7 +36,7 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
   assert.equal(target.hostname,'127.0.0.1');assert.equal(target.pathname,'/vaults_security');
   const pool=new pg.Pool({connectionString:url,max:4});t.after(()=>pool.end());
   assert.equal((await pool.query("SELECT to_regclass('vaults.schema_version') relation")).rows[0].relation,null,'requires an EMPTY disposable database');
-  await pool.query(schemaSql.slice(0,-schemaV10MigrationSql.length-1));
+  await pool.query(schemaSql.slice(0,-schemaV10MigrationSql.length-schemaV11MigrationSql.length-2));
   await pool.query('INSERT INTO vaults.schema_version(version,checksum) VALUES(9,$1)',[schemaV9Checksum]);
   const wasm=createRequire(import.meta.url)('../wasm-auth/vaults_browser_fixture.cjs');
   const bridge=wasm.ExperimentalOpaqueBridge,opaque=new OpaqueAdapter(bridge),setup=Buffer.from(bridge.server_setup());
@@ -66,7 +67,9 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     const client=await pool.connect();
     try {
       await migrateSchema9To10(client,{dryRun:true});assert.equal((await schemaStatus(client)).version,9);
-      await migrateSchema9To10(client);await requireSchema(client);
+      await migrateSchema9To10(client);
+      await migrateSchema10To11(client,{dryRun:true});assert.equal((await schemaStatus(client)).version,10);
+      await migrateSchema10To11(client);await requireSchema(client);
       assert.deepEqual((await pool.query('SELECT account_id,opaque_record,wrapped_root_descriptor,wrapped_root_envelope FROM vaults.authentication_credentials ORDER BY account_id')).rows,before);
     } finally {client.release()}
   });
@@ -79,7 +82,9 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
         const cap=await authService.finishPassword({attemptId:begun.attemptId,finalization:b64(finish.message())});
         await authService.consumeRoot({attemptId:begun.attemptId,capability:cap.capability});
         const pending=await authStore.deviceAttempt({attempt:bytes(begun.attemptId),now:new Date()});
-        const session=await authService.finishDevice({attemptId:begun.attemptId,signature:b64(sign(null,deviceProofBytes(pending.proofFields),user.key.privateKey))});
+        const proof=deviceProofBytes(pending.proofFields);
+        const session=await authService.finishDevice({attemptId:begun.attemptId,signature:b64(sign(null,proof,user.key.privateKey)),
+          ...(user.pqSigner?{pqSignature:b64(core.sign_device(user.pqSigner,1,proof))}:{})});
         return {...await authService.authenticate(session.token),token:session.token};
       } finally {finish.free()}
     } finally {start.free()}
@@ -89,6 +94,30 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     return {...value,authorizationSignature:b64(sign(null,credentialPreparationBytes({auth,...value}),user.key.privateKey))};
   }
   let aliceAuth,bobAuth;
+  await t.test('PQ enrollment and rotation require possession, revoke classical sessions and refuse authentication downgrade',async()=>{
+    const user=await fixture('security_pqc','user'),auth=await login(user),store=new PgDevicePqcStore(pool);
+    const signer=core.create_device_signer(user.root,id(user.deviceId));
+    const binding=await store.start(auth,{publicKey:b64(signer.public_key())});
+    const message=devicePqcBindingBytes(binding);
+    const complete={challengeId:binding.challengeId,signature:b64(sign(null,message,user.key.privateKey)),pqSignature:b64(core.sign_device(signer,8,message))};
+    await assert.rejects(store.complete(auth,{...complete,pqSignature:b64(randomBytes(3309))}));
+    assert.equal((await store.status(auth)).suite,'Ed25519');
+    assert.equal((await store.complete(auth,complete)).requiresReauthentication,true);
+    await assert.rejects(authService.authenticate(auth.token));
+    await assert.rejects(login(user));
+    user.pqSigner=signer;
+    const protectedAuth=await login(user);
+    assert.equal((await store.status(protectedAuth)).suite,'Ed25519+ML-DSA-65');
+    const next=core.create_device_signer(user.root,id(user.deviceId));
+    const rotated=await store.start(protectedAuth,{publicKey:b64(next.public_key())}),rotationBytes=devicePqcBindingBytes(rotated);
+    const rotation={challengeId:rotated.challengeId,signature:b64(sign(null,rotationBytes,user.key.privateKey)),pqSignature:b64(core.sign_device(next,8,rotationBytes))};
+    await assert.rejects(store.complete(protectedAuth,rotation));
+    assert.equal((await store.status(protectedAuth)).generation,1);
+    await store.complete(protectedAuth,{...rotation,previousPqSignature:b64(core.sign_device(signer,8,rotationBytes))});
+    await assert.rejects(store.complete(protectedAuth,{...rotation,previousPqSignature:b64(core.sign_device(signer,8,rotationBytes))}));
+    user.pqSigner=next;
+    assert.equal((await store.status(await login(user))).generation,2);
+  });
   await t.test('registration limits isolate callers through the relay and private ingress',async t=>{
     const csrf='c'.repeat(43),token=newInviteToken(),email='relay-registration@example.invalid';
     await pool.query("INSERT INTO vaults.invitation_records(tenant_id,id,token_digest,created_by,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour') RETURNING id",[tenant,randomUUID(),tokenDigest(tokenKey,'invite',decodeToken(token,'127V-I1-')),alice.accountId]).then(async result=>{

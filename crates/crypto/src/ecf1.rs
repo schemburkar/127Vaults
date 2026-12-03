@@ -99,6 +99,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 enum Kind {
     Root,
     Vault,
+    DeviceSigning,
 }
 
 struct KeyEntry {
@@ -126,6 +127,13 @@ pub struct PrivateItemCreated {
     pub catalogue: Vec<u8>,
     pub index: Vec<u8>,
     pub body: Vec<u8>,
+}
+
+/// Public persistence data plus a nonexportable local signing capability.
+pub struct DeviceSignerCreated {
+    pub handle: KeyHandle,
+    pub public_key: Vec<u8>,
+    pub envelope: Vec<u8>,
 }
 
 pub struct Core {
@@ -168,6 +176,161 @@ impl Core {
     /// Returns a bounded error for an absent or invalidated handle.
     pub fn release(&mut self, h: KeyHandle) -> Result<(), Error> {
         self.keys.remove(&h).map(drop).ok_or(Error::InvalidHandle)
+    }
+
+    /// Creates a fresh ML-DSA seed and wraps it under the account root in-core.
+    /// # Errors
+    /// Rejects invalid scope, exhausted budgets, entropy and encryption failures.
+    pub fn create_device_signer(
+        &mut self,
+        root: KeyHandle,
+        device: &[u8],
+    ) -> Result<DeviceSignerCreated, Error> {
+        if self.busy || self.creations >= MAX_CREATIONS {
+            return Err(Error::LimitExceeded);
+        }
+        let mut seed = Zeroizing::new([0; 32]);
+        fill(seed.as_mut())?;
+        let envelope = self.wrap_device_seed(root, device, &seed)?;
+        let entry = self.keys.get(&root).ok_or(Error::InvalidHandle)?;
+        let public_key = crate::pqc::public_key(&seed);
+        let signing = KeyEntry {
+            bytes: seed,
+            kind: Kind::DeviceSigning,
+            tenant: entry.tenant,
+            account: entry.account,
+            vault: device.try_into().map_err(|_| Error::InvalidInput)?,
+            epoch: entry.epoch,
+        };
+        let handle = self.insert(signing)?;
+        self.creations += 1;
+        Ok(DeviceSignerCreated {
+            handle,
+            public_key,
+            envelope,
+        })
+    }
+
+    fn wrap_device_seed(
+        &self,
+        root: KeyHandle,
+        device: &[u8],
+        seed: &[u8; 32],
+    ) -> Result<Vec<u8>, Error> {
+        let entry = self.keys.get(&root).ok_or(Error::InvalidHandle)?;
+        if entry.kind != Kind::Root || !valid_uuid(device, false) {
+            return Err(Error::InvalidHandle);
+        }
+        let mut context = [0; CONTEXT];
+        context[0] = 6;
+        context[1..17].copy_from_slice(&entry.tenant);
+        context[17..33].copy_from_slice(&entry.account);
+        context[33..49].copy_from_slice(device);
+        context[49..65].copy_from_slice(device);
+        context[65..81].copy_from_slice(&random_revision().map_err(record_error)?);
+        context[81..85].copy_from_slice(&1u32.to_be_bytes());
+        // Signing identities survive password/secret rewraps of the same random root.
+        // This is signing-envelope format epoch 1, not the credential epoch.
+        context[85..93].copy_from_slice(&1u64.to_be_bytes());
+        let key = derive(
+            entry.bytes.as_ref(),
+            b"127Vaults/ECF1/root-subkeys",
+            b"127Vaults/ECF1/device-signing-seed/ML-DSA-65/1\0",
+            &context,
+        )?;
+        seal(&context, &[0; 16], 0, 0, 0, &key, seed)
+    }
+
+    /// Restores an authenticated seed without returning it across the core ABI.
+    /// # Errors
+    /// Rejects wrong account, device, signing-envelope version, public pin or ciphertext.
+    pub fn open_device_signer(
+        &mut self,
+        root: KeyHandle,
+        device: &[u8],
+        envelope: &[u8],
+        public_key: &[u8],
+    ) -> Result<KeyHandle, Error> {
+        if envelope.len() != HEADER + 48
+            || public_key.len() != crate::pqc::PUBLIC_KEY_LEN
+            || !valid_uuid(device, false)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let entry = self.keys.get(&root).ok_or(Error::InvalidHandle)?;
+        if entry.kind != Kind::Root {
+            return Err(Error::InvalidHandle);
+        }
+        let context = &envelope[11..104];
+        let parsed = parse(envelope, context, 6)?;
+        if id(context, 1) != entry.tenant
+            || id(context, 17) != entry.account
+            || &context[33..49] != device
+            || epoch(context) != 1
+        {
+            return Err(Error::ContextMismatch);
+        }
+        let key = derive(
+            entry.bytes.as_ref(),
+            b"127Vaults/ECF1/root-subkeys",
+            b"127Vaults/ECF1/device-signing-seed/ML-DSA-65/1\0",
+            context,
+        )?;
+        let plaintext = open(&parsed, &key)?;
+        let seed = Zeroizing::new(array32(&plaintext)?);
+        if crate::pqc::public_key(&seed) != public_key {
+            return Err(Error::AuthenticationFailed);
+        }
+        let signing = KeyEntry {
+            bytes: seed,
+            kind: Kind::DeviceSigning,
+            tenant: entry.tenant,
+            account: entry.account,
+            vault: device.try_into().map_err(|_| Error::InvalidInput)?,
+            epoch: entry.epoch,
+        };
+        self.insert(signing)
+    }
+
+    /// Rewraps the same device identity after an authenticated root rewrap.
+    /// # Errors
+    /// Rejects unrelated accounts, root/vault handles, exhausted budgets or entropy failure.
+    pub fn rewrap_device_signer(
+        &mut self,
+        root: KeyHandle,
+        signer: KeyHandle,
+    ) -> Result<Vec<u8>, Error> {
+        if self.busy || self.creations >= MAX_CREATIONS {
+            return Err(Error::LimitExceeded);
+        }
+        let entry = self.keys.get(&signer).ok_or(Error::InvalidHandle)?;
+        let root_entry = self.keys.get(&root).ok_or(Error::InvalidHandle)?;
+        if entry.kind != Kind::DeviceSigning
+            || root_entry.kind != Kind::Root
+            || entry.tenant != root_entry.tenant
+            || entry.account != root_entry.account
+        {
+            return Err(Error::InvalidHandle);
+        }
+        let envelope = self.wrap_device_seed(root, &entry.vault, &entry.bytes)?;
+        self.creations += 1;
+        Ok(envelope)
+    }
+
+    /// Signs through an opaque ML-DSA handle using fresh system randomness.
+    /// # Errors
+    /// Rejects stale/wrong handles, invalid purposes/messages or signing failure.
+    pub fn sign_device(
+        &self,
+        signer: KeyHandle,
+        purpose: crate::pqc::Purpose,
+        message: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let entry = self.keys.get(&signer).ok_or(Error::InvalidHandle)?;
+        if entry.kind != Kind::DeviceSigning {
+            return Err(Error::InvalidHandle);
+        }
+        crate::pqc::sign(&entry.bytes, purpose, message)
     }
 
     /// # Errors
@@ -890,7 +1053,7 @@ fn validate_context(c: &[u8], p: u8) -> Result<(), Error> {
     let zero = [0u8; 16];
     let good = match p {
         1 | 5 => valid_uuid(a, false) && v == zero && o == zero,
-        2 => valid_uuid(a, false) && valid_uuid(v, false) && o == v,
+        2 | 6 => valid_uuid(a, false) && valid_uuid(v, false) && o == v,
         3 | 4 => a == zero && valid_uuid(v, false) && valid_uuid(o, false),
         _ => false,
     };
@@ -902,7 +1065,7 @@ fn validate_context(c: &[u8], p: u8) -> Result<(), Error> {
 }
 fn check_plain(p: u8, n: usize) -> Result<(), Error> {
     let ok = match p {
-        1 | 2 => n == 32,
+        1 | 2 | 6 => n == 32,
         3 => (1..=1_048_576).contains(&n),
         4 => (1..=65_536).contains(&n),
         5 => (1..=16_384).contains(&n),
@@ -1090,6 +1253,75 @@ fn open(p: &Parsed<'_>, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, Error> {
 mod tests {
     use super::*;
     use std::fmt::Write as _;
+    #[test]
+    fn device_signing_seed_survives_restart_and_credential_rewrap_without_export() {
+        let password = crate::random_test_bytes();
+        let secret = crate::random_test_bytes();
+        let message = crate::random_test_bytes();
+        let mut core = Core::new();
+        let root = core.create_root(&template(1), &password, &secret).unwrap();
+        let root_handle = root.handle.unwrap();
+        let device = uuid(7);
+        let signing = core.create_device_signer(root_handle, &device).unwrap();
+        let purpose = crate::pqc::Purpose::DeviceAuthentication;
+        let signature = core.sign_device(signing.handle, purpose, &message).unwrap();
+        crate::pqc::verify(&signing.public_key, purpose, &message, &signature).unwrap();
+        assert!(core.sign_device(root_handle, purpose, &message).is_err());
+        assert!(
+            core.open_device_signer(
+                root_handle,
+                &uuid(8),
+                &signing.envelope,
+                &signing.public_key
+            )
+            .is_err()
+        );
+        let mut changed = signing.envelope.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(
+            core.open_device_signer(root_handle, &device, &changed, &signing.public_key)
+                .is_err()
+        );
+        let other = core.create_device_signer(root_handle, &device).unwrap();
+        assert!(
+            core.open_device_signer(root_handle, &device, &signing.envelope, &other.public_key)
+                .is_err()
+        );
+        let new_password = crate::random_test_bytes();
+        let mut next = template(1);
+        next[69..77].copy_from_slice(&2u64.to_be_bytes());
+        let rotated = core
+            .rewrap_root(root_handle, &next, &new_password, &secret)
+            .unwrap();
+        let wrapped_signer = core
+            .rewrap_device_signer(rotated.handle.unwrap(), signing.handle)
+            .unwrap();
+        let retained = core
+            .open_device_signer(
+                rotated.handle.unwrap(),
+                &device,
+                &signing.envelope,
+                &signing.public_key,
+            )
+            .unwrap();
+        core.release(retained).unwrap();
+        core.lock();
+        assert!(core.sign_device(signing.handle, purpose, &message).is_err());
+        let reopened_root = core
+            .unwrap_root(&rotated.envelope, &rotated.context, &new_password, &secret)
+            .unwrap();
+        let reopened = core
+            .open_device_signer(reopened_root, &device, &wrapped_signer, &signing.public_key)
+            .unwrap();
+        let signature = core.sign_device(reopened, purpose, &message).unwrap();
+        crate::pqc::verify(&signing.public_key, purpose, &message, &signature).unwrap();
+        core.release(reopened).unwrap();
+        assert!(core.sign_device(reopened, purpose, &message).is_err());
+        assert!(
+            core.unwrap_root(&root.envelope, &root.context, &password, &secret)
+                .is_ok()
+        );
+    }
     fn uuid(seed: u8) -> [u8; 16] {
         let mut x = [seed; 16];
         x[6] = 0x40;

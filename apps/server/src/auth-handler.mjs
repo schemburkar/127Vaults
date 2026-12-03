@@ -53,9 +53,10 @@ export function createAuthHandler(service, configuredOrigin, {
       if (deviceMatch) {
         if (req.method !== 'POST') { writeError(res, 405, 'method_not_allowed'); return true; }
         requireUnsafeRequest(req, configuredOrigin, req.headers['x-127v-csrf'], readCeremony(cookie(req, CEREMONY_COOKIE)));
-        const value = strictJson(req, await readRequestBody(req), ['signature']);
+        const value = strictJson(req, await readRequestBody(req));
+        if (!Object.hasOwn(value, 'signature') || Object.keys(value).some(key => !['signature', 'pqSignature'].includes(key))) throw new AuthError(400);
         const result = await service.finishDevice({ attemptId: deviceMatch[1], ...value });
-        reply(200, { csrf: result.csrf, expiresAt: result.expiresAt }, { 'Set-Cookie': sessionCookie(result.token) }); return true;
+        reply(200, { csrf: result.csrf, expiresAt: result.expiresAt, ...(result.pqc ? { pqc: result.pqc } : {}) }, { 'Set-Cookie': sessionCookie(result.token) }); return true;
       }
       if (v1Session) {
         if (req.method !== 'DELETE') { writeError(res, 405, 'method_not_allowed'); return true; }

@@ -19,6 +19,8 @@ import { PgDeviceLifecycleStore } from '../src/device-lifecycle-pg.mjs';
 import { PgCredentialRotationStore, createCredentialRotationHandler } from '../src/credential-rotation.mjs';
 import { createDeviceLifecycleHandler } from '../src/device-lifecycle-handler.mjs';
 import { createDeviceEnrollmentHandler } from '../src/device-enrollment-handler.mjs';
+import { PgDevicePqcStore } from '../src/device-pqc.mjs';
+import { createDevicePqcHandler } from '../src/device-pqc-handler.mjs';
 import { writeError, writeJson } from '../src/http-boundary.mjs';
 import { createCloudFamilyHandler } from './family-handler.mjs';
 
@@ -61,7 +63,7 @@ export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpoint
         serverPublicKey: publicKey.toString('base64url'), checkpointPublicKey });
       return true;
     }
-    const authService = new AuthService({ store: new PgAuthStore(pool, tokenKey, publicKey, { tenantId: tenant.id }), opaque });
+    const authService = new AuthService({ store: new PgAuthStore(pool, tokenKey, publicKey, { tenantId: tenant.id }), opaque, pqcEnrollment: true });
     const ceremony = tenantCeremony(tokenKey, tenant.id);
     const authenticate = async token => context.requirePrincipal(await authService.authenticate(token));
     const onboarding = new OnboardingService({
@@ -76,6 +78,7 @@ export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpoint
         invitationsEnabled: Boolean(mailer) }),
       ...(mailer ? [createOnboardingHandler(onboarding, createRegistrationCompletion(opaque, registration), origin, authenticate, registration, ceremony)] : []),
       createDeviceEnrollmentHandler(deviceStore, authenticate, origin),
+      createDevicePqcHandler(new PgDevicePqcStore(pool), authenticate, origin),
       createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin,registration,opaque}),
       createDeviceLifecycleHandler(deviceStore, authenticate, origin),
       createSignedSyncHandler(syncStore, authenticate, origin, { checkpointPublicKey }),

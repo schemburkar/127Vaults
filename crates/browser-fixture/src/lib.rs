@@ -225,8 +225,116 @@ pub struct ExperimentalEcf1Core {
     core: Ecf1Core,
 }
 
+/// A local capability and public persistence bytes. No seed export API exists.
+#[wasm_bindgen]
+pub struct DeviceSigningKey {
+    handle: KeyHandle,
+    public_key: Vec<u8>,
+    envelope: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl DeviceSigningKey {
+    #[must_use]
+    pub fn public_key(&self) -> Vec<u8> {
+        self.public_key.clone()
+    }
+    #[must_use]
+    pub fn envelope(&self) -> Vec<u8> {
+        self.envelope.clone()
+    }
+}
+
 #[wasm_bindgen]
 impl ExperimentalEcf1Core {
+    /// Creates a root-wrapped ML-DSA-65 key without exposing its seed to JS.
+    /// # Errors
+    /// Rejects invalid scope, entropy failure and exhausted core budgets.
+    pub fn create_device_signer(
+        &mut self,
+        root: &ExperimentalRoot,
+        device: &[u8],
+    ) -> Result<DeviceSigningKey, JsError> {
+        let made = self
+            .core
+            .create_device_signer(root.handle, device)
+            .map_err(ecf1_error)?;
+        Ok(DeviceSigningKey {
+            handle: made.handle,
+            public_key: made.public_key,
+            envelope: made.envelope,
+        })
+    }
+
+    /// Restores a root-wrapped key and checks the caller's enrolled public pin.
+    /// # Errors
+    /// Rejects changed scope, ciphertext, signing-envelope version or public key.
+    pub fn open_device_signer(
+        &mut self,
+        root: &ExperimentalRoot,
+        device: &[u8],
+        envelope: &[u8],
+        public_key: &[u8],
+    ) -> Result<DeviceSigningKey, JsError> {
+        let handle = self
+            .core
+            .open_device_signer(root.handle, device, envelope, public_key)
+            .map_err(ecf1_error)?;
+        Ok(DeviceSigningKey {
+            handle,
+            public_key: public_key.to_vec(),
+            envelope: envelope.to_vec(),
+        })
+    }
+
+    /// Signs a bounded, purpose-framed message with randomized ML-DSA-65.
+    /// # Errors
+    /// Rejects stale handles, unsupported purposes and signing failures.
+    pub fn sign_device(
+        &self,
+        key: &DeviceSigningKey,
+        purpose: u8,
+        message: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        let purpose = vaults_crypto::pqc::Purpose::try_from(purpose).map_err(ecf1_error)?;
+        self.core
+            .sign_device(key.handle, purpose, message)
+            .map_err(ecf1_error)
+    }
+
+    /// Verifies an ML-DSA proof without importing a private key.
+    /// # Errors
+    /// Rejects malformed keys, unsupported purpose, bounds and invalid proof.
+    pub fn verify_device(
+        &self,
+        public_key: &[u8],
+        purpose: u8,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), JsError> {
+        let purpose = vaults_crypto::pqc::Purpose::try_from(purpose).map_err(ecf1_error)?;
+        vaults_crypto::pqc::verify(public_key, purpose, message, signature).map_err(ecf1_error)
+    }
+
+    /// Keeps the same enrolled identity when root credentials change.
+    /// # Errors
+    /// Rejects changed account scope, invalid handles or entropy failure.
+    pub fn rewrap_device_signer(
+        &mut self,
+        root: &ExperimentalRoot,
+        key: &DeviceSigningKey,
+    ) -> Result<Vec<u8>, JsError> {
+        self.core
+            .rewrap_device_signer(root.handle, key.handle)
+            .map_err(ecf1_error)
+    }
+
+    /// Erases one signing seed and invalidates its capability.
+    /// # Errors
+    /// Rejects an already released or lock-invalidated capability.
+    pub fn release_device_signer(&mut self, key: &DeviceSigningKey) -> Result<(), JsError> {
+        self.core.release(key.handle).map_err(ecf1_error)
+    }
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new() -> Self {

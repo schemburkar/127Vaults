@@ -12,6 +12,7 @@ import init, {
 import { PASSKEY_META, PASSKEY_KEY, readMetadata, passkeyFields } from '/app/passkeys.mjs';
 import { PwaReplica, isInstalledApp, networkUnavailable, replicaRead, recordRevision, collapseQueue, requireEntitlement } from '/app/pwa-replica.mjs';
 import { requestBrowserEnrollment, finishBrowserEnrollment } from '/app/browser-enrollment.mjs';
+import { enrollPqcDevice, pqcDeviceProof } from '/app/pqc-device.mjs';
 import { VaultLifecycleClient } from '/app/vault-lifecycle.mjs';
 import { verifySyncHistory, verifyLatestPayload, verifyCheckpoints, checkpointHash, verifyQueuedOperation } from '/app/signed-sync.mjs';
 const installedApp = isInstalledApp();
@@ -804,11 +805,23 @@ async function authenticateOnline(secret, password) {
       );
     let logged = await remoteCall(`/api/v1/auth/${begun.attemptId}/device-proof`, {
       method: "POST",
-      body: { signature: b64(signature) },
+      body: { signature: b64(signature), ...(identity.pqc ? { pqSignature: pqcDeviceProof(core, nextRoot, identity, proof) } : {}) },
     });
     if (generation !== sessionGeneration) throw Error("LOCKED");
     csrf = logged.csrf;
     serverAuthenticated = true;
+    if (identity.pqc?.confirmed && !logged.pqc?.authenticated) throw Error('SERVER_IDENTITY_CHANGED');
+    if (logged.pqc?.available && !logged.pqc.authenticated) {
+      identity = await enrollPqcDevice({ core, root: nextRoot, identity, send: remoteCall,
+        persist: async value => { if (generation !== sessionGeneration) throw Error('LOCKED'); await saveIdentity(value); identity = value; },
+        check: () => { if (generation !== sessionGeneration) throw Error('LOCKED'); } });
+      // Enrollment revokes the classical session; complete a fresh two-proof login.
+      return await authenticateOnline(secret, password);
+    }
+    if (logged.pqc?.authenticated && !identity.pqc?.confirmed) {
+      identity = { ...identity, pqc: { ...identity.pqc, confirmed: true } };
+      await saveIdentity(identity);
+    }
     const nextIdentity = { ...identity, installationId: verified.p.installation, serverPublicKey: b64(verified.p.serverPublicKey),
       ...(discovery ? { cloudOrigin: tenantUrl, checkpointPublicKey: discovery.checkpointPublicKey } : {}) };
     if (discovery && !identity.checkpointPublicKey) await saveIdentity(nextIdentity);
