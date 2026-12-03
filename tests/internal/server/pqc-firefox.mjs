@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 
-export async function probeFirefox(dir,port) {
+export async function probeFirefox(dir,port,authenticate) {
   const require = createRequire(import.meta.url);
   const { firefox } = require(process.env.VAULTS_PLAYWRIGHT_MODULE || 'playwright');
   const untrusted = await firefox.launchPersistentContext(join(dir,'untrusted-browser-profile'),{ignoreHTTPSErrors:false});
@@ -31,5 +31,6 @@ export async function probeFirefox(dir,port) {
       catch(error) { return error.name; }
     });
     console.log('Firefox',browser.browser().version(),'nonextractable ML-DSA-65 device key generation:',signing);
+    if (authenticate) await authenticate(page);
   } finally { await browser.close(); }
 }

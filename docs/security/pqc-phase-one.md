@@ -244,3 +244,30 @@ The WASM bridge now exposes the existing reviewed `rewrap_root` operation
 without exporting its key, allowing the same preservation check across runtimes.
 This supersedes credential-rotation authorization in the remaining-scope list
 above; sync history/checkpoint and the other named boundaries remain separate.
+
+### Actual browser application authentication
+
+The transport fixture now accepts `--firefox --authenticate`. It creates fresh
+synthetic owner credentials and an encrypted root through the reviewed OPAQUE
+and core adapters in its empty disposable PostgreSQL instance. A fresh fixture
+issuer signs the local installation licence before server startup, and the
+fixture supplies a persistent local clock file. It does not exercise production
+onboarding, email or a live account.
+
+It then drives the production Firefox application through its username/password
+flow. The database verifies that the original classical session was revoked,
+exactly one live PQ-authenticated session remains, and generation 1 is retained
+after locking and repeating unlock. The signing seed stays in the browser's
+root-wrapped local record. The test invokes the application's actual lock
+command through its existing hidden command bridge. The server observes the
+handshake groups throughout. A machine-readable receipt is retained at
+`.tools/verification/pqc-continuation/actual-browser-authentication.json`.
+
+```sh
+node tests/internal/server/pqc-transport.mjs --firefox --authenticate
+node tests/internal/server/pqc-transport.mjs --firefox --authenticate --classical-server
+```
+
+The production web assets and generated WASM must be built first with the
+existing `node scripts/build-fixture.mjs` and web build/check command. The
+ordinary credential-free transport check remains available without this flag.

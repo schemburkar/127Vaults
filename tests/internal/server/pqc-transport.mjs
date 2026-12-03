@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { get, request } from 'node:https';
 import { createServer } from 'node:net';
@@ -46,6 +46,20 @@ try {
     VAULTS_DATABASE_HOST:'127.0.0.1', VAULTS_DATABASE_PASSWORD_FILE:file('password'), VAULTS_READINESS_TOKEN_FILE:file('readiness'),
     VAULTS_TOKEN_KEY_FILE:file('token'), VAULTS_CHECKPOINT_KEY_FILE:file('checkpoint'),
     VAULTS_OPAQUE_NODE_MODULE:resolve('apps/server/wasm-auth/vaults_browser_fixture.cjs') };
+  if (process.argv.includes('--authenticate')) {
+    if (!process.argv.includes('--firefox')) throw Error('--authenticate requires --firefox');
+    const provisioned = await run(process.execPath,['apps/server/src/entry.mjs','provision','initialize'],{env,windowsHide:true});
+    const {installationId} = JSON.parse(provisioned.stdout.trim());
+    const {issueSelfHostedLicense} = await import('../../../scripts/ops/issue-self-hosted-license.mjs');
+    const license = issueSelfHostedLicense({installationId,keyId:'disposable-fixture',
+      privateKeyPem:generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}),
+      plan:'commercial',majorVersion:null,maxActiveUsers:2,sequence:1,expiresAt:new Date(Date.now()+86400000).toISOString()});
+    await writeFile(file('fixture-license.json'),license.license,{mode:0o600});
+    await writeFile(file('fixture-license-keys.json'),license.publicKeys,{mode:0o600});
+    env.VAULTS_LICENSE_FILE = file('fixture-license.json');
+    env.VAULTS_LICENSE_PUBLIC_KEYS_FILE = file('fixture-license-keys.json');
+    env.VAULTS_LICENSE_CLOCK_FILE = file('fixture-license-clock.json');
+  }
   if (classicalOnly) await writeFile(file("classical.cjs"), "require('node:tls').DEFAULT_ECDH_CURVE = 'X25519';\n");
   child = spawn(process.execPath,['--trace-tls',...(classicalOnly ? ['--require',file('classical.cjs')] : []),'apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
   let log = '', partial = '', inHello = false, groups = [];
@@ -54,6 +68,7 @@ try {
   child.stderr.on('data', chunk => {
     const lines = (partial + chunk).split('\n'); partial = lines.pop();
     for (const line of lines) {
+      if (!log.includes('server_started') && /Error:|invalid|required|failed|denied|permission|file/i.test(line)) log = (log + '\n' + line).slice(-4096);
       if (line.includes('"event":"server_started"')) log += 'server_started';
       if (/^(Sent|Received) (?:TLS )?Record/.test(line)) inHello = false;
       if (/^\s+ServerHello,/.test(line)) inHello = true;
@@ -89,7 +104,12 @@ try {
   if (process.argv.includes('--firefox')) {
     const {probeFirefox} = await import('./pqc-firefox.mjs');
     groups = [];
-    await probeFirefox(dir,port);
+    let authenticate;
+    if (process.argv.includes('--authenticate')) {
+      const { browserAuthentication } = await import('./pqc-authentication.mjs');
+      authenticate = page => browserAuthentication(page,{dbPort,password,port,dir});
+    }
+    await probeFirefox(dir,port,authenticate);
     await delay(100);
     assert.deepEqual([...new Set(groups)], [classicalOnly ? 29 : 4588]);
     console.log('Firefox protected route 401, selected group ID',groups[0]);
