@@ -2624,6 +2624,24 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     #[test]
+    #[ignore = "run through tests/internal/server/pqc-transport.mjs"]
+    fn disposable_vault_tls() {
+        let profile = std::path::PathBuf::from(std::env::var_os("PQC_FIXTURE_PROFILE").unwrap());
+        let port: u16 = std::env::var("PQC_FIXTURE_PORT").unwrap().parse().unwrap();
+        let client = super::trusted_http_builder(&profile)
+            .unwrap()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let response = client
+            .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+        assert!(response.text().unwrap().contains("authentication_required"));
+    }
+
+    #[test]
     fn namespace_commands_reject_an_explicit_foreign_profile() {
         let directory = crate::test_support::temp_dir().join(format!(
             "vaults-command-namespace-{}-{}",

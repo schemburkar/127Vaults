@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { get, request } from 'node:https';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const dir = await mkdtemp(join(tmpdir(), '127vaults-pqc-'));
+const file = name => join(dir, name);
+const db = 'pqc-' + randomBytes(12).toString('hex');
+const ssl = args => run(process.env.OPENSSL_BIN || 'openssl', args, { cwd: dir, windowsHide: true });
+let child, created = false;
+try {
+  const password = randomBytes(32).toString('hex');
+  for (const [name, bytes] of Object.entries({ password, readiness: randomBytes(32).toString('hex'),
+    token: randomBytes(32), checkpoint: randomBytes(32) })) {
+    await writeFile(file(name), bytes, {mode:0o600});
+  }
+  const ec = ['-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes'];
+  await ssl(['req','-x509',...ec,'-subj','/CN=Fixture CA','-days','1','-addext','basicConstraints=critical,CA:TRUE','-keyout','ca.key','-out','installation-ca.pem']);
+  await ssl(['req','-new',...ec,'-subj','/CN=loopback','-keyout','leaf.key','-out','leaf.csr']);
+  await writeFile(file('extensions'),'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n');
+  await ssl(['x509','-req','-in','leaf.csr','-CA','installation-ca.pem','-CAkey','ca.key','-CAcreateserial','-days','1','-extfile','extensions','-out','leaf.pem']);
+  await run('podman',['run','--detach','--pull=never','--name',db,'--tmpfs','/var/lib/postgresql/data','-p','127.0.0.1::5432',
+    '-e','POSTGRES_PASSWORD','-e','POSTGRES_DB=vaults_experimental','-e','POSTGRES_USER=vaults','docker.io/library/postgres:17-bookworm'],
+    { env:{...process.env, POSTGRES_PASSWORD:password} });
+  created = true;
+  const binding = (await run('podman',['port',db,'5432/tcp'])).stdout.trim();
+  const dbPort = /^127\.0\.0\.1:(\d+)$/.exec(binding)[1];
+  for (let attempt=0; ; attempt++) {
+    try { await run('podman',['exec',db,'pg_isready','-h','127.0.0.1','-U','vaults']); break; }
+    catch (error) { if (attempt === 30) throw error; await delay(500); }
+  }
+  const listener = createServer();
+  await new Promise(done => listener.listen(0,'127.0.0.1',done));
+  const port = listener.address().port;
+  await new Promise(done => listener.close(done));
+  const env = { PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, PORT:String(port), VAULTS_EXPERIMENTAL:'1',
+    VAULTS_TLS_CERT:file('leaf.pem'), VAULTS_TLS_KEY:file('leaf.key'), VAULTS_DATABASE_PORT:dbPort,
+    VAULTS_DATABASE_HOST:'127.0.0.1', VAULTS_DATABASE_PASSWORD_FILE:file('password'), VAULTS_READINESS_TOKEN_FILE:file('readiness'),
+    VAULTS_TOKEN_KEY_FILE:file('token'), VAULTS_CHECKPOINT_KEY_FILE:file('checkpoint'),
+    VAULTS_OPAQUE_NODE_MODULE:resolve('apps/server/wasm-auth/vaults_browser_fixture.cjs') };
+  child = spawn(process.execPath,['--trace-tls','apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  let log = '', partial = '', inHello = false, groups = [];
+  child.stdout.on('data', chunk => { log = (log + chunk).slice(-4096); });
+  // Discard all TLS trace data except the server's selected key share.
+  child.stderr.on('data', chunk => {
+    const lines = (partial + chunk).split('\n'); partial = lines.pop();
+    for (const line of lines) {
+      if (line.includes('"event":"server_started"')) log += 'server_started';
+      if (/^(Sent|Received) Record/.test(line)) inHello = false;
+      if (/^\s+ServerHello,/.test(line)) inHello = true;
+      const match = inHello && /NamedGroup:\s*.*?\((\d+)\)/i.exec(line);
+      if (match) groups.push(Number(match[1]));
+    }
+  });
+  for (let attempt=0; !log.includes('server_started'); attempt++) {
+    if (child.exitCode !== null || attempt === 150) throw Error('Disposable Vault startup failed: ' + log);
+    await delay(100);
+  }
+  const ca = await readFile(file('installation-ca.pem'));
+  await assert.rejects(new Promise((done,reject) => {
+    const req = get({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca:[],agent:false,rejectUnauthorized:true}, done);
+    req.on('error',reject);
+  }), error => ['UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(error.code));
+  for (const [group,id] of [['X25519MLKEM768',4588],['X25519',29]]) {
+    groups = [];
+    const result = await new Promise((done,reject) => {
+      const req = request({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca,agent:false,timeout:5000,
+        ecdhCurve:group,minVersion:'TLSv1.3',maxVersion:'TLSv1.3',rejectUnauthorized:true},res => {
+        const { authorized } = res.socket, protocol = res.socket.getProtocol();
+        let body = ''; res.on('data', b => { body += b; });
+        res.on('end', () => done({authorized,protocol,status:res.statusCode,body}));
+      });
+      req.on('timeout',() => req.destroy(Error('TLS timeout'))); req.on('error',reject); req.end();
+    });
+    assert.equal(result.status,401); assert.match(result.body,/authentication_required/);
+    assert.equal(result.protocol,'TLSv1.3'); assert.equal(result.authorized,true);
+    await delay(100); assert.deepEqual([...new Set(groups)],[id]);
+    console.log('Node reference client:',group,'TLS 1.3, verified certificate, protected route 401');
+  }
+  groups = [];
+  const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli','--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port)},windowsHide:true});
+  assert.match(native.stdout,/1 passed/); await delay(100); assert.equal(new Set(groups).size,1);
+  console.log('Native CLI trusted client: protected route 401, selected group ID',groups[0]);
+} finally {
+  if (child && child.exitCode === null) {
+    const exit = new Promise(done => child.once('exit',done)); child.kill(); await exit;
+  }
+  try { if (created) await run('podman',['rm','--force','--volumes',db]); }
+  finally { await rm(dir,{recursive:true,force:true}); }
+}
