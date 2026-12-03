@@ -882,7 +882,7 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
     let certificate = reqwest::Certificate::from_pem(&ca)
         .map_err(|_| "CA file is not a usable PEM certificate".to_owned())?;
-    let client = reqwest::blocking::Client::builder()
+    let client = native_http_builder()
         .https_only(true)
         .tls_built_in_root_certs(false)
         .add_root_certificate(certificate)
@@ -938,8 +938,16 @@ pub(crate) struct CloudTrust {
     pub checkpoint_key: String,
 }
 
-pub(crate) fn cloud_http_builder() -> reqwest::blocking::ClientBuilder {
+fn native_http_builder() -> reqwest::blocking::ClientBuilder {
+    static PROVIDER: std::sync::Once = std::sync::Once::new();
+    PROVIDER.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
     reqwest::blocking::Client::builder()
+}
+
+pub(crate) fn cloud_http_builder() -> reqwest::blocking::ClientBuilder {
+    native_http_builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(0)
@@ -2639,6 +2647,22 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
         assert!(response.text().unwrap().contains("authentication_required"));
+        let wrong_ca = profile.join("untrusted");
+        std::fs::create_dir(&wrong_ca).unwrap();
+        std::fs::copy(
+            profile.join("leaf.pem"),
+            wrong_ca.join("installation-ca.pem"),
+        )
+        .unwrap();
+        let error = super::trusted_http_builder(&wrong_ca)
+            .unwrap()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
+            .send()
+            .unwrap_err();
+        assert!(error.is_connect());
     }
 
     #[test]

@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
+const classicalOnly = process.argv.includes('--classical-server');
 const dir = await mkdtemp(join(tmpdir(), '127vaults-pqc-'));
 const file = name => join(dir, name);
 const db = 'pqc-' + randomBytes(12).toString('hex');
@@ -45,7 +46,8 @@ try {
     VAULTS_DATABASE_HOST:'127.0.0.1', VAULTS_DATABASE_PASSWORD_FILE:file('password'), VAULTS_READINESS_TOKEN_FILE:file('readiness'),
     VAULTS_TOKEN_KEY_FILE:file('token'), VAULTS_CHECKPOINT_KEY_FILE:file('checkpoint'),
     VAULTS_OPAQUE_NODE_MODULE:resolve('apps/server/wasm-auth/vaults_browser_fixture.cjs') };
-  child = spawn(process.execPath,['--trace-tls','apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  if (classicalOnly) await writeFile(file("classical.cjs"), "require('node:tls').DEFAULT_ECDH_CURVE = 'X25519';\n");
+  child = spawn(process.execPath,['--trace-tls',...(classicalOnly ? ['--require',file('classical.cjs')] : []),'apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
   let log = '', partial = '', inHello = false, groups = [];
   child.stdout.on('data', chunk => { log = (log + chunk).slice(-4096); });
   // Discard all TLS trace data except the server's selected key share.
@@ -53,7 +55,7 @@ try {
     const lines = (partial + chunk).split('\n'); partial = lines.pop();
     for (const line of lines) {
       if (line.includes('"event":"server_started"')) log += 'server_started';
-      if (/^(Sent|Received) Record/.test(line)) inHello = false;
+      if (/^(Sent|Received) (?:TLS )?Record/.test(line)) inHello = false;
       if (/^\s+ServerHello,/.test(line)) inHello = true;
       const match = inHello && /NamedGroup:\s*.*?\((\d+)\)/i.exec(line);
       if (match) groups.push(Number(match[1]));
@@ -68,7 +70,7 @@ try {
     const req = get({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca:[],agent:false,rejectUnauthorized:true}, done);
     req.on('error',reject);
   }), error => ['UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(error.code));
-  for (const [group,id] of [['X25519MLKEM768',4588],['X25519',29]]) {
+  for (const [group,id] of (classicalOnly ? [['X25519',29]] : [['X25519MLKEM768',4588],['X25519',29]])) {
     groups = [];
     const result = await new Promise((done,reject) => {
       const req = request({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca,agent:false,timeout:5000,
@@ -87,7 +89,7 @@ try {
   groups = [];
   const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli','--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
     {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port)},windowsHide:true});
-  assert.match(native.stdout,/1 passed/); await delay(100); assert.equal(new Set(groups).size,1);
+  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],[classicalOnly ? 29 : 4588]);
   console.log('Native CLI trusted client: protected route 401, selected group ID',groups[0]);
 } finally {
   if (child && child.exitCode === null) {
