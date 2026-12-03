@@ -5,7 +5,9 @@ use clap::Parser;
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(contents: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("127v-cli-{}", uuid::Uuid::new_v4()));
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("127v-cli-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
         fs::write(&path, contents).unwrap();

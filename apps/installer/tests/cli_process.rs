@@ -4,7 +4,9 @@ use std::{fs, path::PathBuf, process::Command};
 struct StateFixture(PathBuf);
 impl StateFixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("127v-cli-process-{}", uuid::Uuid::new_v4()));
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("127v-cli-process-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("installation.json"), serde_json::to_vec(&serde_json::json!({
             "format": 1,
