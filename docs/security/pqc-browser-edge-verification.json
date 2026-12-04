@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2026-12-04T10:01:35.556Z",
-  "sourceDigest": "176d7d5bae0b073286e8a511a00d79ab0a55eeaaf623817ed0facb0ad4683c81",
+  "checkedAt": "2026-12-04T14:28:41.394Z",
+  "sourceDigest": "16df50c3538271bfc48a67b188a3efa3370ed2c84ebc1a572e2cd9f15ef9fc41",
   "browser": "Edge",
   "checks": [
     "actual production Manage UI email sign-in with local mail capture",

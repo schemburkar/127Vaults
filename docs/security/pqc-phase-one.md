@@ -777,3 +777,37 @@ identity boundary. This native fix does not establish full PQ coverage.
 - https://github.com/meta/opaque-ke/blob/main/CHANGELOG.md
 - https://datatracker.ietf.org/doc/html/draft-vos-cfrg-pqpake-04
 - https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/
+
+### First server trust and one-use pairing
+
+Initial native trust now requests a bounded, strict versioned server-identity
+response over the pinned ML-DSA TLS connection and compares its installation ID
+with the operator-supplied connection file before saving CA/profile material.
+The live Vault fixture proves a mismatched installation ID is rejected without
+saving trust and a matching identity succeeds. Address changes pass through
+the same check. The CA fingerprint still requires a trusted operator handoff;
+a connection file is not authenticated merely by carrying its own checksum.
+
+Device-pairing completion now rejects consumed and expired approvals even with
+a valid possession signature. Polling cannot reissue a consumed approval.
+PostgreSQL acceptance covers a valid second-device enrollment, substituted
+keys, mismatched principals, expiry, repeated approval and repeated completion.
+This intentionally replaces the prior lost-response idempotence contract. A
+lost completion reply requires reconciling the already-created device rather
+than consuming the approval again.
+
+Local checks used fresh disposable PostgreSQL and captured/mock email, without
+recreating the existing workstation database. Server/OPAQUE setup, account
+recovery and device lifecycle tests passed; real Edge Manage enrollment, repeat
+login and recovery passed. Manage/Admin PQ challenge/recovery handlers passed
+with synthetic principals; Admin was not exercised through the real Access
+provider or a full Admin browser flow. The default private ML-DSA endpoint
+remains unsupported by browsers lacking PQ certificate signatures, so a fresh
+Vault browser setup/login/recovery round trip is not established by these
+native/API results. Fully PQ PAKE and initial peer bootstrap limits remain.
+
+Verification logs for the final exact commit are retained under
+`.tools/pqc-first-trust-*.log`; committed receipts describe the preceding
+verified source, and final rerun receipts are retained separately outside Git
+to avoid changing the commit under test. No production, push, deployment or
+OS trust modifications were performed.
