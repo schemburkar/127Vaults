@@ -880,12 +880,8 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     namespace::Namespace::current()?.prepare_profile(&args.config_dir)?;
     let validation = validate_trust(args)?;
     let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
-    let certificate = reqwest::Certificate::from_pem(&ca)
-        .map_err(|_| "CA file is not a usable PEM certificate".to_owned())?;
-    let client = native_http_builder()?
+    let client = private_http_builder(&ca)?
         .https_only(true)
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(certificate)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(3))
         .timeout(std::time::Duration::from_secs(5))
@@ -1604,20 +1600,35 @@ fn enroll_device_with_identity(
     ))
 }
 
+fn private_http_builder(ca: &[u8]) -> Result<reqwest::blocking::ClientBuilder, String> {
+    #[cfg(feature = "classical-tls")]
+    {
+        let certificate = reqwest::Certificate::from_pem(ca)
+            .map_err(|_| "installation CA is invalid".to_owned())?;
+        Ok(native_http_builder()?
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(certificate))
+    }
+    #[cfg(not(feature = "classical-tls"))]
+    {
+        vaults_transport::pq_identity_http_builder(ca)
+    }
+}
+
 pub(crate) fn trusted_http_builder(
     config_dir: &std::path::Path,
 ) -> Result<reqwest::blocking::ClientBuilder, String> {
-    let builder = cloud_http_builder()?;
     if configured_cloud_trust(config_dir)?.is_some() {
-        return Ok(builder);
+        return cloud_http_builder();
     }
     let ca = fs::read(config_dir.join("installation-ca.pem"))
         .map_err(|_| "installation CA is missing".to_owned())?;
-    let certificate =
-        reqwest::Certificate::from_pem(&ca).map_err(|_| "installation CA is invalid".to_owned())?;
-    Ok(builder
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(certificate))
+    Ok(private_http_builder(&ca)?
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .pool_max_idle_per_host(0)
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(30)))
 }
 
 fn enroll_device(config_dir: &std::path::Path, username: &str) -> Result<String, String> {

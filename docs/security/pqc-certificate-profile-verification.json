@@ -1,10 +1,11 @@
 {
-  "checkedAt": "2026-12-04T09:58:08.934Z",
+  "checkedAt": "2026-12-04T14:01:11.205Z",
   "checks": [
-    "fresh P-384 CA and leaf",
+    "fresh ML-DSA-65 CA and leaf",
     "validated scripted issuance",
-    "renewal preserves CA bytes and previous leaf"
+    "renewal preserves CA bytes and previous leaf",
+    "classical profile requires explicit flag; strict renewal rejects classical CA without replacement"
   ],
-  "caFingerprint": "36e2b2be55549bb911ebcb061b0977c0d406e129183d5a129f855bc5f4d39573",
+  "caFingerprint": "dd957d4536111f22ad9c03f02eca272961c613b3fa2f7dc1047ed2c9b88641e0",
   "productionKeys": false
 }

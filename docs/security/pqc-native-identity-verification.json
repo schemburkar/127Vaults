@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-04T14:05:42.400Z",
+  "sourceSha256": {
+    "crates/transport/src/lib.rs": "6c5b12fba414ac662311d7c137a405da6e66b6ef67dac6bb68cc172483e99ea4",
+    "crates/transport/tests/pq-identity-probe.rs": "c84670e73ad00d76c16b0c522688084918676324385059ebc918a59949dbfad0",
+    "scripts/pqc-native-identity.mjs": "ac0027c4da33bcc9839022b426220f5004ae62f79f41ae41ee44d716c7b1c055"
+  },
+  "checks": [
+    {
+      "label": "PQ chain and handshake",
+      "accepted": true,
+      "passed": true
+    },
+    {
+      "label": "classical CA with PQ leaf",
+      "accepted": false,
+      "passed": true
+    },
+    {
+      "label": "PQ CA with classical leaf",
+      "accepted": false,
+      "passed": true
+    },
+    {
+      "label": "classical CA and leaf",
+      "accepted": false,
+      "passed": true
+    }
+  ],
+  "scope": "Real rustls/WebPKI ML-DSA-65 certificate-chain and handshake validation against fresh loopback TLS servers; hybrid key exchange and 256-bit cipher suites required. No production endpoints or OS trust changes.",
+  "baseRevision": "0347824ead6354accf289df5d8c5978208f54a6e",
+  "sourceBlobs": {
+    "apps/cli/src/lib.rs": "59bdae8e77859e50c4c3cf9e6e22a1f1b0ca03e5",
+    "apps/installer/src/browser_trust.rs": "6a75e590fe01cd82faa699d2d7bd8c1a4256639a",
+    "apps/installer/src/transport.rs": "56ab0177b682536804bab6f3e0aa551edb33c88f",
+    "crates/transport/src/lib.rs": "efe0f3ee9af5e5d9bc96c127574a14a564a4d8f5",
+    "deploy/tls-profile.test.mjs": "2ee10a67acae402085ac49a0862e211afdf6da4e",
+    "docs/release/server-test-install.md": "977bc65a0e373a7c011763629a439a7915384c38",
+    "docs/security/pqc-phase-one.md": "d31b3f3a2f8384778b8d0af8a0101a6e99cf3748",
+    "public-website/security-technical.html": "b12c2fdf0827670696b1f145036557f9317edc9b",
+    "scripts/tls.mjs": "11048dcf2bebcfc124b8ee6f7fe04a1334a6afee",
+    "tests/internal/server/pqc-transport.mjs": "e3db3510b9a46946b2de0b422ebe726d0ef9fc8b",
+    "crates/transport/tests/pq-identity-probe.rs": "bc32a63f9f54d0de6bd329bf6496257b571b8e89",
+    "scripts/pqc-native-identity.mjs": "3d778176162401dc357af5628718aa742b7e5da5"
+  },
+  "additionalChecks": [
+    {
+      "name": "Native CLI library",
+      "passed": 145,
+      "failed": 0,
+      "ignored": 4
+    },
+    {
+      "name": "Installer browser trust and no-import default",
+      "passed": 3,
+      "failed": 0
+    },
+    {
+      "name": "Existing provisioning, renewal and maintenance tests",
+      "passed": 15,
+      "failed": 0
+    },
+    {
+      "name": "Publication/source-snapshot and install entry regressions",
+      "passed": 17,
+      "failed": 0,
+      "note": "Deliberately failing nested release fixtures are expected; outer suite passed."
+    },
+    {
+      "name": "Actual Vault/PostgreSQL ML-DSA certificate fixture",
+      "passed": true,
+      "cliProtectedRoute": 401,
+      "installerHealthRoute": 200,
+      "selectedGroup": 4588
+    },
+    {
+      "name": "Actual Vault/PostgreSQL classical certificate rejection",
+      "passed": true,
+      "cliRejects": true,
+      "installerRejects": true,
+      "hybridServerAvailable": true
+    },
+    {
+      "name": "Native transport unit and provider conflict checks",
+      "passed": true
+    },
+    {
+      "name": "Clippy all affected native targets with warnings denied",
+      "passed": true
+    },
+    {
+      "name": "Explicit classical-tls consumer build",
+      "passed": true
+    },
+    {
+      "name": "Affected Node/PowerShell launcher and publication syntax; both workflow command review",
+      "passed": true
+    }
+  ],
+  "limitations": [
+    "Windows native execution verified; this batch did not repeat Linux or Desktop GUI execution.",
+    "Full installer publication and browser release gates were not run. Browsers lacking ML-DSA certificate support are unsupported on the default private endpoint.",
+    "Public WebPKI/Cloud/download-provider identity, Access JWTs, initial peer bootstrap and fully PQ password PAKE remain separate unresolved boundaries.",
+    "No production keys changed, no OS trust imported, no deployment/push/email; CodeQL for final commit remains pending."
+  ]
+}

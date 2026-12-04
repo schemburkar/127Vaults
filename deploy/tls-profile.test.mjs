@@ -7,19 +7,25 @@ import { join, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { runTls, certificateKeySummary } from '../scripts/tls.mjs';
 
-test('new CA and leaf use P-384 and renewal preserves the trust anchor', { skip: process.env.VAULTS_TLS_PROFILE_FIXTURE !== '1', timeout: 120000 }, async () => {
+test('new CA and leaf use ML-DSA and renewal preserves the trust anchor', { skip: process.env.VAULTS_TLS_PROFILE_FIXTURE !== '1', timeout: 120000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), '127v-tls-profile-'));
   try {
     runTls(['init', '127.0.0.1', directory]);
     const ca = await readFile(join(directory, 'ca/ca.crt'));
     const first = await readFile(join(directory, 'live/server.crt'));
-    assert.deepEqual(certificateKeySummary(ca), { isCA: true, namedCurve: 'secp384r1', p256CA: false });
-    assert.deepEqual(certificateKeySummary(first), { isCA: false, namedCurve: 'secp384r1', p256CA: false });
+    assert.deepEqual(certificateKeySummary(ca), { isCA: true, algorithm:'ml-dsa-65', namedCurve: null, p256CA: false });
+    assert.deepEqual(certificateKeySummary(first), { isCA: false, algorithm:'ml-dsa-65', namedCurve: null, p256CA: false });
     runTls(['renew', '127.0.0.1', directory]);
     assert.deepEqual(await readFile(join(directory, 'ca/ca.crt')), ca);
     assert.notDeepEqual(await readFile(join(directory, 'live/server.crt')), first);
     assert.deepEqual(await readFile(join(directory, 'previous/server.crt')), first);
-    const receipt = { checkedAt: new Date().toISOString(), checks: ['fresh P-384 CA and leaf', 'validated scripted issuance', 'renewal preserves CA bytes and previous leaf'],
+    const classical = join(directory,'explicit-classical');
+    runTls(['init','127.0.0.1',classical,'--classical-certificates']);
+    const classicalCa = await readFile(join(classical,'ca/ca.crt'));
+    assert.equal(certificateKeySummary(classicalCa).namedCurve,'secp384r1');
+    assert.throws(()=>runTls(['renew','127.0.0.1',classical]),/separate ML-DSA CA/);
+    assert.deepEqual(await readFile(join(classical,'ca/ca.crt')),classicalCa);
+    const receipt = { checkedAt: new Date().toISOString(), checks: ['fresh ML-DSA-65 CA and leaf', 'validated scripted issuance', 'renewal preserves CA bytes and previous leaf','classical profile requires explicit flag; strict renewal rejects classical CA without replacement'],
       caFingerprint: createHash('sha256').update(ca).digest('hex'), productionKeys: false };
     const { writeFile } = await import('node:fs/promises');
     await writeFile(new URL('../docs/security/pqc-certificate-profile-verification.json', import.meta.url), JSON.stringify(receipt, null, 2) + '\n');

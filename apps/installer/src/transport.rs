@@ -88,6 +88,19 @@ pub fn client() -> Result<Client> {
         .build()?)
 }
 
+pub(crate) fn private_client_builder(ca: &[u8]) -> Result<reqwest::blocking::ClientBuilder> {
+    #[cfg(feature = "classical-tls")]
+    {
+        Ok(native_client_builder()?
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(reqwest::Certificate::from_pem(ca)?))
+    }
+    #[cfg(not(feature = "classical-tls"))]
+    {
+        Ok(vaults_transport::pq_identity_http_builder(ca)?)
+    }
+}
+
 pub(crate) fn native_client_builder() -> Result<reqwest::blocking::ClientBuilder> {
     #[cfg(feature = "classical-tls")]
     {
@@ -170,11 +183,9 @@ mod tests {
         let profile = std::path::PathBuf::from(std::env::var_os("PQC_FIXTURE_PROFILE").unwrap());
         let port: u16 = std::env::var("PQC_FIXTURE_PORT").unwrap().parse().unwrap();
         let ca = std::fs::read(profile.join("installation-ca.pem")).unwrap();
-        let client = super::native_client_builder()
+        let client = super::private_client_builder(&ca)
             .unwrap()
             .https_only(true)
-            .tls_built_in_root_certs(false)
-            .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
             .no_proxy()
             .build()
             .unwrap();

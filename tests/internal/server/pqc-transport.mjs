@@ -12,6 +12,8 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const classicalOnly = process.argv.includes('--classical-server');
 const nativeCompatibility = process.argv.includes('--native-compatibility');
+const classicalCertificate = process.argv.includes('--classical-certificate') || process.argv.includes('--firefox') || process.argv.includes('--edge') || nativeCompatibility;
+const expectNativeReject = !nativeCompatibility && (classicalOnly || classicalCertificate);
 const dir = await mkdtemp(join(tmpdir(), '127vaults-pqc-'));
 const file = name => join(dir, name);
 const db = 'pqc-' + randomBytes(12).toString('hex');
@@ -23,7 +25,7 @@ try {
     token: randomBytes(32), checkpoint: randomBytes(32) })) {
     await writeFile(file(name), bytes, {mode:0o600});
   }
-  const ec = ['-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes'];
+  const ec = classicalCertificate ? ['-newkey','ec','-pkeyopt','ec_paramgen_curve:P-384','-nodes'] : ['-newkey','ML-DSA-65','-nodes'];
   await ssl(['req','-x509',...ec,'-subj','/CN=Fixture CA','-days','1','-addext','basicConstraints=critical,CA:TRUE','-keyout','ca.key','-out','installation-ca.pem']);
   await ssl(['req','-new',...ec,'-subj','/CN=loopback','-keyout','leaf.key','-out','leaf.csr']);
   await writeFile(file('extensions'),'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n');
@@ -139,17 +141,17 @@ try {
     groups = [];
   }
   const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli',...(nativeCompatibility ? ['--features','classical-tls'] : []),'--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
-    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:classicalOnly?'1':'0'},windowsHide:true});
-  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],classicalOnly && !nativeCompatibility ? [] : [classicalOnly ? 29 : 4588]);
-  console.log(classicalOnly && !nativeCompatibility ? 'Default native CLI rejects classical-only TLS.' : `Native CLI trusted client: protected route 401, selected group ID ${groups[0]}`);
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
+  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(expectNativeReject ? 'Default native CLI rejects classical-only TLS.' : `Native CLI trusted client: protected route 401, selected group ID ${groups[0]}`);
   groups = [];
   const installer = await run('cargo', ['test','--locked','--offline','-p','vaults-installer',
     ...(nativeCompatibility ? ['--features','classical-tls'] : []),'--bin','127vaults-install',
     'transport::tests::disposable_installer_pq_tls','--','--exact','--ignored'],
-    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:classicalOnly?'1':'0'},windowsHide:true});
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
   assert.match(installer.stdout,/1 passed/); await delay(100);
-  assert.deepEqual([...new Set(groups)],classicalOnly && !nativeCompatibility ? [] : [classicalOnly ? 29 : 4588]);
-  console.log(classicalOnly && !nativeCompatibility ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
+  assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(expectNativeReject ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
 } finally {
   if (child && child.exitCode === null) {
     const exit = new Promise(done => child.once('exit',done)); child.kill(); await exit;

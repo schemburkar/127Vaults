@@ -263,3 +263,21 @@ Renewal displays certificate expiry, retains the existing CA, checks its hash af
 For updates, run the wizard from a fresh verified bundle. It checks the original schema and backup locations and displays downtime before invoking the established backed-up upgrade workflow. Retain the old bundle until an existing client has logged in and synced. Reconfigure any daily backup task to the new bundle path before retiring the old one; schedules are never redirected silently.
 
 Recovery runs only from a fresh bundle into a new private identity directory and database project. Supply matching encrypted database and identity backups, their key and the original installation UUID. The wizard rehearses the database, restores the matching CA/signing identity, and delegates to the existing empty-database and installation-ID guards before starting. Stop the old server first; do not run the same identity concurrently. Keep the original host intact until a trusted client verifies a login, read and sync. Preserve the original private address/hostname; Tailscale address changes and other network migrations still need their separate reviewed network procedure.
+
+### Private PQ certificate authentication
+
+Fresh `server.mjs tls init` provisioning now creates an ML-DSA-65 CA and leaf.
+The native CLI/Desktop and installer private-server probe require ML-DSA-65
+certificate-chain and TLS handshake signatures, TLS 1.3, X25519MLKEM768 and
+256-bit cipher suites. Verify the CA fingerprint through a trusted operator
+channel before importing the connection. Public WebPKI/Cloud endpoints have
+a separate provider-controlled certificate boundary.
+
+Browsers without PQ certificate signature support cannot use this endpoint,
+even if its CA is imported. The default installer therefore does not offer
+browser/OS trust changes. Retained classical provisioning requires the explicit
+operator option `--classical-certificates`; compatible native clients additionally
+require the default-off `classical-tls` Cargo feature. These are compatibility
+choices, not PQ authentication. Existing classical CAs are never replaced by
+renewal; the standard renewal refuses them and the explicit compatibility option
+is required to renew them. No live trust or identity migration is automatic.

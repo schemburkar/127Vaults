@@ -10,7 +10,7 @@ export function certificateKeySummary(pem) {
   if (size < 1 || size > 131072) throw Error('Invalid certificate size.');
   const certificate = new X509Certificate(pem);
   const namedCurve = certificate.publicKey.asymmetricKeyDetails?.namedCurve ?? null;
-  return { isCA: certificate.ca, namedCurve, p256CA: certificate.ca && namedCurve === 'prime256v1' };
+  return { isCA: certificate.ca, algorithm: certificate.publicKey.asymmetricKeyType, namedCurve, p256CA: certificate.ca && namedCurve === 'prime256v1' };
 }
 const { validServerHostname } = await import(existsSync(new URL('../apps/server/src/hostname.mjs', import.meta.url))
   ? '../apps/server/src/hostname.mjs' : './hostname.mjs');
@@ -32,9 +32,14 @@ const targetArg = argv[2];
 if (!['init', 'renew'].includes(action) || !targetArg) {
   throw new Error('Usage: node server.mjs tls init|renew localhost|<literal-ip> <absolute-private-directory>');
 }
+if (argv.slice(3).some(flag => !['--local-admin','--pq-auth','--classical-certificates'].includes(flag))) throw Error('Unknown certificate option');
 const target = resolve(targetArg);
+if (argv.includes('--pq-auth') && argv.includes('--classical-certificates')) throw Error('Conflicting certificate policies');
+let pqAuthentication = !argv.includes('--classical-certificates');
 if (action === 'renew') {
   const existingCa = certificateKeySummary(readFileSync(resolve(target, 'ca/ca.crt')));
+  if (pqAuthentication && existingCa.algorithm !== 'ml-dsa-65') throw Error('PQ certificate authentication requires a separate ML-DSA CA; renewal never replaces the existing CA');
+  pqAuthentication = existingCa.algorithm === 'ml-dsa-65';
   if (existingCa.p256CA) console.warn('Existing P-256 CA: leaf renewal preserves this trust anchor. Plan a separate CA migration; this operation does not replace client trust.');
 }
 const current = resolve(target, 'live/server.crt');
@@ -57,9 +62,17 @@ if (process.platform === 'win32' && action === 'init') {
 const script = String.raw`
 umask 077
 mkdir -p /tls/ca /tls/live /tls/pending
+make_request() {
+  if [ "$PQ_AUTH" = 1 ]; then
+    openssl req "$@" -newkey ML-DSA-65 -nodes
+  else
+    openssl req "$@" -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes
+  fi
+}
+if [ "$PQ_AUTH" = 1 ]; then CERTIFICATE_DIGEST=default; else CERTIFICATE_DIGEST=sha384; fi
 if [ "$ACTION" = init ]; then
   test ! -e /tls/ca/ca.key || { echo 'CA already exists' >&2; exit 1; }
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes -days 1825 \
+  make_request -x509 -days 1825 \
     -subj /CN=127Vaults-local-CA -addext basicConstraints=critical,CA:true,pathlen:0 \
     -addext keyUsage=critical,keyCertSign,cRLSign -keyout /tls/ca/ca.key -out /tls/ca/ca.crt
   : > /tls/ca/index.txt
@@ -69,7 +82,7 @@ else
 fi
 openssl x509 -in /tls/ca/ca.crt -checkend 7776300 -noout
 rm -rf /tls/pending/*
-openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -sha384 \
+make_request -new \
   -subj /CN=127Vaults-local-server -keyout /tls/pending/server.key -out /tls/pending/server.csr
 openssl rand -hex 16 > /tls/ca/serial
 cat > /tls/pending/ca.cnf <<EOF
@@ -81,7 +94,7 @@ new_certs_dir=/tls/ca/newcerts
 serial=/tls/ca/serial
 certificate=/tls/ca/ca.crt
 private_key=/tls/ca/ca.key
-default_md=sha384
+default_md=$CERTIFICATE_DIGEST
 policy=allow_cn
 unique_subject=no
 [allow_cn]
@@ -120,7 +133,7 @@ const engine = process.env.VAULTS_ENGINE ?? 'podman';
 if (!['podman', 'docker'].includes(engine)) throw new Error('VAULTS_ENGINE must be podman or docker.');
 const run = spawnSync(engine, ['run', '--rm', '--network=none', '--read-only', '--cap-drop=all', '--cap-add=CHOWN', '--cap-add=FOWNER', '--cap-add=DAC_OVERRIDE',
   '--security-opt=no-new-privileges', '--tmpfs', '/tmp:rw,noexec,nosuid,size=4m',
-  '-e', `ACTION=${action}`, '-e', `SAN=${san}`, '-e', `HOST_WINDOWS=${process.platform === 'win32' ? '1' : '0'}`, '-v', `${realpathSync(target)}:/tls:Z`,
+  '-e', `PQ_AUTH=${pqAuthentication ? '1' : '0'}`, '-e', `ACTION=${action}`, '-e', `SAN=${san}`, '-e', `HOST_WINDOWS=${process.platform === 'win32' ? '1' : '0'}`, '-v', `${realpathSync(target)}:/tls:Z`,
   '--entrypoint', 'sh', IMAGE, '-ceu', script],
   { stdio: 'inherit', windowsHide: true });
 if (process.platform === 'win32') {
@@ -132,5 +145,6 @@ if (run.error || run.status !== 0) throw new Error('Certificate operation failed
 console.log(`Public CA: ${resolve(target, 'ca', 'ca.crt')}`);
 console.log(`Certificate key policy: ${JSON.stringify(certificateKeySummary(readFileSync(resolve(target, 'ca/ca.crt'))))}`);
 console.log(`CA file SHA-256 (desktop/CLI): ${createHash('sha256').update(readFileSync(resolve(target, 'ca', 'ca.crt'))).digest('hex')}`);
+if (pqAuthentication) console.log('ML-DSA-65 certificate authentication: use the native CLI/Desktop. Browsers without PQ certificate signatures are unsupported on this endpoint.');
 console.log('Install that CA explicitly only after verifying its displayed SHA-256 fingerprint. Never distribute ca.key.');
 }

@@ -736,3 +736,44 @@ This closes issuer provisioning/default-policy gaps. Fully PQ password PAKE,
 browser HTTPS certificate authentication and third-party authenticators still
 depend on upstream capabilities described above. These changes do not make
 those remaining boundaries post-quantum.
+
+### Native certificate-authentication blocker resolved
+
+The pinned Rustls/AWS-LC/WebPKI dependencies already implement ML-DSA-65
+certificate and TLS CertificateVerify verification. Private-server CLI/Desktop
+connections now use a per-client provider restricted to that algorithm for both
+certificate chains and handshake signatures. They trust only the explicitly
+supplied installation CA, retain hostname/expiry checks, require TLS 1.3 with
+X25519MLKEM768 and 256-bit cipher suites, and cannot be weakened by a process-wide
+provider. CA bundles are bounded before PEM parsing and capped at eight roots.
+The installer uses the same path for its private-server certificate probe.
+Public Cloud/download/prerequisite endpoints retain their separately documented
+provider-controlled WebPKI boundary; they are not covered by the private CA.
+
+New scripted CA/leaf issuance defaults to ML-DSA-65. Renewal preserves the PQ CA
+and previous leaf. P-384 generation remains behind `--classical-certificates`;
+renewing an existing classical CA without that explicit option fails before
+changing it. The default native build rejects classical private identities;
+`classical-tls` is the retained, default-off compatibility build. Browser trust
+import instructions are not offered in the default installer, because importing
+a CA cannot provide a missing browser algorithm. Existing live keys are untouched.
+
+The native identity fixture accepts a real ML-DSA CA/leaf TLS server and rejects
+a classical CA with a PQ leaf, a PQ CA with a classical leaf, and an entirely
+classical chain. The actual Vault/PostgreSQL fixture also exercises the CLI and
+installer against ML-DSA certificates. The existing disposable issuance test
+now covers PQ defaults, renewal, and explicit classical compatibility.
+
+Rechecked upstream sources on December 4, 2026: `opaque-ke` stable still uses
+a classical OPRF; its prerelease hybrid exchange is not a fully PQ PAKE.
+The November 2026 PQ-PAKE Internet-Draft remains protocol-development work, not
+a reviewed drop-in replacement for the deployed password protocol. Public
+browser certificate signatures and Cloudflare Access signatures remain
+provider-controlled. No new cryptographic protocol was invented to conceal
+these limits. First-contact peer trust also retains its documented initial
+identity boundary. This native fix does not establish full PQ coverage.
+
+- https://docs.rs/rustls/latest/src/rustls/crypto/aws_lc_rs/mod.rs.html
+- https://github.com/meta/opaque-ke/blob/main/CHANGELOG.md
+- https://datatracker.ietf.org/doc/html/draft-vos-cfrg-pqpake-04
+- https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/

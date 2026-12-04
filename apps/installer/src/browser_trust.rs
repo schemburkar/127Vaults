@@ -61,6 +61,13 @@ pub fn guide(
     expected: &str,
     interactive: bool,
 ) -> Result<()> {
+    if !cfg!(feature = "classical-tls") {
+        cliclack::note(
+            "PQ certificate authentication",
+            "The default private endpoint requires ML-DSA-65 certificates. Use native Desktop/CLI. Browsers without PQ certificate signature support are unsupported on this endpoint; adding its CA to a browser cannot supply the missing algorithm. Browser/OS trust was not changed.",
+        )?;
+        return Ok(());
+    }
     cliclack::note(
         "Browser HTTPS trust",
         format!(
@@ -97,11 +104,8 @@ pub fn guide(
     if crate::transport::file_hash(ca)? != expected {
         return Err("Public CA changed; browser trust was not modified".into());
     }
-    let certificate = reqwest::Certificate::from_pem(&fs::read(ca)?)?;
-    let client = crate::transport::native_client_builder()?
+    let client = crate::transport::private_client_builder(&fs::read(ca)?)?
         .https_only(true)
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(certificate)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(5))
@@ -132,6 +136,15 @@ pub fn guide(
 #[cfg(test)]
 mod export_tests {
     use super::*;
+    #[cfg(not(feature = "classical-tls"))]
+    #[test]
+    fn default_guide_never_opens_ca_files_or_offers_os_trust() {
+        let nonexistent =
+            std::env::temp_dir().join(format!("127v-unused-ca-{}", uuid::Uuid::new_v4()));
+        // An interactive call must return without a prompt, subprocess or file access.
+        guide(&nonexistent, &nonexistent, "https://127.0.0.1", "", true).unwrap();
+        assert!(!nonexistent.exists());
+    }
     #[test]
     fn exports_only_the_verified_public_certificate_and_is_safe_to_repeat() {
         let root = std::env::temp_dir().join(format!("127v-ca-export-{}", uuid::Uuid::new_v4()));
