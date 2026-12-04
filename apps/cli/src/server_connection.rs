@@ -4,6 +4,23 @@ use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 use url::Url;
 
+pub(crate) fn verify_server_identity(bytes: &[u8], expected: &str) -> Result<(), String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Identity {
+        protocol_version: u32,
+        installation_id: uuid::Uuid,
+    }
+    if bytes.len() > 4096 {
+        return Err("Server identity response too large".into());
+    }
+    let value: Identity = serde_json::from_slice(bytes).map_err(|_| "Invalid server identity")?;
+    if value.protocol_version != 1 || value.installation_id.to_string() != expected {
+        return Err("Server installation identity mismatch; trust was not saved".into());
+    }
+    Ok(())
+}
+
 /// Read first-owner availability using the saved, pinned HTTPS trust only.
 ///
 /// # Errors
@@ -196,5 +213,28 @@ mod tests {
                 .is_err()
         );
         assert!(!config.exists());
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    #[test]
+    fn identity_is_bounded_exact_and_matches_the_operator_pin() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let bytes =
+            serde_json::to_vec(&serde_json::json!({"protocolVersion":1,"installationId":id}))
+                .unwrap();
+        assert!(super::verify_server_identity(&bytes, &id).is_ok());
+        assert!(super::verify_server_identity(&bytes, &uuid::Uuid::new_v4().to_string()).is_err());
+        for bytes in [
+            vec![b'x'; 4097],
+            b"{}".to_vec(),
+            serde_json::to_vec(
+                &serde_json::json!({"protocolVersion":1,"installationId":id,"extra":true}),
+            )
+            .unwrap(),
+        ] {
+            assert!(super::verify_server_identity(&bytes, &id).is_err());
+        }
     }
 }

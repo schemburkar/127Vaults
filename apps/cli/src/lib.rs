@@ -897,6 +897,21 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     if response.status() != reqwest::StatusCode::OK {
         return Err("pinned HTTPS endpoint did not pass its liveness check".to_owned());
     }
+    let identity = Url::parse(&args.url)
+        .and_then(|url| url.join("api/v1/server-identity"))
+        .map_err(|_| "invalid endpoint".to_owned())?;
+    let response = client
+        .get(identity)
+        .send()
+        .map_err(|_| "pinned server identity is unavailable".to_owned())?
+        .error_for_status()
+        .map_err(|_| "pinned server identity was rejected".to_owned())?;
+    let mut bytes = Vec::new();
+    response
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "could not read server identity")?;
+    server_connection::verify_server_identity(&bytes, &args.server_id)?;
     fs::create_dir_all(&args.config_dir)
         .map_err(|_| "could not create trust profile directory".to_owned())?;
     let profile = trust_profile(args, &ca)?;
@@ -2687,6 +2702,30 @@ mod tests {
             );
             return;
         }
+        let identity: serde_json::Value = client
+            .get(format!("https://127.0.0.1:{port}/api/v1/server-identity"))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        let imported = profile.join("first-trust");
+        let mut args = super::TrustArgs {
+            url: format!("https://127.0.0.1:{port}"),
+            ca: profile.join("installation-ca.pem"),
+            server_id: uuid::Uuid::new_v4().to_string(),
+            tailscale_name: None,
+            tailscale_ip: false,
+            config_dir: imported.clone(),
+        };
+        assert!(
+            super::establish_trust(&args)
+                .unwrap_err()
+                .contains("identity mismatch")
+        );
+        assert!(!imported.join("trust.conf").exists());
+        args.server_id = identity["installationId"].as_str().unwrap().to_owned();
+        super::establish_trust(&args).unwrap();
+        assert!(imported.join("trust.conf").exists());
         let response = client
             .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
             .send()

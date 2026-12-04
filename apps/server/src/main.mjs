@@ -221,6 +221,7 @@ const server = createServer(tls, containRequestErrors(async (req, res) => {
   }
   for (const handle of afterAssets) if (await handle(req, res)) return;
   if (req.method !== 'GET') { reply(405, { error: 'method_not_allowed' }); return; }
+  if (req.url === '/api/v1/server-identity') { reply(200, { protocolVersion: 1, installationId: installation }); return; }
   if (req.url === '/health/live') { reply(200, { status: 'ok' }); return; }
   if (req.url !== '/health/ready') { reply(404, { error: 'not_found' }); return; }
   const supplied = Buffer.from(req.headers.authorization ?? '');
