@@ -1,3 +1,4 @@
+import {protectFixtureSession} from './fixtures/pqc-device.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
@@ -32,9 +33,11 @@ async function fixture(t) {
     const message = messages.filter(v => v.to === email.trim().toLowerCase()).at(-1);
     return { ...result, code: message?.text.match(/code is (\d{6})/)?.[1] };
   };
-  const complete = async challenge => post('customer', '/api/customer/complete', { challengeId: challenge.challengeId, code: challenge.code });
+  const devices=new Map();
+  const protect=response=>protectFixtureSession(local,response,devices);
+  const complete = async challenge => protect(await post('customer', '/api/customer/complete', { challengeId: challenge.challengeId, code: challenge.code }));
   const restart = async () => { await local.close(); local = await createLocalSites({ directory }); return local; };
-  return { local, directory, post, get, submit, approve, start, complete, restart };
+  return { local, directory, post, get, submit, approve, start, complete, restart, protect };
 }
 test('customer email sign-in lists only owned requests, recovers expired invitations, and leaves licensing unchanged', async t => {
   const f = await fixture(t), id = await f.submit('owner@example.com'), other = await f.submit('other@example.com');
@@ -142,7 +145,7 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
   }
   async function login(key, bad = false) {
     const start = await begin('/login/options', {}, '');
-    return post('/login/verify', { challengeId: start.challengeId, credential: assertion(key, start.options, bad) }, start.cookie);
+    return f.protect(await post('/login/verify', { challengeId: start.challengeId, credential: assertion(key, start.options, bad) }, start.cookie));
   }
   const first = await register('Laptop');
   const second = await register('Phone');
@@ -176,11 +179,12 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
   assert.equal((await login(second)).status, 200);
   list = await (await f.get('/api/customer/passkeys', session)).json();
   assert.deepEqual(list.passkeys.map(key => key.name), ['Phone']);
-  const stale = JSON.stringify({ kind: 'email', email: 'owner@example.com', authenticatedAt: Date.now() - 11 * 60000 });
   const sessionToken = session.split('=')[1];
   const sessionID = createHash('sha256').update(origin + '\0' + sessionToken).digest('hex');
   const portalKey = await encryptionKey((await readFile(join(f.directory, 'intake-key'), 'utf8')).trim(), 'customer-portal');
+  const oldPrincipal=await f.local.database.prepare('SELECT principal FROM customer_sessions WHERE id = ?').bind(sessionID).first();
+  const stale={...await unseal(oldPrincipal.principal,portalKey,'customer-session:'+sessionID),authenticatedAt:Date.now()-11*60000};
   await f.local.database.prepare('UPDATE customer_sessions SET principal = ? WHERE id = ?')
-    .bind(await seal(JSON.parse(stale), portalKey, 'customer-session:' + sessionID), sessionID).run();
+    .bind(await seal(stale, portalKey, 'customer-session:' + sessionID), sessionID).run();
   assert.equal((await post('/register/options', { name: 'Late' })).status, 403);
 });

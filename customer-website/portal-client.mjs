@@ -1,4 +1,7 @@
 export async function portalApi(path, value) {
+  if(path==='me'){
+    const {ensureSitePqc}=await import('./site-pqc-client.mjs');await ensureSitePqc('manage');
+  }
   const response = await fetch(`/api/customer/${path}`, { method: value === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: value === undefined ? {} : { 'Content-Type': 'application/json' }, ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
   if (!response.ok) {

@@ -10,12 +10,15 @@ export const publicAssets = ['index.html', 'product.html', 'security.html', 'sec
   'pricing.html', 'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', 'setup-guide.html',
   'terms.html', 'privacy.html', 'refunds.html', 'support.html',
   'tour.mjs', 'access.mjs', 'downloads.mjs', 'cloud-pricing.mjs', 'setup-guide.mjs', 'releases.json', ...sharedAssets];
-export const adminAssets = ['access-admin.html', 'access-admin.mjs', 'access-desk.mjs', 'request-data.mjs', 'invitation-status.mjs', 'billing-actions.mjs', 'workspace-ui.mjs', 'request-drawer.mjs', 'billing-admin.mjs', 'admin-shell.mjs', 'admin.css', 'subscriptions.html', 'coupons.html', 'licenses.html', 'licenses.mjs', 'releases.html', 'releases.mjs', 'customer-mail.html', 'customer-mail.mjs', 'cloud-tenants.html', 'cloud-tenants.mjs', 'trial.css', ...sharedAssets];
-export const customerAssets = ['join.html', 'join.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'trial.html', 'trial.mjs', 'billing.html', 'billing.mjs', 'trial.css', 'setup-guide.html', 'setup-guide.mjs', ...sharedAssets];
+export const pqcAssets = ['site-pqc-client.mjs','vaults_browser_fixture.js','vaults_browser_fixture_bg.wasm'];
+export const adminAssets = [...pqcAssets,'access-admin.html', 'access-admin.mjs', 'access-desk.mjs', 'request-data.mjs', 'invitation-status.mjs', 'billing-actions.mjs', 'workspace-ui.mjs', 'request-drawer.mjs', 'billing-admin.mjs', 'admin-shell.mjs', 'admin.css', 'subscriptions.html', 'coupons.html', 'licenses.html', 'licenses.mjs', 'releases.html', 'releases.mjs', 'customer-mail.html', 'customer-mail.mjs', 'cloud-tenants.html', 'cloud-tenants.mjs', 'trial.css', ...sharedAssets];
+export const customerAssets = [...pqcAssets,'join.html', 'join.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'trial.html', 'trial.mjs', 'billing.html', 'billing.mjs', 'trial.css', 'setup-guide.html', 'setup-guide.mjs', ...sharedAssets];
 export const siteAssets = { public: publicAssets, admin: adminAssets, customer: customerAssets };
 const common = new Set([...sharedAssets, 'trial.css', 'setup-guide.html', 'setup-guide.mjs']);
 export function assetDirectory(surface, name) {
   if (!siteAssets[surface]?.includes(name)) throw Error('Asset does not belong to this site');
+  if(name==='site-pqc-client.mjs')return join(repository,'packages/browser-auth');
+  if(pqcAssets.includes(name))return join(repository,'apps/web/wasm');
   return join(repository, common.has(name) || surface === 'public' ? 'public-website' : `${surface === 'customer' ? 'customer' : 'admin'}-website`);
 }
 // Compatibility source lookup only. Existing Cloudflare publication stays combined until its separate deployment migration.
@@ -90,6 +93,6 @@ export async function stageSite(surface, directory, { publicOrigin, personalBuyU
         (all, prefix, path, quote) => sources.has(path.replace(/^\//, '')) ? `${prefix}${path}?v=${version}${quote}` : all) : data;
     await writeFile(join(directory, name), content, { flag: 'wx' });
   }
-  await writeFile(join(directory, '_headers'), `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Frame-Options: DENY\n  Cache-Control: no-store\n  Content-Security-Policy: default-src 'self'; script-src 'self'${surface === 'public' ? ' https://challenges.cloudflare.com' : ''}; frame-src${surface === 'public' ? ' https://challenges.cloudflare.com' : " 'none'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'\n${surface === 'public' ? '' : '  X-Robots-Tag: noindex, nofollow\n'}`);
+  await writeFile(join(directory, '_headers'), `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Frame-Options: DENY\n  Cache-Control: no-store\n  Content-Security-Policy: default-src 'self'; script-src 'self'${surface === 'public' ? '' : " 'wasm-unsafe-eval'"}${surface === 'public' ? ' https://challenges.cloudflare.com' : ''}; frame-src${surface === 'public' ? ' https://challenges.cloudflare.com' : " 'none'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'\n${surface === 'public' ? '' : '  X-Robots-Tag: noindex, nofollow\n'}`);
   return { surface, directory, version, files: [...sources.keys()] };
 }

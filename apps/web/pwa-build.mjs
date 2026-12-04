@@ -8,6 +8,7 @@ export const PWA_FILES = [
   ['app/pwa-replica.mjs', 'src/pwa-replica.mjs'],
   ['app/browser-enrollment.mjs', 'src/browser-enrollment.mjs'],
   ['app/pqc-device.mjs', 'src/pqc-device.mjs'],
+  ['app/pqc-trust.mjs', 'src/pqc-trust.mjs'],
   ['app/vault-lifecycle.mjs', 'src/vault-lifecycle.mjs'],
   ['app/signed-sync.mjs', 'src/signed-sync.mjs'],
   ['app/private-vault-client.mjs', 'src/private-vault-client.mjs'],

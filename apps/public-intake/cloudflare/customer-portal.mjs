@@ -1,3 +1,4 @@
+import {sitePqcState,handleSitePqc} from './site-pqc.mjs';
 import { encryptionKey, hash, equal, token, seal, unseal, limitIdentity } from './crypto.mjs';
 import { rawBody, reject, paidPersonalAccess, personalBuyerAllowed, convertibleInstallation, billingConfig, customerRecheckStatus } from './dodo.mjs';
 import { personalTrialId } from './personal-trial.mjs';
@@ -5,7 +6,6 @@ import { personalTrialAccess } from './client-downloads.mjs';
 import { createCloudflareTrialMailer } from '../src/cloudflare-email.mjs';
 import { productionRecipient } from '../src/resend-email.mjs';
 import { resendCustomerEmailEnabled, sendCustomerEmail } from './customer-email.mjs';
-import { handlePasskeys } from './customer-passkeys.mjs';
 import { issueClientLink } from './client-downloads.mjs';
 
 const cookieName = '__Host-127v-portal', lifetime = 12 * 3600000;
@@ -40,7 +40,7 @@ async function cloudCustomerTenants(env, email) {
     return { tenants: [], unavailable: true };
   }
 }
-export async function customerPrincipal(request, env, store, now) {
+export async function customerPrincipal(request, env, store, now, {allowPending=false}={}) {
   if (env.CUSTOMER_PORTAL_ENABLED !== '1') return null;
   const value = (request.headers.get('cookie') ?? '').split(';').map(v => v.trim()).find(v => v.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
   if (!/^[A-Za-z0-9_-]{43}$/.test(value ?? '')) return null;
@@ -55,6 +55,10 @@ export async function customerPrincipal(request, env, store, now) {
     if (!principal.installerHash || !row?.trial || row.trial.portalInstallerUntil <= now
       || row.trial.portalInstallerParent !== row.trial.tokenHash
       || !await equal(principal.installerHash, row.trial.portalInstallerHash)) return null;
+  }
+  if(!allowPending&&principal.kind==='email'){
+    const state=await sitePqcState(env,store,'manage',new URL(request.url).origin,principal,await portalKey(env));
+    if(state.required&&!state.authenticated)return null;
   }
   return { ...principal, sessionExpiresAt: row.expires_at };
 }
@@ -102,7 +106,14 @@ export async function handleCustomerPortal(request, env, store, now) {
   if (!['GET', 'POST'].includes(request.method)) reject(405, 'method_not_allowed');
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
   if (!await store.allow('portal-ip', ip, 120, 3600000)) reject(429, 'rate_limited');
+  if(path.startsWith('/api/customer/pqc')){
+    const principal=await customerPrincipal(request,env,store,now,{allowPending:true});
+    return handleSitePqc(request,env,store,now,{realm:'manage',origin:new URL(request.url).origin,principal,key:await portalKey(env),
+      sessionToken:(request.headers.get('cookie')||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(cookieName+'='))?.slice(cookieName.length+1),
+      createSession:value=>createSession(request,env,store,value,now,Math.min(principal.sessionExpiresAt,now+lifetime)),json});
+  }
   if (path.startsWith('/api/customer/passkeys')) {
+    const {handlePasskeys}=await import('./customer-passkeys.mjs');
     return handlePasskeys(request, env, store, now, await customerPrincipal(request, env, store, now), await portalKey(env),
       principal => createSession(request, env, store, principal, now), json);
   }
@@ -167,7 +178,7 @@ export async function handleCustomerPortal(request, env, store, now) {
       { kind: 'invitation', requestId: row.id, invitationHash: row.trial.tokenHash, installationOnly: installer,
         ...(installer ? { installerHash: row.trial.portalInstallerHash } : {}) }, now, Math.min(now + lifetime, installer ? row.trial.portalInstallerUntil : Date.parse(row.trial.linkExpiresAt))) });
   }
-  const principal = await customerPrincipal(request, env, store, now);
+  const principal = await customerPrincipal(request, env, store, now, {allowPending:path==='/api/customer/logout'});
   if (!principal) reject(401, 'access_required');
   if (path === '/api/customer/client-link' && request.method === 'POST') {
     const input=await body(request,['requestId','revoke']);
@@ -262,6 +273,7 @@ export async function manualCustomerMail(env, store, now) {
 export async function pruneCustomerPortal(store, now, manual = false) {
   await store.db.batch([store.db.prepare('DELETE FROM customer_challenges WHERE expires_at <= ?').bind(now),
     store.db.prepare('DELETE FROM customer_passkey_challenges WHERE expires_at <= ?').bind(now),
+    store.db.prepare('DELETE FROM site_pqc_challenges WHERE expires_at <= ?').bind(now),
     store.db.prepare('DELETE FROM customer_sessions WHERE expires_at <= ?').bind(now)]);
   if (manual) await store.db.prepare('DELETE FROM customer_manual_mail WHERE expires_at <= ? OR id NOT IN (SELECT id FROM customer_challenges)').bind(now).run();
 }

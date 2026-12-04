@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createSignedOperation, createSignedCheckpoint, verifySignedOperation, verifyCheckpoint, checkpointHash, nextOperationHead, GENESIS_HASH } from '../../../packages/sync/src/index.mjs';
-import { serverPqcKey, pqcPublicKey, verifyPqcSignature } from '../../../packages/sync/src/pqc.mjs';
+import { serverPqcKey, pqcPublicKey, verifyPqcSignature, signPqcSignature } from '../../../packages/sync/src/pqc.mjs';
 import { verifySyncHistory, verifyCheckpoints } from '../../web/src/signed-sync.mjs';
 
 test('hybrid sync and checkpoints interoperate with Rust/WASM and reject key, purpose and downgrade attacks',async()=>{
@@ -18,7 +18,10 @@ test('hybrid sync and checkpoints interoperate with Rust/WASM and reject key, pu
   assert.throws(()=>verifySignedOperation(legacy,expected),/pq_signature_required/);
   const wasm=createRequire(import.meta.url)('../wasm-auth/vaults_browser_fixture.cjs'),core=new wasm.ExperimentalEcf1Core();
   const verifyPq=(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true};
-  const history={cursor:1,hasMore:false,devicePublicKeys:{[deviceId]:publicKey},operations:[{cursor:1,operation}]};
+  const binding={protocolVersion:1,purpose:'device-pqc-enrollment',tenantId,accountId:randomUUID(),deviceId,credentialEpoch:1,generation:1,currentPublicKey:null,publicKey:operation.pqPublicKey,challengeId:randomBytes(32).toString('base64url'),expiresAt:new Date().toISOString()};
+  const message=Buffer.from(JSON.stringify(binding,Object.keys(binding).sort()));
+  const certificate={binding,signature:sign(null,message,ed.privateKey).toString('base64url'),pqSignature:signPqcSignature(pq.privateKey,8,message).toString('base64url')};
+  const history={devicePqcCertificates:{[deviceId]:[{generation:1,publicKey:operation.pqPublicKey,certificate}]},cursor:1,hasMore:false,devicePublicKeys:{[deviceId]:publicKey},operations:[{cursor:1,operation}]};
   try{
     await verifySyncHistory(history,{tenantId,vaultId,verifyPq});
     await assert.rejects(verifySyncHistory(history,{tenantId,vaultId,verifyPq,knownPqKeys:{[`${deviceId}:1`]:pqcPublicKey(generateKeyPairSync('ml-dsa-65').privateKey).toString('base64url')}}));

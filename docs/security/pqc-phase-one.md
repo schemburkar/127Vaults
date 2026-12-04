@@ -339,3 +339,156 @@ interop 101 passed; launcher/publication regressions 120 passed. Affected Rust
 Clippy targets, production web build, syntax and whitespace checks passed.
 Detailed logs remain in `.tools/verification/pqc-continuation/`; the source-bound
 PostgreSQL receipt is committed as `server-hardening-verification.json`.
+
+### Manage/Admin device proofs and peer certificate verification
+
+Manage and Cloud Admin now use the same bounded ML-DSA-65 ceremony verifier.
+Their primary authentication remains in place: email/passkey for Manage;
+Access MFA plus the independent operator credential for Cloud Admin. A protected
+primary session alone cannot access the account or forward a Cloud command.
+A fresh one-use challenge binds the origin, realm, account, browser challenge
+cookie, primary session, device key ID/public key, operation and expiry. Login
+uses the existing public protocol purpose 1, enrollment/recovery purpose 8;
+the signed binding explicitly separates Manage, Admin and each operation.
+Verification uses maintained platform Web Crypto ML-DSA with the exact same
+framing as the Rust core. Unknown algorithms or failed native verification do
+not fall back to classical verification.
+
+Browser signing uses the existing reviewed ECF1 core. A fresh random 32-byte
+master input and independent 32-byte secret create a random root; the core then
+creates a fresh ML-DSA device identity. Both unlock inputs are encrypted together
+with AES-256-GCM under a separately generated nonextractable browser CryptoKey,
+with a fresh 12-byte nonce. AAD binds realm, origin and account. Origin/account
+hashes supply public scope UUIDs only and are kept separate from secret inputs.
+IndexedDB atomically adds the staged record before server enrollment. The record
+contains the nonextractable wrapping key, public IDs, root/signer envelopes and
+encrypted unlock material; it contains no plaintext signing seed or unlock
+inputs. Signing restores opaque core handles, clears transient unlock bytes,
+and locks/frees the core on success or failure. Nonextractability is a browser
+API property, not a claim of hardware protection or resistance to active XSS.
+
+An existing protected account cannot enroll another browser using only its email
+or passkey session. Recovery additionally requires a separately saved random
+256-bit code. The server retains an account-bound HMAC verification record.
+A successful recovery atomically inserts the new public pin, revokes previous
+pins and rotates that code. Concurrent challenges cannot reuse a recovery code.
+Recovery has no email-only fallback. Losing both registered browsers and the
+recovery code therefore does not silently weaken authentication. Existing
+sessions stop authorizing access when their public pin is revoked. An account's
+recovery record keeps the PQ requirement sticky even if an enable flag is later
+removed. Initial migration still relies on the primary account authentication;
+it cannot retroactively protect a previously compromised account.
+
+Cloud Admin no longer accepts a valid Access assertion as its sole authority.
+It also requires the independent operator HMAC session, a registered PQ device
+session bound to that exact operator session, and a still-active device pin.
+A new operator session cannot reuse an older PQ session. Normal Admin APIs keep
+their existing random operator credential and HMAC-SHA-256 session protection;
+these symmetric controls do not depend on RSA/elliptic-curve hardness. Operator
+cookies now use the host-only `__Host-` prefix and root path so Cloud commands
+receive the same independent primary session. Operators must sign in again after
+that cookie migration. Upstream service credentials stay in the Worker, and
+request/certificate/upstream JSON bodies are bounded before parsing.
+
+D1 migration `0009_site_pqc.sql` adds encrypted public-pin records, one-use
+challenges and recovery verification records without altering customer contact,
+license, invitation or payment data. Website builds enable the maintained
+`webcrypto_modern_algorithms` flag independently of the license issuer algorithm.
+Private site asset allowlists stage the existing WASM core and the common
+browser authentication module. Public sites receive neither executable asset.
+Private-site CSP permits WASM compilation; local preview serves correct JS/WASM
+MIME types and captures email only. `pnpm sites:local` builds the reviewed browser
+assets first. Both publication entry points build those assets before site
+checks; neither workflow has been dispatched or published during this work.
+
+Peer sync now retrieves signed device-key history through an authenticated,
+vault-scoped endpoint: at most four entries per page and 64 generations per
+device. Browser and native verifiers check the classical device proof, new-key
+ML-DSA possession and, for rotation, the previous PQ key's signature. They bind
+tenant, device, generation and public key and reject gaps, substituted keys,
+wrong-purpose proofs and oversized chains. Browser downloads bound each page
+before JSON parsing and cap total certificate bytes; native transport bounds
+response and accumulated history sizes. Operations require a verified or
+previously remembered generation pin. The new verifier is in the PWA asset and
+dev-server maps, so it is available offline and contributes to shell revisioning.
+
+An old schema-11 history row lacking a certificate can only anchor verification
+when its PQ public key was already remembered. A fresh client must not promote
+that unsigned server-supplied row into a trusted PQ anchor. Such migrations need
+a trusted pin handoff; they intentionally fail closed rather than claim trust
+that the historical database never recorded. Generation-one certificates still
+bootstrap from the established classical device identity; subsequent rotations
+require the previous PQ key. This is an explicit initial-trust boundary.
+
+Verification is scripted in `scripts/pqc-auth-regression.mjs` and its `--extended`
+mode. It uses offline containers, read-only source, empty target environments,
+bounded scratch/resources and synthetic identities. SQLite exercises the D1
+SQL contract; Node Web Crypto and the production WASM signer exercise the real
+signature framing and encrypted-key restore. This is distinct from a workerd
+runtime deployment check. PostgreSQL regression additionally exercises actual
+stored enrollment/rotation certificates, scoped retrieval and browser chain
+verification. Receipts are retained in `pqc-authentication-verification.json`,
+`pqc-authentication-regressions.json` and `server-hardening-verification.json`.
+
+Relevant maintained runtime references:
+- https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
+- https://nodejs.org/download/release/v24.20.0/docs/api/webcrypto.html
+
+The OPAQUE password layer and initial WebPKI/device bootstrap are still classical
+boundaries where the platform/reviewed protocol does not supply a deployable PQ
+replacement. Adding a PQ device factor does not change that fact or justify an
+unqualified claim that every authentication primitive is post-quantum.
+
+#### Final recovery and runtime verification
+
+Protected sessions can replace a missing or compromised recovery code only with
+another fresh device proof and recent primary authentication. Replacement uses
+a version guard so two pending replacements cannot both succeed. This also
+handles an enrollment reply lost after the server committed: the staged signing
+identity can authenticate again and obtain a new recovery code without an
+email-only reset. An account with only revoked historical pins still cannot
+re-enroll from primary authentication alone.
+
+Recovery creates a fresh signing identity even when a previously revoked browser
+returns. Its previous encrypted record is journaled before activation, allowing
+interrupted transitions to restore a still-active prior identity. The journal is
+cleared after successful proof/session confirmation. No revoked private key is
+re-activated merely because the same browser presents a recovery code.
+
+The local preview now uses the same maintained workerd generation bundled with
+the pinned Wrangler, rather than the older standalone Miniflare runtime that did
+not recognize the modern-crypto flag. Its resource persistence root is explicit.
+A regression starts the old runtime, writes synthetic D1 and R2 records, then
+verifies those records survive the switch without resetting the preview.
+
+The actual Firefox check is `pnpm test:pqc-auth:browser` (set
+`VAULTS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH` to an already installed
+Playwright/Firefox toolchain). It drives the production Manage UI against local
+workerd and disposable D1 with local email capture. It verifies automatic
+enrollment, encrypted/nonextractable-key storage, reload, fresh sign-in,
+PQ-authorized recovery-code replacement, a second browser's recovery, revocation
+of the old session, recovery of a previously revoked browser with a fresh key,
+removal of its prior encrypted journal and an intentionally lost enrollment
+response. Its receipt contains no credentials or recovery codes. External
+browser requests are blocked and no production accounts or keys are used.
+
+This supersedes the earlier unverified Manage/Cloud-Admin device-factor and peer
+rotation-chain entries. The explicitly described initial trust, legacy unsigned
+anchor and classical OPAQUE/WebPKI limits remain; the code does not silently
+weaken an enrolled factor to conceal those limits. No publication or live
+provider activation was performed.
+
+Final checks for this batch passed: native CLI 143 tests plus 3 protocol tests
+(4 explicit native fixture ignores), affected Rust Clippy targets, the isolated
+PostgreSQL suite (246 passed, 2 explicit admin-database skips), 141 browser/site
+regressions, 242 publication/control-plane regressions, 62 site tests plus the
+real-workerd authentication gate, and 21 launcher/startup tests. The production
+web build, server/site syntax, locked Cargo metadata, PowerShell publication
+entry-point syntax and whitespace checks passed. The actual Firefox receipt
+covers recovery-code renewal, fresh-key recovery, revoked-browser re-entry and
+an intentionally discarded enrollment response. These counts overlap where
+standard gates deliberately rerun shared cases; they are not a unique-test sum.
+
+The one-use challenge is now consumed only when its account, primary-session
+hash and browser-cookie hash match. A different principal or browser cannot
+invalidate another browser's pending challenge by learning its public ID.

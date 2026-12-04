@@ -1,4 +1,5 @@
-import { createSignedOperation, verifyCheckpoint, GENESIS_HASH } from '../../../packages/sync/src/index.mjs';
+import {verifyPqcTrustChain} from '../../web/src/pqc-trust.mjs';
+import { createSignedOperation, verifyCheckpoint, GENESIS_HASH, operationSigningBytes } from '../../../packages/sync/src/index.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
@@ -128,6 +129,9 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     assert.equal((await sync.fetch(protectedAuth,{vaultId})).operations[0].operation.pqSignature,signed.pqSignature);
     const cp=await sync.createCheckpoint(protectedAuth,vaultId);
     verifyCheckpoint(cp,{tenantId:tenant,vaultId,epoch:1,publicKey:serverEd.publicKey});
+    const chain=await sync.deviceKeyHistory(protectedAuth,vaultId,{deviceId:user.deviceId});
+    assert.equal(chain.entries.length,1);assert.equal(chain.entries[0].certificate.binding.publicKey,b64(signer.public_key()));
+    await assert.rejects(sync.deviceKeyHistory(protectedAuth,vaultId,{deviceId:user.deviceId,limit:5}));
     assert.equal(cp.previousCheckpointHash,GENESIS_HASH);assert.equal(cp.protocolVersion,2);
     const lifecycle=new PgDeviceLifecycleStore(pool),joining=generateKeyPairSync('ed25519'),joiningId=randomUUID(),joiningPublic=b64(joining.publicKey.export({format:'der',type:'spki'}).subarray(-32));
     const request={deviceId:joiningId,publicKey:joiningPublic,purpose:'enrollment-request',username:user.username};
@@ -148,6 +152,13 @@ test('offline PostgreSQL and real OPAQUE security regressions',{skip:!url,timeou
     user.pqSigner=next;
     const currentAuth=await login(user);
     assert.equal((await store.status(currentAuth)).generation,2);
+    const successor=createSignedOperation({...body,protocolVersion:2,pqPublicKey:b64(next.public_key()),pqGeneration:2,causalBase:1,previousDeviceOpId:signed.opId},user.key.privateKey);
+    successor.pqSignature=b64(core.sign_device(next,5,operationSigningBytes(successor)));
+    assert.equal((await sync.append(currentAuth,successor)).cursor,2);
+    const rotatedChain=await sync.deviceKeyHistory(currentAuth,vaultId,{deviceId:user.deviceId});
+    assert.deepEqual(rotatedChain.entries.map(e=>e.generation),[1,2]);
+    const pins=await verifyPqcTrustChain(rotatedChain.entries,{tenantId:tenant,deviceId:user.deviceId,publicKey:b64(user.key.publicKey.export({format:'der',type:'spki'}).subarray(-32)),verifyPq:(key,purpose,message,proof)=>{core.verify_device(key,purpose,message,proof);return true}});
+    assert.equal(pins[user.deviceId+':2'],b64(next.public_key()));
     const credentials=new PgCredentialRotationStore(pool),password=randomBytes(32),step=bridge.client_registration_start(user.secret,password);
     const preparationInput=preparation(currentAuth,user,'password',b64(step.message()));
     await assert.rejects(credentials.prepare(currentAuth,preparationInput));

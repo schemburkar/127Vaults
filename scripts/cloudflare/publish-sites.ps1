@@ -23,6 +23,7 @@ function Invoke-SiteStep([string]$Name,[string]$Command,[string[]]$Arguments) {
 }
 Start-Transcript -LiteralPath (Join-Path $runRoot 'publication.log') | Out-Null
 try {
+    Invoke-SiteStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
     Invoke-SiteStep 'Site boundary and portal tests' 'pnpm' @('test:sites')
     Invoke-SiteStep 'Public intake checks' 'pnpm' @('check:public-intake')
     Invoke-SiteStep 'Cloudflare deployment regressions' 'node' @('--test','scripts/cloudflare/*.test.mjs','apps/public-intake/test/*.test.mjs','public-website/*.test.mjs')

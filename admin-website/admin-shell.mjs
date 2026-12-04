@@ -75,10 +75,6 @@ document.getElementById('admin-logout').addEventListener('click', async () => {
   } catch (error) { requireSignIn(error.message); }
 });
 export const adminReady = (async () => {
-  if (page === 'cloud-tenants') {
-    content.hidden = false;
-    return true;
-  }
   try {
     const response = await adminFetch('/api/access-admin/requests');
     if (!response.ok) { requireSignIn(response.status === 401 ? '' : 'The workspace could not be loaded. Try signing in again.'); return false; }

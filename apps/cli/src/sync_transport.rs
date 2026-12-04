@@ -1,6 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Method, StatusCode, blocking::Client};
 use serde_json::{Value, json};
+use std::io::Read as _;
 
 pub struct CheckpointScope<'a> {
     pub tenant: &'a str,
@@ -95,6 +96,10 @@ fn rejection(status: StatusCode) -> &'static str {
 }
 
 pub trait SyncTransport {
+    fn device_keys(&self, _vault_id: &str, _device_id: &str, _after: u64) -> Result<Value, String> {
+        Err("PQ trust chain unavailable".into())
+    }
+
     fn pull(&self, vault_id: &str, cursor: u64, limit: u16) -> Result<Value, String>;
     fn checkpoint(&self, vault_id: &str) -> Result<Value, String>;
     fn checkpoint_history(&self, _vault_id: &str, _after: Option<&str>) -> Result<Value, String> {
@@ -150,8 +155,53 @@ pub fn pull_history(transport: &impl SyncTransport, vault_id: &str) -> Result<Va
         }
         operations.extend(rows.iter().cloned());
         if !more {
+            let mut certificates = serde_json::Map::new();
+            let actors: std::collections::HashSet<_> = operations
+                .iter()
+                .filter(|r| r["operation"]["protocolVersion"] == 2)
+                .filter_map(|r| r["operation"]["deviceId"].as_str())
+                .collect();
+            if actors.len() > 500 {
+                return Err("too many PQ trust actors".into());
+            }
+            for actor in actors {
+                if uuid::Uuid::parse_str(actor).is_err() || actor.len() != 36 {
+                    return Err("invalid PQ device identity".into());
+                }
+                let mut entries = Vec::new();
+                let mut after = 0;
+                loop {
+                    let page = transport.device_keys(vault_id, actor, after)?;
+                    let rows = page["entries"].as_array().ok_or("invalid PQ trust page")?;
+                    let more = page["hasMore"].as_bool().ok_or("invalid PQ trust page")?;
+                    if rows.len() > 4 || more && rows.is_empty() {
+                        return Err("invalid PQ trust pagination".into());
+                    }
+                    for row in rows {
+                        let generation = row["generation"]
+                            .as_u64()
+                            .filter(|n| *n > after && *n <= 64)
+                            .ok_or("invalid PQ generation")?;
+                        after = generation;
+                        entries.push(row.clone());
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+                size += u64::try_from(
+                    serde_json::to_vec(&entries)
+                        .map_err(|_| "invalid PQ chain")?
+                        .len(),
+                )
+                .map_err(|_| "PQ chain too large")?;
+                if size > crate::replica::MAX_REPLICA_BYTES {
+                    return Err("PQ trust history too large".into());
+                }
+                certificates.insert(actor.to_owned(), json!(entries));
+            }
             return Ok(
-                json!({"cursor":next,"operations":operations,"devicePublicKeys":keys,"hasMore":false}),
+                json!({"cursor":next,"operations":operations,"devicePublicKeys":keys,"devicePqcCertificates":certificates,"hasMore":false}),
             );
         }
         cursor = next;
@@ -202,13 +252,37 @@ impl HttpSyncTransport {
         if !response.status().is_success() {
             return Err(rejection(response.status()).to_owned());
         }
+        let limit = if path.contains("/device-keys?") {
+            80_000
+        } else {
+            crate::replica::MAX_REPLICA_BYTES
+        };
+        if response.content_length().is_some_and(|n| n > limit) {
+            return Err("sync response too large".into());
+        }
+        let mut bytes = Vec::new();
         response
-            .json()
-            .map_err(|_| "invalid sync response".to_owned())
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "invalid sync response")?;
+        if u64::try_from(bytes.len()).map_err(|_| "sync response too large")? > limit {
+            return Err("sync response too large".into());
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "invalid sync response".into())
     }
 }
 
 impl SyncTransport for HttpSyncTransport {
+    fn device_keys(&self, vault_id: &str, device_id: &str, after: u64) -> Result<Value, String> {
+        self.response(
+            &Method::GET,
+            &format!(
+                "/api/v1/vaults/{vault_id}/device-keys?deviceId={device_id}&after={after}&limit=4"
+            ),
+            None,
+        )
+    }
+
     fn checkpoint_history(&self, vault_id: &str, after: Option<&str>) -> Result<Value, String> {
         let suffix = after.map_or_else(String::new, |hash| format!("&after={hash}"));
         self.response(

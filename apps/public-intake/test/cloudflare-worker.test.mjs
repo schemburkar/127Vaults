@@ -1,3 +1,4 @@
+import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
 import { verifyLicenseValidationFile as validateLease } from '../../server/src/license-status.mjs';
 import { issueClientLink } from '../cloudflare/client-downloads.mjs';
 import { testWorker } from '../../../scripts/cloudflare/test-worker.mjs';
@@ -741,7 +742,7 @@ async function fixture(t, options = {}) {
     ...(options.bindings ?? {}) };
   const mfOptions = { modules: true, modulesRoot: root, script: await testWorker(fileURLToPath(new URL('../cloudflare/worker.mjs', import.meta.url))),
     modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
-    ...(options.pqIssuer ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
+    ...((options.pqIssuer||options.pqAuth) ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
     compatibilityDate: '2026-07-01', bindings, d1Databases: ['DB'], r2Buckets: ['ARTIFACTS'],
     ...(options.assetsDirectory ? { assets: { directory: options.assetsDirectory, binding: 'ASSETS',
       routerConfig: { has_user_worker: true, static_routing: { user_worker: ['/api/*'] } },
@@ -759,7 +760,7 @@ async function fixture(t, options = {}) {
   const dispose = () => { if (!disposed) { disposed = true; return mf.dispose(); } };
   t.after(dispose);
   const db = await mf.getD1Database('DB'), bucket = await mf.getR2Bucket('ARTIFACTS');
-  for (const name of ['0001_trials.sql', '0002_billing.sql', '0003_customer_portal.sql', '0004_manual_customer_mail.sql', '0005_customer_email.sql', '0006_intake_protection.sql', '0007_customer_passkeys.sql', '0008_operator_sessions.sql']) {
+  for (const name of ['0001_trials.sql', '0002_billing.sql', '0003_customer_portal.sql', '0004_manual_customer_mail.sql', '0005_customer_email.sql', '0006_intake_protection.sql', '0007_customer_passkeys.sql', '0008_operator_sessions.sql','0009_site_pqc.sql']) {
     const sql = await readFile(new URL(`../cloudflare/migrations/${name}`, import.meta.url), 'utf8');
     for (const statement of sql.split(';').map(v => v.trim()).filter(Boolean)) await db.prepare(statement).run();
   }
@@ -1589,4 +1590,23 @@ test('retired monitor and legacy billing credentials can retrieve only their own
   assert.notEqual(nextConfig.refreshToken, config.refreshToken);
   const next = await (await f.post(path, { installationId: newId }, nextConfig.refreshToken)).json();
   validateLease(next.validation, f.publicKeys, newId, verifyLicenseFile(next.license, f.publicKeys, newId));
+});
+
+test('real workerd enforces Manage PQ device proof before an email session can access the account',async t=>{
+ const f=await fixture(t,{cliRuntime:true,pqAuth:true,bindings:{CUSTOMER_PORTAL_ENABLED:'1',CUSTOMER_PQC_AUTH:'1'}});
+ const primary=randomBytes(32).toString('base64url'),now=Date.now(),email=randomBytes(8).toString('hex')+'@example.invalid';
+ const id=createHash('sha256').update(origin+'\0'+primary).digest('hex'),key=await encryptionKey(f.intakeKey,'customer-portal');
+ await f.db.prepare('INSERT INTO customer_sessions (id,principal,expires_at) VALUES (?,?,?)').bind(id,await seal({kind:'email',email,authenticatedAt:now},key,'customer-session:'+id),now+3600000).run();
+ let cookie='__Host-127v-portal='+primary;
+ const call=(path,input)=>f.mf.dispatchFetch(origin+path,{method:input===undefined?'GET':'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},...(input===undefined?{}:{body:JSON.stringify(input)})});
+ assert.equal((await call('/api/customer/me')).status,401);
+ const device=generateKeyPairSync('ml-dsa-65'),publicKey=pqcPublicKey(device.privateKey).toString('base64url'),keyId=randomBytes(32).toString('base64url');
+ const start=await call('/api/customer/pqc/start',{mode:'enroll',keyId,publicKey}),binding=await start.json();assert.equal(start.status,200,JSON.stringify(binding));
+ cookie+='; '+start.headers.get('set-cookie').split(';')[0];
+ const message=Buffer.from(JSON.stringify(binding,Object.keys(binding).sort()));
+ const complete=await call('/api/customer/pqc/complete',{challengeId:binding.challengeId,signature:signPqcSignature(device.privateKey,8,message).toString('base64url')});
+ assert.equal(complete.status,200,await complete.clone().text());assert.match((await complete.json()).recoveryCode,/^127V-R1-/);
+ cookie=complete.headers.get('set-cookie').split(';')[0];
+ const me=await call('/api/customer/me');assert.equal(me.status,200,await me.clone().text());assert.equal((await me.json()).email,email);
+ assert.equal((await call('/api/customer/pqc/complete',{challengeId:binding.challengeId,signature:signPqcSignature(device.privateKey,8,message).toString('base64url')})).status,403);
 });

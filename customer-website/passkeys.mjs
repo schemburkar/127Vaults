@@ -31,6 +31,16 @@ export async function renderPasskeys(emailSession) {
   $('passkey-settings').hidden = !emailSession;
   if (!emailSession) return;
   const result = await portalApi('passkeys');
+  let protection=$('pqc-device-settings');
+  if(!protection){
+    protection=document.createElement('section');protection.id='pqc-device-settings';protection.className='access-card';
+    const heading=document.createElement('h3'),help=document.createElement('p'),button=document.createElement('button');
+    heading.textContent='Registered browser protection';help.textContent='Keep your recovery code outside this browser. Replacing it invalidates the previous code.';
+    button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace recovery code';button.dataset.passkeyControl='';
+    button.onclick=()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('manage');});
+    protection.append(heading,help,button);$('passkey-settings').append(protection);
+  }
+  $('pqc-recovery-rotate').disabled=!result.recentSignIn;
   $('passkey-recent').hidden = result.recentSignIn;
   $('passkey-add').hidden = !result.recentSignIn || !window.PublicKeyCredential || !window.isSecureContext;
   const list = $('passkey-list');
@@ -57,7 +67,7 @@ export async function renderPasskeys(emailSession) {
       await portalApi('passkeys/rename', { id: passkey.id, name: name.value }); await renderPasskeys(true);
     }); });
     remove.addEventListener('click', () => run(async () => {
-      if (!await confirmManageAction('Remove passkey',`Remove “${passkey.name}”? You can still sign in with an email code.`)) return;
+      if (!await confirmManageAction('Remove passkey',`Remove “${passkey.name}”? You can sign in with an email code and your registered browser or recovery code.`)) return;
       await portalApi('passkeys/remove', { id: passkey.id });
       if (passkey.current) location.reload();
       else await renderPasskeys(true);

@@ -1,4 +1,4 @@
-const name = '__Secure-127v-operator';
+const name = '__Host-127v-operator';
 const lifetime = 3600000;
 const encoder = new TextEncoder();
 async function key(secret) {
@@ -12,7 +12,7 @@ export async function createOperatorSession(secret, now, sessions) {
   const payload = `${expires}.${nonce}`;
   const signature = hex(new Uint8Array(await crypto.subtle.sign('HMAC', await key(secret), encoder.encode(payload))));
   await sessions.add(nonce, expires, now);
-  return `${name}=${payload}.${signature}; Path=/api/access-admin; Max-Age=3600; HttpOnly; Secure; SameSite=Strict`;
+  return `${name}=${payload}.${signature}; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Strict`;
 }
 async function authenticatedNonce(cookie, secret, now) {
   const value = (cookie ?? '').split(';').map(v => v.trim()).find(v => v.startsWith(`${name}=`))?.slice(name.length + 1);
@@ -41,4 +41,10 @@ export function memoryOperatorSessions() {
     remove: nonce => sessions.delete(nonce),
   };
 }
-export const clearOperatorSession = () => `${name}=; Path=/api/access-admin; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
+export const clearOperatorSession = () => `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
+
+export async function operatorSessionIssuedAt(cookie,secret,now,sessions){
+ if(!await validOperatorSession(cookie,secret,now,sessions))return null;
+ const value=(cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
+ return Number(value.split('.')[0])-lifetime;
+}

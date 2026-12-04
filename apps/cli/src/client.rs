@@ -2421,6 +2421,29 @@ impl Session {
                 );
             }
 
+            if let Some(chains) = sync["devicePqcCertificates"].as_object() {
+                for (actor, entries) in chains {
+                    let key: [u8; 32] = URL_SAFE_NO_PAD
+                        .decode(
+                            device_keys
+                                .get(actor)
+                                .and_then(Value::as_str)
+                                .ok_or("missing trust anchor")?,
+                        )
+                        .map_err(|_| "invalid trust anchor")?
+                        .try_into()
+                        .map_err(|_| "invalid trust anchor")?;
+                    let verified = vaults_protocol::signed_sync::verify_pqc_trust_chain(
+                        entries.as_array().ok_or("invalid PQ certificates")?,
+                        &key,
+                        &self.tenant_id,
+                        actor,
+                        &pq_pins,
+                    )
+                    .map_err(str::to_owned)?;
+                    pq_pins.extend(verified);
+                }
+            }
             for (expected_cursor, row) in (1_u64..).zip(operations) {
                 if row["cursor"].as_u64() != Some(expected_cursor) {
                     return Err(
@@ -2460,6 +2483,9 @@ impl Session {
                         .ok_or("invalid PQ generation")?;
                     let key = operation["pqPublicKey"].as_str().ok_or("invalid PQ key")?;
                     let index = (actor.to_owned(), generation);
+                    if !pq_pins.contains_key(&index) {
+                        return Err("PQ trust anchor required".into());
+                    }
                     if pq_pins.get(&index).is_some_and(|pin| pin != key) {
                         return Err("PQ device key changed; local replica was preserved".into());
                     }

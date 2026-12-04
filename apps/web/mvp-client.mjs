@@ -1107,7 +1107,23 @@ async function operationHistory(targetVault, send = remoteCall) {
       if (identity.publicKey) knownKeys[identity.deviceId] = identity.publicKey;
       const knownPqKeys=Object.fromEntries(Object.values(replica?.state.records||{}).flatMap(history=>(history.operations||[]).filter(row=>row.operation?.pqPublicKey).map(row=>[row.operation.deviceId+':'+row.operation.pqGeneration,row.operation.pqPublicKey])));
       if(identity.pqc)knownPqKeys[identity.deviceId+':'+(identity.pqc.generation||1)]=identity.pqc.publicKey;
-      const result = await verifySyncHistory({ cursor: page.cursor, operations, devicePublicKeys, hasMore: false }, {
+      const devicePqcCertificates={};let trustBytes=0;
+      const actors=[...new Set(operations.filter(r=>r.operation?.protocolVersion===2).map(r=>r.operation.deviceId))];
+      if(actors.length>500)throw Error('PQ_TRUST_HISTORY_TOO_LARGE');
+      for(const actor of actors){
+        if(typeof actor!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(actor))throw Error('INVALID_PQ_TRUST_CHAIN');
+        if(send===call){devicePqcCertificates[actor]=replica?.state.records[`/api/v1/vaults/${targetVault}/operations`]?.devicePqcCertificates?.[actor]||[];continue;}
+        const entries=[];let after=0;
+        for(;;){
+          const chain=await send(`/api/v1/vaults/${targetVault}/device-keys?deviceId=${actor}&after=${after}&limit=4`,{responseLimit:80000});
+          trustBytes+=te.encode(JSON.stringify(chain)).byteLength;if(trustBytes>16777216)throw Error('PQ_TRUST_HISTORY_TOO_LARGE');
+          if(!Array.isArray(chain.entries)||chain.entries.length>4||typeof chain.hasMore!=='boolean'||chain.hasMore&&!chain.entries.length)throw Error('INVALID_PQ_TRUST_CHAIN');
+          for(const entry of chain.entries){if(!Number.isSafeInteger(entry.generation)||entry.generation<=after||entry.generation>64)throw Error('INVALID_PQ_TRUST_CHAIN');after=entry.generation;entries.push(entry);}
+          if(!chain.hasMore)break;
+        }
+        devicePqcCertificates[actor]=entries;
+      }
+      const result = await verifySyncHistory({ cursor: page.cursor, operations, devicePublicKeys, devicePqcCertificates, hasMore: false }, {
         tenantId: context.tenantId, vaultId: targetVault, knownKeys, knownPqKeys, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true}, ownDeviceId: identity.deviceId, ownPrivateKey: identity.privateKey,
       });
       if (generation !== sessionGeneration) throw Error('LOCKED');

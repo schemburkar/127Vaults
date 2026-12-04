@@ -1,3 +1,4 @@
+import { verifyPqcTrustChain } from './pqc-trust.mjs';
 const encoder = new TextEncoder();
 const hex = bytes => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
 const un = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
@@ -14,6 +15,10 @@ export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys 
   if (!history || !Array.isArray(history.operations) || !cursor(history.cursor) || history.hasMore === true
     || history.cursor !== history.operations.length) invalid();
   const heads = new Map(), keys = new Map(), seen = new Set(), pqSeen=new Set(), pqPins={...knownPqKeys};
+  if(Object.keys(history.devicePqcCertificates||{}).length>500)invalid();
+  for(const [deviceId,entries] of Object.entries(history.devicePqcCertificates||{})){
+    Object.assign(pqPins,await verifyPqcTrustChain(entries,{tenantId,deviceId,publicKey:history.devicePublicKeys?.[deviceId]||knownKeys[deviceId],knownKeys:knownPqKeys,verifyPq}));
+  }
   for (const [index, row] of history.operations.entries()) {
     const operation = row.operation;
     if (row.cursor !== index + 1 || !operation || ![1,2].includes(operation.protocolVersion)
@@ -35,7 +40,8 @@ export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys 
         ||typeof operation.pqPublicKey!=='string'||operation.pqPublicKey.length!==2603
         ||typeof operation.pqSignature!=='string'||operation.pqSignature.length!==4412||typeof verifyPq!=='function')invalid();
       const pin=pqPins[`${operation.deviceId}:${operation.pqGeneration}`];
-      if(pin&&pin!==operation.pqPublicKey)throw Error('SYNC_DEVICE_KEY_CHANGED');
+      if(!pin)throw Error('PQ_TRUST_ANCHOR_REQUIRED');
+      if(pin!==operation.pqPublicKey)throw Error('SYNC_DEVICE_KEY_CHANGED');
       try{if(await verifyPq(un(operation.pqPublicKey),5,message,un(operation.pqSignature))!==true)invalid()}catch{invalid()}
       pqPins[`${operation.deviceId}:${operation.pqGeneration}`]=operation.pqPublicKey;
       pqSeen.add(operation.deviceId);

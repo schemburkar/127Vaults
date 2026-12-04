@@ -47,7 +47,7 @@ export class PgDevicePqcStore {
       if (count >= 2) throw new AuthError(429, 300);
       const current = (await client.query('SELECT public_key,generation FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2 FOR UPDATE', [auth.tenantId, auth.deviceId])).rows[0];
       const generation = current ? Number(current.generation) + 1 : 1;
-      if (!Number.isSafeInteger(generation)) bad();
+      if (!Number.isSafeInteger(generation) || generation > 64) bad();
       const challenge = randomBytes(32), expiresAt = new Date(now.getTime() + 5 * 60000);
       const binding = { protocolVersion: 1, purpose: 'device-pqc-enrollment', tenantId: auth.tenantId,
         accountId: auth.accountId, deviceId: auth.deviceId, credentialEpoch: auth.credentialEpoch,

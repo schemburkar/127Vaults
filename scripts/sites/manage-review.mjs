@@ -22,6 +22,7 @@ export async function createManageReview(port=12970){
   if(url.pathname==='/api/customer/complete'&&req.method==='POST'){if(input.code!=='123456')return json({error:'invalid_code'},403);cookie(input.challengeId==='review-new'?'new':'email');return json({ok:true});}
   if(url.pathname==='/api/customer/logout'&&req.method==='POST'){cookie('');return json({ok:true});}
   if(url.pathname==='/api/customer/invitation'&&req.method==='POST'){cookie('invitation');return json({ok:true});}
+  if(url.pathname==='/api/customer/pqc/status')return scope?json({required:false,authenticated:false,devices:[]}):json({error:'access_required'},401);
   if(url.pathname==='/api/customer/me'){
    if(!scope)return json({error:'access_required'},401);
    const requests=scope==='new'?[]:scope==='pending'?[{...rows[0],state:'purchase_pending',billingStatus:'checkout_pending',paidThrough:null,installationId:null}]:scope==='invitation'?[rows[1]]:rows;

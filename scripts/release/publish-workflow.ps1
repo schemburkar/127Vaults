@@ -59,6 +59,7 @@ try {
         Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Pinned source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
+        Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
         Invoke-ReleaseStep 'Local sites' 'pnpm' @('test:sites')
         Invoke-ReleaseStep 'Workspace checks before build' 'pnpm' @('check')
         Invoke-ReleaseStep 'Workspace tests before build' 'pnpm' @('test')

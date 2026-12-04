@@ -13,7 +13,10 @@ pageActions()?.append(actionButton('Create tenant',button=>{selectedSlug=null;cl
 get('cloud-refresh').hidden=true;
 
 
+pageActions()?.append(actionButton('Replace recovery code',()=>run(async()=>{const{ensureSitePqc,renewSiteRecovery}=await import('./site-pqc-client.mjs');await ensureSitePqc('admin');await renewSiteRecovery('admin');})));
+
 async function command(action, input = {}) {
+  const {ensureSitePqc}=await import('./site-pqc-client.mjs');await ensureSitePqc('admin');
   const response = await fetch(`/cloud-tenants/api/${action}`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)

@@ -56,6 +56,12 @@ export class PgSignedSyncStore {
     const devicePublicKeys=Object.fromEntries(rows.map(r=>[r.device_id,Buffer.from(r.signing_public_key).toString('base64url')]));
     return {operations,cursor:operations.at(-1)?.cursor??cursor,hasMore,devicePublicKeys};
   }
+  async deviceKeyHistory(auth,vaultId,{deviceId,after=0,limit=4}){
+    if(typeof deviceId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(deviceId)||!Number.isSafeInteger(after)||after<0||after>64||!Number.isSafeInteger(limit)||limit<1||limit>4)throw new SyncProtocolError('invalid_request');
+    await this.#authorized(this.pool,auth,vaultId);
+    const rows=(await this.pool.query(`SELECT h.generation,h.public_key,h.certificate FROM vaults.device_pqc_key_history h WHERE h.tenant_id=$1 AND h.device_id=$3 AND h.generation>$4 AND h.generation<=(SELECT max(pq_generation) FROM vaults.sync_operations WHERE tenant_id=$1 AND vault_id=$2 AND device_id=$3) ORDER BY h.generation LIMIT $5`,[auth.tenantId,vaultId,deviceId,after,limit+1])).rows;
+    const hasMore=rows.length>limit;if(hasMore)rows.pop();return{entries:rows.map(r=>({generation:safe(r.generation),publicKey:Buffer.from(r.public_key).toString('base64url'),certificate:r.certificate})),hasMore};
+  }
   async latestCheckpoint(auth,vaultId){await this.#authorized(this.pool,auth,vaultId);const r=(await this.pool.query('SELECT * FROM vaults.sync_checkpoints WHERE tenant_id=$1 AND vault_id=$2 ORDER BY checkpoint_sequence DESC LIMIT 1',[auth.tenantId,vaultId])).rows[0];return r?this.#checkpoint(r):null;}
   async checkpointHistory(auth,vaultId,{after=null,limit=100}={}) {
     if(after!==null&&(typeof after!=='string'||!/^[0-9a-f]{64}$/.test(after)))throw new SyncProtocolError('invalid_request');

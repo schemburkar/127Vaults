@@ -10,6 +10,8 @@
     "test:packaging": "node --test scripts/release/*.test.mjs deploy/install.test.mjs deploy/maintenance.test.mjs",
     "test:mvp-startup": "node --test scripts/mvp-startup.test.mjs scripts/dev-launcher.test.mjs",
     "test:security": "node scripts/security-regression.mjs",
+    "test:pqc-auth": "node scripts/pqc-auth-regression.mjs --extended",
+    "test:pqc-auth:browser": "node scripts/sites/pqc-browser.mjs",
     "test:billing": "node scripts/billing-check.mjs",
     "test:device-management": "node scripts/device-management-smoke.mjs",
     "server": "node server.mjs",
@@ -58,7 +60,7 @@
     "cloudflare:audit": "node scripts/cloudflare/deploy.mjs audit",
     "test:acceptance:check": "node --test tests/acceptance/structure.test.mjs",
     "website:release-notes": "node public-website/build-release-notes.mjs",
-    "sites:local": "node scripts/sites/local.mjs",
+    "sites:local": "node scripts/build-fixture.mjs && node scripts/sites/local.mjs",
     "test:sites": "node scripts/sites/check.mjs",
     "sites:mail": "node scripts/sites/mail.mjs",
     "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs"

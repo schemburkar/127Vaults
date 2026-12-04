@@ -1,0 +1,25 @@
+{
+  "checkedAt": "2026-12-04T04:02:03.655Z",
+  "sourceDigest": "9619362dc9a3e122379e1ba7728b86f52ebc441cc1831fa8e9a2f8d479d88579",
+  "tests": 27,
+  "passed": 27,
+  "failed": 0,
+  "skipped": 0,
+  "isolation": {
+    "externalNetwork": false,
+    "sourceReadOnly": true,
+    "emptyEnvironment": true,
+    "cpu": 2,
+    "memory": "2g",
+    "processes": 128,
+    "scratch": "256m",
+    "wallSeconds": 300
+  },
+  "scope": [
+    "Manage and Admin PQ device ceremonies",
+    "one-use recovery and session binding",
+    "Cloud Admin independent operator/PQ requirements",
+    "peer certificate verification",
+    "hybrid Node/Rust WASM signatures"
+  ]
+}

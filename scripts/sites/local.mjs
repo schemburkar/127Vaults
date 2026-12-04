@@ -1,5 +1,7 @@
 import { testWorker } from '../cloudflare/test-worker.mjs';
-import { Miniflare } from 'miniflare';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const {Miniflare,convertV4MiniflareOptions}=createRequire(require.resolve('wrangler/package.json'))('miniflare');
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -45,11 +47,11 @@ async function intakeKeys(hex) {
 async function localAssetService(site) {
   // Each local site gets its own immutable file map. No directory fallback or cross-site asset lookup.
   const files = new Map(await Promise.all(site.files.map(async name => [name, await readFile(join(site.directory, name))])));
-  const types = { html: 'text/html; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', json: 'application/json' };
+  const types = { html: 'text/html; charset=utf-8', mjs: 'text/javascript; charset=utf-8', js:'text/javascript; charset=utf-8', wasm:'application/wasm', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', json: 'application/json' };
   return request => {
     const url = new URL(request.url), path = url.pathname;
     const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-      'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
       ...(site.surface === 'public' ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }) };
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers });
     if (!/^\/[a-zA-Z0-9._-]*$/.test(path)) return new Response(null, { status: 404, headers });
@@ -90,12 +92,12 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
       artifacts: [{ id: 'server', filename: 'local-preview-server.tar', label: 'Sample server package for local preview only',
         objectKey: 'releases/local/server.tar', etag: createHash('md5').update(archive).digest('hex'), sha256, sizeBytes: Buffer.byteLength(archive) }] };
     const catalogueSource = JSON.stringify(catalogue);
-    const base = { modules: true, modulesRoot: repository, modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
-      compatibilityDate: '2026-07-01', outboundService: () => new Response('External services are disabled in local preview.', { status: 503 }) };
+    const base = { modules: true,
+      compatibilityDate: '2026-07-01', compatibilityFlags:['webcrypto_modern_algorithms'], outboundService: () => new Response('External services are disabled in local preview.', { status: 503 }) };
     const assetServices = {};
     for (const surface of ['public', 'admin', 'customer']) assetServices[surface] = await localAssetService(sites[surface]);
     const control = { LOCAL_SITE_PREVIEW: '1', INTAKE_KEY: intakeKey, OPERATOR_TOKEN: operatorToken,
-      CUSTOMER_PORTAL_ENABLED: '1',
+      CUSTOMER_PORTAL_ENABLED: '1', CUSTOMER_PQC_AUTH:'1',
       CUSTOMER_MANUAL_MAIL: manualMail ? '1' : '0',
       CUSTOMER_EMAIL_MODE: 'capture',
       CUSTOMER_EMAIL_STORAGE: '1',
@@ -110,7 +112,7 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
         envelope: await seal({ ...message, at: new Date().toISOString(), simulated: true }, mailKey, `local-mail:${id}`) }) + '\n', { mode: 0o600 });
       return new Response('{}');
     };
-    mf = new Miniflare({ host: '127.0.0.1', port: 0, d1Persist: join(directory, 'state', 'd1'), r2Persist: join(directory, 'state', 'r2'),
+    mf = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0, resourcePersistencePath:join(directory,'state'),
       workers: [
         { ...base, name: 'public', routes: [`${new URL(origins.public).hostname}/*`], script: await testWorker(join(repository, 'apps/public-intake/cloudflare/public-site.mjs')),
           bindings: { PUBLIC_INTAKE_ORIGIN: origins.public }, serviceBindings: { INTAKE: 'intake', ASSETS: assetServices.public } },
@@ -121,10 +123,10 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
           script: await testWorker(join(repository, `apps/public-intake/cloudflare/${surface === 'admin' ? 'admin-worker' : 'worker'}.mjs`)),
           bindings: { ...Object.fromEntries(Object.entries(control).filter(([key]) => surface === 'admin' || key !== 'OPERATOR_TOKEN')), SITE_SURFACE: surface, PUBLIC_INTAKE_ORIGIN: origins[surface] },
           d1Databases: db, r2Buckets: r2, serviceBindings: { ASSETS: assetServices[surface], ...(surface === 'customer' ? { CUSTOMER_MAIL: mailService } : {}) } }))),
-      ] });
+      ] }));
     const database = await mf.getD1Database('DB', 'admin');
     await database.prepare('CREATE TABLE IF NOT EXISTS local_site_migrations (name TEXT PRIMARY KEY)').run();
-    for (const name of ['0001_trials.sql', '0002_billing.sql', '0003_customer_portal.sql', '0004_manual_customer_mail.sql', '0005_customer_email.sql', '0006_intake_protection.sql', '0007_customer_passkeys.sql', '0008_operator_sessions.sql']) {
+    for (const name of ['0001_trials.sql', '0002_billing.sql', '0003_customer_portal.sql', '0004_manual_customer_mail.sql', '0005_customer_email.sql', '0006_intake_protection.sql', '0007_customer_passkeys.sql', '0008_operator_sessions.sql','0009_site_pqc.sql']) {
       if (await database.prepare('SELECT name FROM local_site_migrations WHERE name = ?').bind(name).first()) continue;
       const sql = await readFile(join(repository, 'apps/public-intake/cloudflare/migrations', name), 'utf8');
       await database.batch([...sql.split(';').map(v => v.trim()).filter(Boolean).map(v => database.prepare(v)),

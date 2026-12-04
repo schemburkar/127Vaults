@@ -48,6 +48,7 @@ export default defineConfig(({ command, mode }) => {
     ['/app/pwa-replica.mjs', join(webRoot, 'src', 'pwa-replica.mjs')],
     ['/app/browser-enrollment.mjs', join(webRoot, 'src', 'browser-enrollment.mjs')],
     ['/app/vault-lifecycle.mjs', join(webRoot, 'src', 'vault-lifecycle.mjs')],
+    ['/app/pqc-trust.mjs', join(webRoot,'src','pqc-trust.mjs')],
     ['/app/signed-sync.mjs', join(webRoot, 'src', 'signed-sync.mjs')],
     ['/app/passkeys.mjs', join(webRoot, '..', 'extension', 'src', 'passkeys.mjs')],
     ['/app/shared/passkey-metadata.mjs', join(webRoot, '..', '..', 'packages', 'domain', 'src', 'passkey-metadata.mjs')],

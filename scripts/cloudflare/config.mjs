@@ -14,7 +14,7 @@ const run = promisify(execFile);
 export const repository = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 export const localDeploymentDirectory = join(repository, '.cloudflare-deploy');
 export const workerDirectory = join(repository, 'apps/public-intake/cloudflare');
-export const assetFiles = ['index.html', 'product.html', 'security.html', 'security-technical.html', 'deployment.html', 'pricing.html',
+export const assetFiles = ['site-pqc-client.mjs','vaults_browser_fixture.js','vaults_browser_fixture_bg.wasm','index.html', 'product.html', 'security.html', 'security-technical.html', 'deployment.html', 'pricing.html',
   'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', 'setup-guide.html', 'trial.html', 'access-admin.html',
   'terms.html', 'privacy.html', 'refunds.html', 'support.html',
   'site.css', 'trial.css', 'theme.mjs', 'package-list.mjs', 'tour.mjs', 'access.mjs', 'downloads.mjs', 'cloud-pricing.mjs',
@@ -203,7 +203,7 @@ export function dodoSecretsDirectory(config) {
 export function wranglerConfig(config, state, assetsDirectory) {
   if (!/^[a-f0-9-]{36}$/i.test(state.databaseId ?? '')) throw Error('Provision the D1 database first');
   return { name: config.workerName, account_id: config.accountId, main: join(workerDirectory, 'worker.mjs'),
-    ...(config.issuerAlgorithm === 'ML-DSA-65' ? {compatibility_flags:['webcrypto_modern_algorithms']} : {}),
+    compatibility_flags:['webcrypto_modern_algorithms'],
     compatibility_date: '2026-07-01', workers_dev: false, preview_urls: false, upload_source_maps: false,
     routes: [{ pattern: new URL(config.origin).hostname, custom_domain: true }],
     assets: { directory: assetsDirectory, binding: 'ASSETS', run_worker_first: ['/api/*'], html_handling: 'drop-trailing-slash', not_found_handling: 'none' },
@@ -255,7 +255,7 @@ export async function stageAssets(directory) {
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 /trial.html
   Cache-Control: no-store
   X-Robots-Tag: noindex, nofollow

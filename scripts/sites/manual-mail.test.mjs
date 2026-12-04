@@ -1,3 +1,4 @@
+import {protectFixtureSession} from './fixtures/pqc-device.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -35,7 +36,8 @@ test('operator can copy an encrypted sign-in message; customer/public cannot rea
   assert.ok(!stored.payload.includes(code)); assert.ok(!stored.payload.includes(email));
   const signedIn = await post('customer', '/api/customer/complete', { challengeId: started.challengeId, code });
   assert.equal(signedIn.status, 200, await signedIn.clone().text());
-  const cookie = signedIn.headers.get('set-cookie'); assert.ok(!cookie.includes('Domain='));
+  const protectedSession=await protectFixtureSession(local,signedIn);
+  const cookie = protectedSession.headers.get('set-cookie'); assert.ok(!cookie.includes('Domain='));
   const account = await local.request('customer', '/api/customer/me', { headers: { Cookie: cookie } });
   assert.equal(account.status, 200); assert.equal((await account.json()).requests[0].installationId, installationId);
   assert.equal((await (await get('admin', '/api/access-admin/customer-mail', local.operatorToken)).json()).messages.length, 0);

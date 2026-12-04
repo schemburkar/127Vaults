@@ -11,13 +11,17 @@ export function operation(value){if(!value||typeof value!=='object'||Array.isArr
 export function createSignedSyncHandler(store,authenticate,origin,{checkpointPublicKey}={}){
   if(!store||typeof authenticate!=='function'||typeof origin!=='string'||!origin.startsWith('https://'))throw new Error('Sync store, authentication, and HTTPS origin are required.');
   return async(req,res)=>{
-    const url=new URL(req.url,origin),match=url.pathname.match(/^\/api\/v1\/vaults\/([0-9a-f-]+)\/(operations|checkpoint)$/);
+    const url=new URL(req.url,origin),match=url.pathname.match(/^\/api\/v1\/vaults\/([0-9a-f-]+)\/(operations|checkpoint|device-keys)$/);
     if(!match)return false;
     try{
       const vaultId=UUID.test(match[1])?match[1]:(()=>{throw new SyncProtocolError('invalid_request')})(),resource=match[2],session=cookie(req);
       if(!session)throw new AuthError();const auth=await authenticate(session);
       if(req.method==='GET'){
         if(req.headers.origin!==undefined&&req.headers.origin!==origin)throw new SyncProtocolError('forbidden');
+        if(resource==='device-keys'){
+          if([...url.searchParams.keys()].some(k=>!['deviceId','after','limit'].includes(k)))throw new SyncProtocolError('invalid_request');
+          writeJson(res,200,await store.deviceKeyHistory(auth,vaultId,{deviceId:url.searchParams.get('deviceId'),after:Number(url.searchParams.get('after')||0),limit:Number(url.searchParams.get('limit')||4)}));return true;
+        }
         if(resource==='operations'){
           if([...url.searchParams.keys()].some(k=>!['cursor','limit'].includes(k)))throw new SyncProtocolError('invalid_request');
           const cursor=url.searchParams.has('cursor')?Number(url.searchParams.get('cursor')):0,limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):100;

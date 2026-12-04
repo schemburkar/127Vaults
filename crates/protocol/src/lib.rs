@@ -143,6 +143,110 @@ pub mod signed_sync {
         .map_err(|_| "PQ signature verification failed")
     }
 
+    pub fn verify_pqc_trust_chain<S: std::hash::BuildHasher>(
+        entries: &[Value],
+        public_key: &[u8; 32],
+        tenant: &str,
+        device: &str,
+        known: &std::collections::HashMap<(String, u64), String, S>,
+    ) -> Result<std::collections::HashMap<(String, u64), String>, &'static str> {
+        if entries.len() > 64 {
+            return Err("PQ trust chain too large");
+        }
+        let mut pins = std::collections::HashMap::new();
+        for entry in entries {
+            let generation = entry["generation"]
+                .as_u64()
+                .filter(|n| (1..=64).contains(n))
+                .ok_or("invalid PQ generation")?;
+            let index = (device.to_owned(), generation);
+            let public = entry["publicKey"]
+                .as_str()
+                .filter(|s| s.len() == 2603)
+                .ok_or("invalid PQ public key")?;
+            if pins.contains_key(&index) || known.get(&index).is_some_and(|key| key != public) {
+                return Err("PQ trust pin changed");
+            }
+            let certificate = &entry["certificate"];
+            if certificate.is_null() {
+                if !known.contains_key(&index) {
+                    return Err("PQ trust anchor required");
+                }
+                pins.insert(index, public.to_owned());
+                continue;
+            }
+            let binding = &certificate["binding"];
+            if binding.as_object().is_none_or(|b| b.len() != 11)
+                || binding["protocolVersion"] != 1
+                || binding["purpose"] != "device-pqc-enrollment"
+                || binding["tenantId"] != tenant
+                || binding["deviceId"] != device
+                || binding["generation"] != generation
+                || binding["publicKey"] != public
+                || binding["credentialEpoch"].as_u64().is_none_or(|n| n == 0)
+                || binding["accountId"].as_str().is_none_or(|s| s.len() != 36)
+                || binding["expiresAt"].as_str().is_none_or(|s| s.len() != 24)
+                || binding["challengeId"]
+                    .as_str()
+                    .is_none_or(|s| s.len() != 43)
+            {
+                return Err("invalid PQ certificate binding");
+            }
+            let message = canonical_bytes(binding)?;
+            let decode = |value: &Value, len: usize| -> Result<Vec<u8>, &'static str> {
+                let s = value
+                    .as_str()
+                    .filter(|s| s.len() == (len * 4).div_ceil(3))
+                    .ok_or("invalid certificate encoding")?;
+                let bytes = URL_SAFE_NO_PAD
+                    .decode(s)
+                    .map_err(|_| "invalid certificate encoding")?;
+                if bytes.len() != len {
+                    return Err("invalid certificate encoding");
+                }
+                Ok(bytes)
+            };
+            let signature = Signature::from_slice(&decode(&certificate["signature"], 64)?)
+                .map_err(|_| "invalid certificate signature")?;
+            VerifyingKey::from_bytes(public_key)
+                .map_err(|_| "invalid Ed25519 key")?
+                .verify(&message, &signature)
+                .map_err(|_| "invalid certificate signature")?;
+            vaults_crypto::pqc::verify(
+                &decode(&entry["publicKey"], 1952)?,
+                vaults_crypto::pqc::Purpose::TrustTransition,
+                &message,
+                &decode(&certificate["pqSignature"], 3309)?,
+            )
+            .map_err(|_| "invalid PQ certificate signature")?;
+            if generation == 1 {
+                if !binding["currentPublicKey"].is_null()
+                    || certificate.get("previousPqSignature").is_some()
+                {
+                    return Err("invalid initial PQ certificate");
+                }
+            } else {
+                let previous_index = (device.to_owned(), generation - 1);
+                let prior = pins
+                    .get(&previous_index)
+                    .or_else(|| known.get(&previous_index))
+                    .ok_or("PQ predecessor missing")?;
+                if binding["currentPublicKey"] != *prior {
+                    return Err("PQ predecessor changed");
+                }
+                vaults_crypto::pqc::verify(
+                    &decode(&binding["currentPublicKey"], 1952)?,
+                    vaults_crypto::pqc::Purpose::TrustTransition,
+                    &message,
+                    &decode(&certificate["previousPqSignature"], 3309)?,
+                )
+                .map_err(|_| "invalid PQ predecessor signature")?;
+            }
+            pins.insert(index, public.to_owned());
+        }
+        Ok(pins)
+    }
+
     pub fn checkpoint_hash(value: &Value) -> Result<String, &'static str> {
         let mut signed = body(
             value,
@@ -368,3 +472,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pqc_trust_tests;

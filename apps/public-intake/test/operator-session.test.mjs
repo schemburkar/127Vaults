@@ -7,7 +7,7 @@ test('operator cookie expires absolutely after one hour, is signed and rotates w
   const cookie = await createOperatorSession(secret, at, sessions);
   const other = await createOperatorSession(secret, at, sessions);
   assert.match(cookie, /HttpOnly; Secure; SameSite=Strict/);
-  assert.match(cookie, /Path=\/api\/access-admin; Max-Age=3600/);
+  assert.match(cookie, /Path=\/; Max-Age=3600/);
   assert.equal(await validOperatorSession(cookie, secret, at + 3599999, sessions), true);
   assert.equal(await validOperatorSession(cookie, secret, at + 3600000, sessions), false);
   assert.equal(await validOperatorSession(cookie, 'b'.repeat(43), at, sessions), false);

@@ -32,6 +32,7 @@ export function siteConfig(config, state, surface, assets) {
   } else {
     common.vars.SITE_SURFACE = surface;
     common.vars.CUSTOMER_PORTAL_ENABLED = '1';
+    common.vars.CUSTOMER_PQC_AUTH = '1';
     common.vars.CUSTOMER_EMAIL_STORAGE = '1';
     common.vars.CUSTOMER_EMAIL_LOGIN = '1';
     common.vars.CUSTOMER_MANUAL_MAIL = (config.customerEmail ? config.customerEmail.enabled : config.sites.emailLogin) ? '0' : '1';
@@ -42,6 +43,7 @@ export function siteConfig(config, state, surface, assets) {
     });
     if (surface === 'admin') common.triggers.crons = base.triggers.crons;
     if (surface === 'admin') {
+      common.vars.CLOUD_ADMIN_PQC_AUTH='1';
       common.assets.run_worker_first = [...base.assets.run_worker_first, '/cloud-tenants/api/*'];
       if (config.cloudAdmin) Object.assign(common.vars, {
         CLOUD_ADMIN_ACCESS_ISSUER: config.cloudAdmin.accessIssuer, CLOUD_ADMIN_ACCESS_AUDIENCE: config.cloudAdmin.accessAudience,
