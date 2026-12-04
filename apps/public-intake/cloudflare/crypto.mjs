@@ -1,4 +1,5 @@
-import { issuerJwsInput, readIssuerJws } from '../../server/src/issuer-jws.mjs';
+import { issuerJwsInput, readIssuerJws, issuerAlgorithm } from '../../server/src/issuer-jws.mjs';
+export { issuerAlgorithm };
 // Web Crypto only: no filesystem or Node runtime dependencies in the Worker.
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -44,7 +45,9 @@ function pemBytes(pem, label) {
   if (typeof pem !== 'string' || !pem.includes(`-----BEGIN ${label}-----`)) throw Error('Invalid issuer key');
   return from64(pem.replace(`-----BEGIN ${label}-----`, '').replace(`-----END ${label}-----`, '').replace(/\s/g, ''));
 }
-export async function issuer(privatePem, publicPem, algorithm = 'Ed25519') {
+export async function issuer(privatePem, publicPem, algorithm = 'ML-DSA-65', { allowClassical = false } = {}) {
+  algorithm = issuerAlgorithm(algorithm, allowClassical);
+  if (typeof privatePem !== 'string' || privatePem.length > 16384 || typeof publicPem !== 'string' || publicPem.length > 4096) throw Error('Invalid issuer key size');
   if (!['Ed25519','ML-DSA-65'].includes(algorithm)) throw Error('Invalid issuer algorithm');
   const privateKey = algorithm === 'ML-DSA-65'
     ? await crypto.subtle.importKey('jwk', JSON.parse(privatePem), algorithm, false, ['sign'])
@@ -68,7 +71,7 @@ export async function signEnvelope(privateKey, keyId, domain, payload) {
     signature: base64url(await crypto.subtle.sign('Ed25519', privateKey, message)) }) + '\n';
 }
 
-export async function verifyLicenseIssuer(source, keys) {
+export async function verifyLicenseIssuer(source, keys, { allowClassical = false } = {}) {
   try {
     if (typeof source !== 'string' || source.length > 8192) return false;
     const envelope = JSON.parse(source);
@@ -78,6 +81,7 @@ export async function verifyLicenseIssuer(source, keys) {
       const key = await crypto.subtle.importKey('spki',pemBytes(keys[record.keyId],'PUBLIC KEY'),'ML-DSA-65',false,['verify']);
       return await crypto.subtle.verify('ML-DSA-65',key,record.signature,record.message);
     }
+    if (allowClassical !== true) return false;
     const payload = from64(envelope.payload);
     if (envelope.schemaVersion !== 1 || !keys[envelope.keyId]) return false;
     const key = await crypto.subtle.importKey('spki', pemBytes(keys[envelope.keyId], 'PUBLIC KEY'), 'Ed25519', false, ['verify']);

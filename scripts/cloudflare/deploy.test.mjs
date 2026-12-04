@@ -82,7 +82,7 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), '127v-cloudflare-deploy-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const secretsDirectory = join(directory, 'secrets'); await mkdir(secretsDirectory);
-  const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const privateKey = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const issuerPublicKeys = { trial: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) };
   await writeFile(join(secretsDirectory, 'issuer.pem'), privateKey);
   await writeFile(join(secretsDirectory, 'intake-key'), randomBytes(32).toString('hex'));
@@ -117,6 +117,23 @@ test('ML-DSA deployment selects matching keys and enables its runtime on Manage 
   }
   await assert.rejects(loadSecrets({ ...config, issuerAlgorithm: 'Ed25519' }, catalogue));
   await assert.rejects(loadSecrets(config, f.catalogue), /Issuer does not match/);
+});
+
+test('deployment issuer compatibility is explicit and rejects oversized secret files', async t => {
+  const f = await fixture(t);
+  assert.equal(f.config.issuerAlgorithm, 'ML-DSA-65');
+  const state = {databaseId:'11111111-1111-4111-8111-111111111111'};
+  assert.equal(wranglerConfig(f.config,state,f.directory).vars.ALLOW_CLASSICAL_ISSUER,'0');
+  const pair = generateKeyPairSync('ed25519');
+  const catalogue = {...f.catalogue,issuerPublicKeys:{trial:pair.publicKey.export({type:'spki',format:'pem'})}};
+  await writeFile(join(f.config.secretsDirectory,'issuer.pem'),pair.privateKey.export({type:'pkcs8',format:'pem'}));
+  await assert.rejects(loadSecrets({...f.config,issuerAlgorithm:'Ed25519'},catalogue),/compatibility is disabled/);
+  const compatibility = {...f.config,issuerAlgorithm:'Ed25519',allowClassicalIssuer:true};
+  assert.ok((await loadSecrets(compatibility,catalogue)).TRIAL_ISSUER_PRIVATE_KEY);
+  assert.equal(wranglerConfig(compatibility,state,f.directory).vars.ALLOW_CLASSICAL_ISSUER,'1');
+  assert.throws(()=>validateConfig({...f.config,allowClassicalIssuer:'true'},join(f.directory,'config.json')));
+  await writeFile(join(f.config.secretsDirectory,'issuer.pem'),'x'.repeat(16385));
+  await assert.rejects(loadSecrets(compatibility,catalogue),/Invalid deployment secret file/);
 });
 
 test('provisioning is resumable, pins D1 identity and refuses public R2 custom domains', async () => {
@@ -167,7 +184,7 @@ test('configuration and issuer preflight reject secrets in the repository and mi
   assert.throws(() => validateConfig({ ...config, origin: 'http://trial.example.com' }, join(directory, 'config.json')), /Invalid Cloudflare/);
   assert.throws(() => validateConfig({ ...config, origin: 'https://trial.example.com/path' }, join(directory, 'config.json')), /Invalid Cloudflare/);
   assert.throws(() => validateConfig({ ...config, stateDirectory: parse(process.cwd()).root }, join(directory, 'config.json')), /ancestor of the repository/);
-  await assert.rejects(loadSecrets(config, { ...catalogue, issuerPublicKeys: {} }), /Issuer does not match/);
+  await assert.rejects(loadSecrets(config, { ...catalogue, issuerPublicKeys: {} }), /Invalid issuer public key count/);
 });
 
 test('real Wrangler dry-run bundles the Worker and config without account access or deployment', async t => {

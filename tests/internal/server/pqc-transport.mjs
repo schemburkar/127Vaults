@@ -53,7 +53,7 @@ try {
     const {installationId} = JSON.parse(provisioned.stdout.trim());
     const {issueSelfHostedLicense} = await import('../../../scripts/ops/issue-self-hosted-license.mjs');
     const license = issueSelfHostedLicense({installationId,keyId:'disposable-fixture',
-      privateKeyPem:generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}),
+      privateKeyPem:generateKeyPairSync('ml-dsa-65').privateKey.export({type:'pkcs8',format:'pem'}),
       plan:'commercial',majorVersion:null,maxActiveUsers:2,sequence:1,expiresAt:new Date(Date.now()+86400000).toISOString()});
     await writeFile(file('fixture-license.json'),license.license,{mode:0o600});
     await writeFile(file('fixture-license-keys.json'),license.publicKeys,{mode:0o600});

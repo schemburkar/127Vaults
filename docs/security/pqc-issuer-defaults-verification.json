@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-12-04T11:39:39.866Z",
+  "baseRevision": "47744482b34d120a515d8a894ca3a631a28eaf32",
+  "sourceBlobs": {
+    "apps/public-intake/cloudflare/crypto.mjs": "461d5fa74706a887ebdf279c04c8afb317e6d4fa",
+    "apps/public-intake/cloudflare/development.mjs": "cee17d732eddc9fe30fa2e15faf423fd74cd0559",
+    "apps/public-intake/cloudflare/license-validation.mjs": "4f1b0c12d578d3a5f1265f7f56ed784c2b07a63a",
+    "apps/public-intake/cloudflare/worker.mjs": "d71048cb78671548f4ed1eaa8bf3f2422a49bf2e",
+    "apps/public-intake/test/cloudflare-worker.test.mjs": "cedf828afc68df752b4b35c043de1a86a964d8a0",
+    "apps/server/src/issuer-jws.mjs": "2f3af534e148b801541ab394a35a8b0306ac499b",
+    "apps/server/test/license-status.test.mjs": "fec37fa27a207632f894c4c12431d9ebdc64c11a",
+    "apps/server/test/license-write-guard.test.mjs": "1654f476c09617f5505882d3d324803d748a8600",
+    "apps/server/test/subscription-refresh.test.mjs": "778dd22e2035a7d5cfa5b6da3126269782fd540a",
+    "docs/security/pqc-phase-one.md": "63c13d3da3f1228357bf98adb540ac9861e6fbc8",
+    "release.ps1": "fe9aa73efe0804e98c559b823706ace4083950f4",
+    "scripts/cloudflare/config.mjs": "e390d01d93905c7b078e9e0c152d98e45c0fee40",
+    "scripts/cloudflare/deploy.test.mjs": "d971e0735d7aee4e572ac4efeb084a13b2dbb303",
+    "scripts/ops/issue-license-revocation.mjs": "bf2a893ee262633181a7a8ed078bd8069147166e",
+    "scripts/ops/issue-license-revocation.test.mjs": "204bb864d6238f4da7979ac3fb81c87eb99facd4",
+    "scripts/ops/issue-self-hosted-license.mjs": "0048b491ccc72cdf11a48b5ade93112a7427b1dc",
+    "scripts/ops/issue-self-hosted-license.test.mjs": "1f4fe9466c89e0a467fc285a83a73dee7dcd5aa3",
+    "scripts/ops/make-server-bundle.mjs": "620aea3c9485ab78370533d6901ab95951e20cd7",
+    "scripts/ops/mock-issuer-keygen.mjs": "9d38e94b771f2139be82f0d75c8e81869b5a4a77",
+    "scripts/ops/prepare-private-trial.mjs": "1ed641a8e87e6bd6e9328bd83b66f0c9f9f03a82",
+    "scripts/ops/sign-issuer-record.mjs": "ad6bb3c3949c4b326f36ce0e4359f6b78f1899f5",
+    "scripts/release/plan.mjs": "4dca0a14cf86bf72e89e56ded651c6f486af4910",
+    "scripts/release/release.mjs": "d0f2585a57a5ae655a3b8b188cc8a4686c32f6ba",
+    "scripts/release/release.test.mjs": "78d1582a036cc99ccdcfc81c1dc8c46f90594892",
+    "scripts/release/set.mjs": "bf2395662e53d2e13c13850a8fd8b1981f6196f7",
+    "scripts/release/set.test.mjs": "52e75c2293fa55d975b019be168312caa74938cb",
+    "scripts/sites/local.mjs": "715d5c5fa7113a20206c1c52ea7453996b576479",
+    "scripts/sites/pqc-local-migration.test.mjs": "d40ff5ac2562e32d69e5e250fe073b0684ce3edb",
+    "tests/internal/server/pqc-transport.mjs": "c4a259fb3fcdb027179961cdb9529b9026ffdeb0",
+    "tests/internal/server/server-release-smoke.mjs": "bc6a2e6632d38073a56bb3019d5bedccf0bb6394",
+    "scripts/ops/issuer-key.mjs": "9799b4600c2376f6d317301fbea9d7f0eb64d5f3",
+    "scripts/ops/issuer-key.test.mjs": "a7632963e1f121bf9a08ca5972a7ab308f2cc8da"
+  },
+  "checks": [
+    {
+      "name": "Combined issuer, Worker, preview and release regression",
+      "tests": 144,
+      "pass": 142,
+      "fail": 2,
+      "skipped": 0,
+      "note": "Two failures corrected: bounded authenticated ML-DSA upload and Worker restart runtime/persistence."
+    },
+    {
+      "name": "Corrected Worker routes and signer-cache policy",
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "name": "Final issuer policy and release regressions",
+      "tests": 27,
+      "pass": 27,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "name": "Changed Node operator entry points and launcher syntax",
+      "passed": true
+    },
+    {
+      "name": "PowerShell launcher, release and publication entry point syntax",
+      "passed": true
+    },
+    {
+      "name": "Dev launcher and both publication workflow command review",
+      "passed": true,
+      "note": "Existing scripted gates retained; no publication. Explicit compatibility propagates through coordinated release, catalogue and isolated smoke driver."
+    }
+  ],
+  "limitations": [
+    "Full combined suite was not rerun after targeted corrections; affected tests passed.",
+    "No installer build, live deployment, production email or live key migration.",
+    "CodeQL for resulting commit remains pending push."
+  ],
+  "cryptography": {
+    "generation": "Node generateKeyPairSync ML-DSA-65 using fresh OS entropy; import and signing failures throw",
+    "worker": "Web Crypto ML-DSA-65; random 32-byte challenge checks key pairing",
+    "bounds": "Private key 16 KiB; public pin 4 KiB; max eight pins, one suite; licence envelope 8 KiB; authenticated development upload 12 KiB",
+    "compatibility": "Explicit trusted operator flags; default off; no customer UI"
+  }
+}

@@ -5,7 +5,7 @@ import { issueLicenseRevocation } from './issue-license-revocation.mjs';
 import { verifyLicenseRevocationFile } from '../../apps/server/src/license-status.mjs';
 
 test('issuer signs a revocation for exactly one installation and license', () => {
-  const pair = generateKeyPairSync('ed25519');
+  const pair = generateKeyPairSync('ml-dsa-65');
   const privateKeyPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' });
   const keys = { test: pair.publicKey.export({ type: 'spki', format: 'pem' }) };
   const installationId = randomUUID();

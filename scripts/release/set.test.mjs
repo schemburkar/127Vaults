@@ -22,7 +22,7 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), '127vaults-release-set-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
-  const issuer = { trial: generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }) };
+  const issuer = { trial: generateKeyPairSync('ml-dsa-65').publicKey.export({ type: 'spki', format: 'pem' }) };
   async function release(directory, product, platform, version) {
     await mkdir(directory, { recursive: true });
     const extension = { server: 'tar.gz', extension: 'zip', cli: 'zip', desktop: 'exe', installer: 'zip' }[product];

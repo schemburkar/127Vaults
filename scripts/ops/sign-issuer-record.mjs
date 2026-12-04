@@ -1,7 +1,8 @@
 import { sign } from 'node:crypto';
-import { issuerJwsInput } from '../../apps/server/src/issuer-jws.mjs';
+import { issuerJwsInput, issuerAlgorithm } from '../../apps/server/src/issuer-jws.mjs';
 
-export function signIssuerRecord(key, keyId, domain, bytes) {
+export function signIssuerRecord(key, keyId, domain, bytes, { allowClassical = false } = {}) {
+  issuerAlgorithm(key.asymmetricKeyType === 'ml-dsa-65' ? 'ML-DSA-65' : key.asymmetricKeyType === 'ed25519' ? 'Ed25519' : 'unsupported', allowClassical);
   if (key.asymmetricKeyType === 'ml-dsa-65') {
     const {envelope,message} = issuerJwsInput(keyId,domain,bytes);
     return JSON.stringify({...envelope,signature:sign(null,message,key).toString('base64url')}) + '\n';

@@ -193,11 +193,11 @@ export async function buildSet(request, settings, active, deps = defaults) {
           // Keep every newly built package on this exact snapshot. Resume already completed set outputs above.
           force: true,
           wslDistro: settings.wslDistro, wslUser: settings.wslUser, linuxCacheRoot: settings.linuxCacheRoot,
-          ...(product === 'server' ? { issuerPublicKeys: issuer } : {}) });
+          ...(product === 'server' ? { issuerPublicKeys: issuer, allowClassicalIssuer: active.allowClassicalIssuer === true } : {}) });
       }
     }
     await deps.verifyEmbeddedAgreements(plan.releaseDirectories, settings);
-    const catalogue = retainPreviousMajors(await deps.prepareTrialCatalogue({ releaseDirectories: plan.releaseDirectories, requiredFeatureRevision: plan.revision, issuerKeyId: active.issuerKeyId }),
+    const catalogue = retainPreviousMajors(await deps.prepareTrialCatalogue({ releaseDirectories: plan.releaseDirectories, requiredFeatureRevision: plan.revision, issuerKeyId: active.issuerKeyId, allowClassicalIssuer: active.allowClassicalIssuer === true }),
       plan.baseline, await json(join(active.stateDirectory, 'state.json')));
     const catalogueFile = join(plan.directory, 'catalogue.json'); await saveJson(catalogueFile, catalogue);
     const baselineServer = plan.baseline.artifacts.find(a => a.id === 'server');
@@ -206,7 +206,8 @@ export async function buildSet(request, settings, active, deps = defaults) {
     await deps.execute(process.execPath, [join(repository, 'tests/internal/server/server-release-smoke.mjs'),
       '--bundle', server.path, '--upgrade-from', baselineServer.path, '--work', work,
       '--compose-provider', settings.composeProvider, '--port', String(settings.port),
-      '--issuer-private-key', join(active.secretsDirectory, 'issuer.pem')], { env });
+      '--issuer-private-key', join(active.secretsDirectory, 'issuer.pem'),
+      ...(active.allowClassicalIssuer === true ? ['--allow-classical-issuer','true'] : [])], { env });
     const acceptance = await json(join(work, 'evidence.json'));
     if (acceptance.status !== 'passed' || acceptance.archiveSha256 !== server.sha256 || acceptance.checks?.length < 9 || acceptance.checks.some(c => c.status !== 'passed')) throw Error('Server upgrade/restore acceptance is incomplete.');
     const record = { schemaVersion: 1, status: 'tested', revision: plan.revision, label: plan.label, versions: plan.versions,

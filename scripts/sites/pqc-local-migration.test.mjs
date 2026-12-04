@@ -2,11 +2,22 @@ import {createRequire} from 'node:module';
 import {Miniflare as LegacyMiniflare} from 'miniflare';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,generateKeyPairSync} from 'node:crypto';
 import {createLocalSites} from './local.mjs';
+test('classical preview issuer is preserved and requires explicit compatibility',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'127v-classical-preview-'));
+ let preview;
+ t.after(async()=>{await preview?.close();await rm(directory,{recursive:true,force:true})});
+ const pem=generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'});
+ await writeFile(join(directory,'issuer.pem'),pem);
+ await assert.rejects(createLocalSites({directory}),/compatibility is disabled/);
+ assert.equal(await readFile(join(directory,'issuer.pem'),'utf8'),pem);
+ preview=await createLocalSites({directory,allowClassicalIssuer:true});
+ assert.equal((await preview.request('public','/')).status,200);
+});
 test('modern local crypto runtime retains the previous D1 preview database without resetting records',async t=>{
  const directory=await mkdtemp(join(tmpdir(),'127v-pqc-local-migration-'));let legacy,modern;
  t.after(async()=>{await legacy?.dispose();await modern?.close();await rm(directory,{recursive:true,force:true})});

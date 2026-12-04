@@ -2,6 +2,7 @@ import { createHash, createPublicKey } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { validateIssuerPublicKeys } from '../ops/issuer-key.mjs';
 import { execute } from './process.mjs';
 
 export const products = ['desktop', 'cli', 'extension', 'server', 'installer'];
@@ -86,6 +87,8 @@ export async function builderFingerprint() {
   const contents = await Promise.all(paths.map(path => readFile(resolve(import.meta.dirname, path))));
   contents.push(await readFile(resolve(import.meta.dirname, '../ops/make-server-bundle.mjs')));
   contents.push(await readFile(resolve(import.meta.dirname, '../extension-assets.mjs')));
+  contents.push(await readFile(resolve(import.meta.dirname, '../ops/issuer-key.mjs')));
+  contents.push(await readFile(resolve(import.meta.dirname, '../../apps/server/src/issuer-jws.mjs')));
   return hash(Buffer.concat(contents));
 }
 export async function createPlan(request) {
@@ -116,6 +119,7 @@ export async function createPlan(request) {
       if (issuerSuite && issuerSuite !== suite) throw Error('Issuer public keys must use one signing suite.');
       issuerSuite = suite;
     }
+    validateIssuerPublicKeys(issuerPublicKeys, {allowClassical:request.allowClassicalIssuer});
     source.fingerprint = hash(source.fingerprint + '\0' + JSON.stringify(issuerPublicKeys));
   }
   const version = numericVersion(request.version || await configuredVersion(repository, revision, product), product);
@@ -128,7 +132,7 @@ export async function createPlan(request) {
   if (nested(cacheRelative) || nested(outputRelative)) throw Error('CacheRoot and OutputRoot must be separate directories, neither nested inside the other.');
   if (experimentalMac) source.fingerprint = hash(source.fingerprint + '\0experimental-macos-x64');
   return { product, platforms, experimentalMac, revision, ref, label, packageVersion: version, inputFingerprint: source.fingerprint,
-    inputEntries: source.entries, issuerPublicKeys, builderFingerprint: await builderFingerprint(), repository, outputRoot, cacheRoot,
+    inputEntries: source.entries, issuerPublicKeys, allowClassicalIssuer: request.allowClassicalIssuer === true, builderFingerprint: await builderFingerprint(), repository, outputRoot, cacheRoot,
     engine: request.engine || 'podman', force: Boolean(request.force || request.refreshImages), refreshImages: Boolean(request.refreshImages),
     compatibility: { api: 'v1', nativeMessaging: ['desktop', 'cli', 'extension'].includes(product) ? 1 : null,
       minimumServerVersion: null, status: 'informational; version compatibility policy is not yet defined' },

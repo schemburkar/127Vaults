@@ -63,7 +63,8 @@ test('signed license grace blocks writes and renewal reopens them', async () => 
     assert.equal((await fetch(`${url}/api/v1/vaults`, { method: 'POST', headers })).status, 204);
     const signed = JSON.parse(await readFile(licenseFile, 'utf8'));
     const licenseId = JSON.parse(Buffer.from(signed.payload, 'base64url').toString()).licenseId;
-    await writeFile(revocationFile, issueLicenseRevocation({
+    await writeFile(revocationFile, issueLicenseRevocation({ allowClassicalIssuer:true, // Deliberate legacy-envelope fixture.
+
       privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }), keyId: 'test', installationId,
       licenseId, now: new Date('2026-10-07T00:00:00.000Z'), revokedAt: 'now' }));
     const revokedGuard = createLicenseWriteGuard({ pool: { query: async () => ({ rows: [{ id: installationId }] }) },

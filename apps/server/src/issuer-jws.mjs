@@ -1,4 +1,10 @@
 // RFC 7515 flattened JSON serialization with RFC 9964 ML-DSA-65.
+// Trusted operator/build policy, never a value from a signed envelope or visitor.
+export function issuerAlgorithm(algorithm = 'ML-DSA-65', allowClassical = false) {
+  if (algorithm === 'ML-DSA-65') return algorithm;
+  if (algorithm === 'Ed25519' && allowClassical === true) return algorithm;
+  throw Error('Classical issuer compatibility is disabled; ML-DSA-65 is required');
+}
 const mediaTypes = new Map([
   ['127Vaults license v1', 'application/127vaults-license+jws'],
   ['127Vaults license revocation v1', 'application/127vaults-revocation+jws'],

@@ -48,7 +48,8 @@ test('current license enters revoked state but a renewed license is unaffected',
     const first = payload();
     await writeFile(licenseFile, file(first));
     await writeFile(publicKeyFile, JSON.stringify(publicKeys));
-    await writeFile(revocationFile, issueLicenseRevocation({
+    await writeFile(revocationFile, issueLicenseRevocation({ allowClassicalIssuer:true, // Deliberate legacy-envelope fixture.
+
       privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }), keyId: 'test', installationId,
       licenseId: first.licenseId, now, revokedAt: now.toISOString() }));
     const options = { licenseFile, publicKeyFile, revocationFile, installationId, now };

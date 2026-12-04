@@ -1,3 +1,4 @@
+import { validateIssuerPublicKeys } from './issuer-key.mjs';
 // Build an offline test bundle from a source checkout with the pinned Rust/WASM tools.
 import { spawn } from 'node:child_process';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -28,6 +29,7 @@ if (argv.includes('--issuer-public-keys') && !issuerKeysPath) throw Error('Suppl
 let issuerKeys;
 if (issuerKeysPath) {
   issuerKeys = JSON.parse(await readFile(resolve(issuerKeysPath), 'utf8'));
+  validateIssuerPublicKeys(issuerKeys, {allowClassical:argv.includes('--allow-classical-issuer')});
   if (!issuerKeys || typeof issuerKeys !== 'object' || Array.isArray(issuerKeys)
     || Object.keys(issuerKeys).length < 1 || Object.keys(issuerKeys).length > 8) throw Error('Invalid issuer public-key catalogue.');
   for (const [keyId, pem] of Object.entries(issuerKeys)) {

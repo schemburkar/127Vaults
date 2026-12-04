@@ -1,10 +1,10 @@
 import { from64, verifyLicenseIssuer } from './crypto.mjs';
 
 // Operator-only entitlement policy. Public requests cannot select development.
-export async function developmentPolicy(input, keys, at) {
+export async function developmentPolicy(input, keys, at, issuerPolicy = {}) {
   if (Object.keys(input).join(',') === 'license') {
     const license = typeof input.license === 'string' ? input.license : JSON.stringify(input.license);
-    if (!await verifyLicenseIssuer(license,keys)) throw Error('invalid_development_license');
+    if (!await verifyLicenseIssuer(license,keys,issuerPolicy)) throw Error('invalid_development_license');
     const payload = JSON.parse(new TextDecoder().decode(from64(JSON.parse(license).payload)));
     if (payload.plan !== 'development' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(payload.installationId ?? '')
       || !Number.isSafeInteger(payload.maxActiveUsers) || payload.maxActiveUsers < 1 || payload.maxActiveUsers > 100

@@ -725,7 +725,8 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
 });
 
 async function fixture(t, options = {}) {
-  const signingKey = generateKeyPairSync(options.pqIssuer ? 'ml-dsa-65' : 'ed25519').privateKey;
+  const pqIssuer = options.pqIssuer !== false;
+  const signingKey = generateKeyPairSync(pqIssuer ? 'ml-dsa-65' : 'ed25519').privateKey;
   const issuerPrivateKey = signingKey.export({ type: 'pkcs8', format: 'pem' });
   const publicKeys = { trial: createPublicKey(issuerPrivateKey).export({ type: 'spki', format: 'pem' }) };
   const operatorToken = randomBytes(32).toString('base64url'), intakeKey = randomBytes(32).toString('hex');
@@ -739,11 +740,11 @@ async function fixture(t, options = {}) {
   const bindings = { PUBLIC_INTAKE_ORIGIN: origin, OPERATOR_TOKEN: operatorToken, INTAKE_KEY: intakeKey,
     TRIAL_ISSUER_KEY_ID: 'trial', TRIAL_ISSUER_PRIVATE_KEY: issuerPrivateKey, TRIAL_CATALOGUE_KEY: 'releases/test/catalogue.json',
     TRIAL_SOURCE_REVISION: 'a'.repeat(40), TRIAL_CATALOGUE_SHA256: createHash('sha256').update(catalogueSource).digest('hex'),
-    ...(options.pqIssuer ? {TRIAL_ISSUER_ALGORITHM:'ML-DSA-65',TRIAL_ISSUER_PRIVATE_KEY:JSON.stringify(signingKey.export({format:'jwk'}))} : {}),
+    ...(pqIssuer ? {TRIAL_ISSUER_ALGORITHM:'ML-DSA-65',ALLOW_CLASSICAL_ISSUER:'0',TRIAL_ISSUER_PRIVATE_KEY:JSON.stringify(signingKey.export({format:'jwk'}))} : {TRIAL_ISSUER_ALGORITHM:'Ed25519',ALLOW_CLASSICAL_ISSUER:'1'}),
     ...(options.bindings ?? {}) };
   const mfOptions = { modules: true, modulesRoot: root, script: await testWorker(fileURLToPath(new URL('../cloudflare/worker.mjs', import.meta.url))),
     modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
-    ...((options.pqIssuer||options.pqAuth) ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
+    ...((pqIssuer||options.pqAuth) ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
     compatibilityDate: '2026-07-01', bindings, d1Databases: ['DB'], r2Buckets: ['ARTIFACTS'],
     ...(options.assetsDirectory ? { assets: { directory: options.assetsDirectory, binding: 'ASSETS',
       routerConfig: { has_user_worker: true, static_routing: { user_worker: ['/api/*'] } },
@@ -752,10 +753,10 @@ async function fixture(t, options = {}) {
     ...(options.outboundService ? { outboundService: options.outboundService } : {}),
     ...(options.persistDirectory ? { d1Persist: join(options.persistDirectory, 'd1'), r2Persist: join(options.persistDirectory, 'r2') } : {}) };
   let mf;
-  if (options.cliRuntime) {
+  if (options.cliRuntime || pqIssuer) {
     const require = createRequire(import.meta.url);
     const bundled = createRequire(require.resolve('wrangler/package.json'))('miniflare');
-    mf = new bundled.Miniflare(bundled.convertV4MiniflareOptions({ ...mfOptions, modulesRules: undefined, modulesRoot: undefined }));
+    mf = new bundled.Miniflare({...bundled.convertV4MiniflareOptions({ ...mfOptions, modulesRules: undefined, modulesRoot: undefined }),...(options.persistDirectory ? {resourcePersistencePath:options.persistDirectory} : {})});
   } else mf = new Miniflare(mfOptions);
   let disposed = false;
   const dispose = () => { if (!disposed) { disposed = true; return mf.dispose(); } };
@@ -789,6 +790,26 @@ async function fixture(t, options = {}) {
     get, post, submit, approve, requestInput, env: { ...bindings, DB: db, ARTIFACTS: bucket } };
 }
 
+test('issuer cache cannot retain classical signing after policy or key material changes',async t=>{
+  const f=await fixture(t,{pqIssuer:false});
+  const approve=async id=>handleRequest(new Request(origin+`${admin}/${id}/approve`,{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:`Bearer ${f.operatorToken}`},
+    body:JSON.stringify({maxUsers:5})}),f.env);
+  assert.equal((await approve(await f.submit('first@example.com'))).status,200);
+  const next=await f.submit('second@example.com');
+  f.env.ALLOW_CLASSICAL_ISSUER='0';
+  assert.equal((await approve(next)).status,503);
+  f.env.ALLOW_CLASSICAL_ISSUER='1';
+  const original=f.env.TRIAL_ISSUER_PRIVATE_KEY;
+  f.env.TRIAL_ISSUER_PRIVATE_KEY=generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'});
+  assert.equal((await approve(next)).status,503);
+  f.env.TRIAL_ISSUER_PRIVATE_KEY=original;
+  f.env.TRIAL_ISSUER_ALGORITHM='ML-DSA-65';
+  assert.equal((await approve(next)).status,503);
+  f.env.TRIAL_ISSUER_ALGORITHM='Ed25519';
+  assert.equal((await approve(next)).status,200);
+});
+
 test('operator attaches an existing development license without changing identity, expiry or signed bytes',async t=>{
   const f=await fixture(t),id=await f.submit(),installationId=randomUUID();
   const expiresAt=new Date(Date.now()+365*86400000).toISOString();
@@ -796,6 +817,7 @@ test('operator attaches an existing development license without changing identit
     plan:'development',majorVersion:null,maxActiveUsers:5,sequence:3,expiresAt});
   assert.equal((await f.post(`${admin}/${id}/approve-development`,{license})).status,401);
   assert.equal((await f.post(`${admin}/${id}/approve-development`,{license:'{}'},f.operatorToken)).status,400);
+  assert.equal((await f.post(`${admin}/${id}/approve-development`,{license:'x'.repeat(12289)},f.operatorToken)).status,413);
   const response=await f.post(`${admin}/${id}/approve-development`,{license},f.operatorToken);
   assert.equal(response.status,200,await response.clone().text());const a=await response.json();const token=a.link.split('.').at(-1),base=`/api/trials/${id}`;
   assert.equal(a.kind,'development');assert.equal(a.installationId,installationId);assert.equal(a.expiresAt,expiresAt);
@@ -1072,7 +1094,9 @@ test('durable D1/R2 state survives a fresh Worker runtime without issuing anothe
   const installationId = randomUUID(); await f.post(`${a.base}/activate`, { installationId }, a.token);
   const license = await (await f.get(`${a.base}/license`, a.token)).text();
   await f.dispose();
-  const restarted = new Miniflare(f.mfOptions); t.after(() => restarted.dispose());
+  const require = createRequire(import.meta.url);
+  const runtime = createRequire(require.resolve('wrangler/package.json'))('miniflare');
+  const restarted = new runtime.Miniflare({...runtime.convertV4MiniflareOptions({...f.mfOptions,modulesRules:undefined,modulesRoot:undefined}),resourcePersistencePath:directory}); t.after(() => restarted.dispose());
   t.after(() => rm(directory, { recursive: true, force: true }));
   const options = { headers: { Authorization: `Bearer ${a.token}` } };
   assert.equal(await (await restarted.dispatchFetch(origin + a.base + '/license', options)).text(), license);

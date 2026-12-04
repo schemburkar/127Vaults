@@ -166,7 +166,8 @@ async function build(plan, platform, attempt) {
     const issuerFile = join(attempt, 'issuer-keys.json');
     if (plan.issuerPublicKeys) await writeFile(issuerFile, JSON.stringify(plan.issuerPublicKeys, null, 2) + '\n', { flag: 'wx' });
     await runMakeBundle([join(stage, `127vaults-server-${plan.packageVersion}-linux-amd64`),
-      ...(plan.issuerPublicKeys ? ['--issuer-public-keys', issuerFile] : []), ...(plan.engine === 'docker' ? ['--docker'] : [])],
+      ...(plan.issuerPublicKeys ? ['--issuer-public-keys', issuerFile] : []),
+      ...(plan.allowClassicalIssuer ? ['--allow-classical-issuer'] : []), ...(plan.engine === 'docker' ? ['--docker'] : [])],
       { checkout: source, packageVersion: plan.packageVersion, provenance: { revision: plan.revision, sourceDirty: false },
         image: `localhost/127vaults-server:release-${plan.inputFingerprint.slice(0, 16)}`, refreshImages: plan.refreshImages });
   }

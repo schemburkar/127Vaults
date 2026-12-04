@@ -90,7 +90,7 @@ test('server trial issuer keys affect cached inputs and private keys cannot be s
     await writeFile(join(item.repository, 'apps/server/package.json'), JSON.stringify({ version: '0.0.0' }));
     await git(item.repository, ['add', '.']); await git(item.repository, ['commit', '-qm', 'server metadata']);
     const file = join(item.directory, 'issuer-keys.json');
-    const first = generateKeyPairSync('ed25519'), second = generateKeyPairSync('ed25519');
+    const first = generateKeyPairSync('ml-dsa-65'), second = generateKeyPairSync('ml-dsa-65');
     await writeFile(file, JSON.stringify({ trial: first.publicKey.export({ type: 'spki', format: 'pem' }) }));
     const plain = await createPlan({ ...item, product: 'server' });
     const pinned = await createPlan({ ...item, product: 'server', issuerPublicKeys: file });
@@ -100,9 +100,10 @@ test('server trial issuer keys affect cached inputs and private keys cannot be s
     await assert.rejects(createPlan({ ...item, product: 'extension', issuerPublicKeys: file }), /only to server/);
     await writeFile(file, JSON.stringify({ trial: first.privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
     await assert.rejects(createPlan({ ...item, product: 'server', issuerPublicKeys: file }));
-    const pq = generateKeyPairSync('ml-dsa-65').publicKey.export({ type: 'spki', format: 'pem' });
+    const pq = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' });
     await writeFile(file, JSON.stringify({ next: pq }));
-    assert.notEqual((await createPlan({ ...item, product: 'server', issuerPublicKeys: file })).inputFingerprint, pinned.inputFingerprint);
+    await assert.rejects(createPlan({ ...item, product: 'server', issuerPublicKeys: file }), /compatibility is disabled/);
+    assert.notEqual((await createPlan({ ...item, product: 'server', issuerPublicKeys: file, allowClassicalIssuer:true })).inputFingerprint, pinned.inputFingerprint);
     await writeFile(file, JSON.stringify({ next: pq, legacy: first.publicKey.export({ type: 'spki', format: 'pem' }) }));
     await assert.rejects(createPlan({ ...item, product: 'server', issuerPublicKeys: file }), /one signing suite/);
   } finally { await cleanup(item.directory); }

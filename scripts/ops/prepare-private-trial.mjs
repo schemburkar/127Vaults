@@ -1,5 +1,5 @@
 // Prepare explicit private-test delivery, never publish or send email.
-import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileHash, verifyRelease } from '../release/verify-release.mjs';
 import { outside } from '../release/plan.mjs';
+import { generateIssuerMaterial, validateIssuerPublicKeys } from './issuer-key.mjs';
 const repository = resolve(import.meta.dirname, '../..');
 const run = promisify(execFile);
 
@@ -21,6 +22,7 @@ export async function prepareTrialCatalogue(config) {
     products.add(manifest.product);
     if (manifest.product === 'server') {
       if (server || !manifest.issuerPublicKeys?.[config.issuerKeyId]) throw Error('One server release with pinned trial issuer keys is required.');
+      validateIssuerPublicKeys(manifest.issuerPublicKeys, {allowClassical:config.allowClassicalIssuer});
       server = manifest;
     }
     const files = [...manifest.files, ...await Promise.all(['release.json', 'SHA256SUMS'].map(async name => ({
@@ -42,7 +44,10 @@ export async function prepareTrialCatalogue(config) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [command, input, output] = process.argv.slice(2);
+    const args = process.argv.slice(2), allowClassical = args.at(-1) === '--allow-classical-issuer';
+    if (allowClassical) args.pop();
+    const [command, input, output, ...extra] = args;
+    if (extra.length || allowClassical && command !== 'init') throw Error('Invalid trial preparation arguments');
     if (command === 'init' && input && !output) {
       const directory = outside(repository, input, 'Trial secrets directory');
       await mkdir(directory, { recursive: false, mode: 0o700 });
@@ -54,10 +59,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         await run('icacls.exe', [directory, '/inheritance:r', '/grant:r', `${identity}:(OI)(CI)F`,
           '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], { windowsHide: true });
       }
-      const { privateKey } = generateKeyPairSync('ed25519');
-      const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
-      const keys = { trial: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) };
-      for (const [name, value] of Object.entries({ 'issuer.pem': pem, 'issuer-keys.json': JSON.stringify(keys, null, 2) + '\n',
+      const material = generateIssuerMaterial({ algorithm: allowClassical ? 'Ed25519' : 'ML-DSA-65', allowClassical });
+      const keys = { trial: material.publicKeyPem };
+      for (const [name, value] of Object.entries({ 'issuer.pem': material.privateKeyPem, 'issuer-keys.json': JSON.stringify(keys, null, 2) + '\n',
+        'issuer-policy.json': JSON.stringify({ issuerAlgorithm: material.algorithm, allowClassicalIssuer: allowClassical }, null, 2) + '\n',
         'operator-token': randomBytes(32).toString('base64url') + '\n', 'intake-key': randomBytes(32).toString('hex') + '\n' })) {
         await writeFile(join(directory, name), value, { flag: 'wx', mode: 0o600 });
       }

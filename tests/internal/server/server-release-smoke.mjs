@@ -16,10 +16,11 @@ const root = resolve(import.meta.dirname, '../../..');
 const options = {};
 for (let i = 2; i < process.argv.length; i += 2) {
   const name = process.argv[i], value = process.argv[i + 1];
-  if (!['--bundle', '--work', '--compose-provider', '--port', '--upgrade-from', '--issuer-private-key'].includes(name) || !value || options[name]) throw Error('Use --bundle <server archive> --work <new external directory> --compose-provider <path> [--port <free loopback port>] [--upgrade-from <old archive>] [--issuer-private-key <protected fixture issuer>].');
+  if (!['--bundle', '--work', '--compose-provider', '--port', '--upgrade-from', '--issuer-private-key', '--allow-classical-issuer'].includes(name) || !value || options[name]) throw Error('Use --bundle <server archive> --work <new external directory> --compose-provider <path> [--port <free loopback port>] [--upgrade-from <old archive>] [--issuer-private-key <protected fixture issuer>].');
   options[name] = value;
 }
 if (!options['--bundle'] || !options['--work'] || !options['--compose-provider'] || !options['--issuer-private-key']) throw Error('Bundle, workspace, Compose provider and fixture issuer key are required.');
+if (options['--allow-classical-issuer'] !== undefined && !['true','false'].includes(options['--allow-classical-issuer'])) throw Error('Invalid issuer compatibility flag');
 const work = resolve(options['--work']), archive = resolve(options['--bundle']);
 const rel = relative(root, work);
 if (!rel || !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)) throw Error('Fixture workspace must be outside the checkout.');
@@ -146,7 +147,7 @@ try {
   const id = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/.exec(await operator(source, ['install', 'identify', ...provider]))?.[0]; assert.ok(id);
   if (options['--issuer-private-key']) {
     await check('signed commercial fixture license before upgrade', async () => {
-      const signed = issueSelfHostedLicense({ privateKeyPem: await readFile(resolve(options['--issuer-private-key']), 'utf8'),
+      const signed = issueSelfHostedLicense({ allowClassicalIssuer: options['--allow-classical-issuer'] === 'true', privateKeyPem: await readFile(resolve(options['--issuer-private-key']), 'utf8'),
         keyId: 'trial', installationId: id, plan: 'commercial', majorVersion: null,
         maxActiveUsers: 5, sequence: 1, expiresAt: new Date(Date.now() + 86400000).toISOString() });
       const file = join(work, 'fixture-license.json'); await writeFile(file, signed.license, { mode: 0o600, flag: 'wx' });

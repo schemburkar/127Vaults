@@ -1,11 +1,12 @@
 import { testWorker } from '../cloudflare/test-worker.mjs';
+import { generateIssuerMaterial, readIssuerPrivateKey } from '../ops/issuer-key.mjs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const {Miniflare,convertV4MiniflareOptions}=createRequire(require.resolve('wrangler/package.json'))('miniflare');
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createHash, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile, rmdir, realpath, appendFile } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +63,7 @@ async function localAssetService(site) {
     return new Response(request.method === 'HEAD' ? null : files.get(file), { headers: { ...headers, 'Content-Type': types[file.split('.').at(-1)] ?? 'application/octet-stream' } });
   };
 }
-export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false } = {}) {
+export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false, allowClassicalIssuer = false } = {}) {
   origins = validateOrigins(origins); directory = validatePreviewDirectory(directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   directory = validatePreviewDirectory(await realpath(directory));
@@ -78,7 +79,9 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
   try {
     const intakeKey = await ensureFile(join(directory, 'intake-key'), () => randomBytes(32).toString('hex'));
     const operatorToken = await ensureFile(join(directory, 'operator-token'), () => randomBytes(32).toString('base64url'));
-    const privateKey = await ensureFile(join(directory, 'issuer.pem'), () => generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    const privateKey = await ensureFile(join(directory, 'issuer.pem'), () => generateIssuerMaterial().privateKeyPem);
+    const issuerKey = readIssuerPrivateKey(privateKey, { allowClassical: allowClassicalIssuer });
+    const issuerAlgorithm = issuerKey.asymmetricKeyType === 'ml-dsa-65' ? 'ML-DSA-65' : 'Ed25519';
     if (!/^[a-f0-9]{64}$/.test(intakeKey) || !/^[A-Za-z0-9_-]{43}$/.test(operatorToken)) throw Error('Invalid local preview credentials; no identity was reset.');
     const build = join(directory, 'assets', crypto.randomUUID()); await mkdir(build, { recursive: true });
     const sites = {};
@@ -88,7 +91,7 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
     const archive = '127Vaults local site preview sample. This is not an installable server package.\n';
     const sha256 = createHash('sha256').update(archive).digest('hex');
     const catalogue = { schemaVersion: 1, sourceRevision: '0'.repeat(40),
-      issuerPublicKeys: { trial: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) },
+      issuerPublicKeys: { trial: createPublicKey(issuerKey).export({ type: 'spki', format: 'pem' }) },
       artifacts: [{ id: 'server', filename: 'local-preview-server.tar', label: 'Sample server package for local preview only',
         objectKey: 'releases/local/server.tar', etag: createHash('md5').update(archive).digest('hex'), sha256, sizeBytes: Buffer.byteLength(archive) }] };
     const catalogueSource = JSON.stringify(catalogue);
@@ -102,7 +105,8 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
       CUSTOMER_EMAIL_MODE: 'capture',
       CUSTOMER_EMAIL_STORAGE: '1',
       CUSTOMER_ORIGIN: origins.customer, ADMIN_ORIGIN: origins.admin,
-      TRIAL_ISSUER_KEY_ID: 'trial', TRIAL_ISSUER_PRIVATE_KEY: privateKey, TRIAL_CATALOGUE_KEY: 'releases/local/catalogue.json',
+      TRIAL_ISSUER_KEY_ID: 'trial', TRIAL_ISSUER_ALGORITHM: issuerAlgorithm, ALLOW_CLASSICAL_ISSUER: allowClassicalIssuer === true ? '1' : '0',
+      TRIAL_ISSUER_PRIVATE_KEY: issuerAlgorithm === 'ML-DSA-65' ? JSON.stringify(issuerKey.export({format:'jwk'})) : privateKey, TRIAL_CATALOGUE_KEY: 'releases/local/catalogue.json',
       TRIAL_CATALOGUE_SHA256: createHash('sha256').update(catalogueSource).digest('hex'), TRIAL_SOURCE_REVISION: catalogue.sourceRevision, DODO_ENABLED: '0' };
     const db = { DB: '127vaults-local-sites' }, r2 = { ARTIFACTS: '127vaults-local-packages' };
     const mailKey = await encryptionKey(intakeKey, 'local-customer-mail');
@@ -167,7 +171,7 @@ export async function runLocalSites(args = process.argv.slice(2)) {
   try {
     const options = {};
     for (let i = 0; i < args.length; i += 2) {
-      if (!['--work', '--port', '--admin-port', '--customer-port', '--purchase-preview'].includes(args[i]) || !args[i + 1] || args[i + 1].startsWith('--') || options[args[i]]) throw Error('Use [--work PRIVATE-DIRECTORY] [--port 12951] [--admin-port 12952] [--customer-port 12953] [--purchase-preview true].');
+      if (!['--work', '--port', '--admin-port', '--customer-port', '--purchase-preview', '--allow-classical-issuer'].includes(args[i]) || !args[i + 1] || args[i + 1].startsWith('--') || options[args[i]]) throw Error('Use [--work PRIVATE-DIRECTORY] [--port 12951] [--admin-port 12952] [--customer-port 12953] [--purchase-preview true] [--allow-classical-issuer true].');
       options[args[i]] = args[i + 1];
     }
     const origins = { ...defaultOrigins };
@@ -176,7 +180,8 @@ export async function runLocalSites(args = process.argv.slice(2)) {
       const url = new URL(origins[surface]); url.port = String(port); origins[surface] = url.origin;
     }
     if (options['--purchase-preview'] && options['--purchase-preview'] !== 'true') throw Error('Purchase preview must be true when supplied');
-    local = await createLocalSites({ directory: options['--work'], origins, purchasePreview: options['--purchase-preview'] === 'true' }); await local.listen();
+    if (options['--allow-classical-issuer'] && !['true','false'].includes(options['--allow-classical-issuer'])) throw Error('Classical issuer compatibility must be true or false');
+    local = await createLocalSites({ allowClassicalIssuer: options['--allow-classical-issuer'] === 'true', directory: options['--work'], origins, purchasePreview: options['--purchase-preview'] === 'true' }); await local.listen();
     console.log(`Public website: ${origins.public}/get-started\n127Vaults Admin: ${origins.admin}/\nCustomer portal: ${origins.customer}/\nOperator key file: ${join(local.directory, 'operator-token')}\nLocal sign-in email preview: pnpm sites:mail --work "${local.directory}"\nLocal sample data/packages only. Dodo and outbound email are disabled. Ctrl+C stops all three sites and preserves their local data.`);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { local.close().then(() => process.exit(0), () => process.exit(1)); });
     return local;

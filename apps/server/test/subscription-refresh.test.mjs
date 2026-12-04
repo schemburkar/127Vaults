@@ -12,7 +12,7 @@ import { LicenseClock } from '../src/license-clock.mjs';
 
 import { signIssuerRecord } from '../../../scripts/ops/sign-issuer-record.mjs';
 
-// Run the same lifecycle and hostile-input checks for both supported issuer suites.
+// Run the same lifecycle and hostile-input checks for standard PQ and explicitly enabled legacy issuer suites.
 function test(name, body) {
   for (const algorithm of ['ed25519', 'ml-dsa-65']) {
     nodeTest(`${name} [${algorithm}]`, t => {
@@ -26,7 +26,7 @@ async function fixture(t, algorithm = t.issuerAlgorithm) {
   const dir = await mkdtemp(join(tmpdir(), 'vaults-subscription-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const privateKeyPem = generateKeyPairSync(algorithm).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const installationId = randomUUID(), now = Date.now();
-  const issue = sequence => issueSelfHostedLicense({ privateKeyPem, keyId: 'test', installationId,
+  const issue = sequence => issueSelfHostedLicense({ allowClassicalIssuer:algorithm === 'ed25519', privateKeyPem, keyId: 'test', installationId,
     plan: 'commercial', majorVersion: null, maxActiveUsers: 8, sequence,
     expiresAt: new Date(now + sequence * 86400000).toISOString(), now: new Date(now) });
   const first = issue(1), second = issue(2);
@@ -41,7 +41,7 @@ async function fixture(t, algorithm = t.issuerAlgorithm) {
     const accepted = verifyLicenseFile(license, keys, installationId);
     const payload = Buffer.from(JSON.stringify({ installationId, licenseId: accepted.licenseId, sequence: accepted.sequence,
       checkedAt: new Date(at).toISOString(), nextCheckAt: new Date(at + 7 * 86400000).toISOString(), validUntil: new Date(at + 30 * 86400000).toISOString() }));
-    return { license, validation: signIssuerRecord(createPrivateKey(privateKeyPem),'test','127Vaults licence validation v1',payload) };
+    return { license, validation: signIssuerRecord(createPrivateKey(privateKeyPem),'test','127Vaults licence validation v1',payload,{allowClassical:algorithm === 'ed25519'}) };
   };
   return { ...options, dir, first, second, issue, privateKeyPem, refreshToken, positive };
 }
@@ -68,7 +68,7 @@ test('subscription provider outages and rollback attempts cannot extend or repla
 test('subscription refresh retains signed revocations through provider outages', async t => {
   const f = await fixture(t);
   const license = verifyLicenseFile(f.second.license, f.keys, f.installationId);
-  const result = issueLicenseRevocation({ privateKeyPem: f.privateKeyPem, keyId: 'test', installationId: f.installationId,
+  const result = issueLicenseRevocation({ allowClassicalIssuer:t.issuerAlgorithm === 'ed25519', privateKeyPem: f.privateKeyPem, keyId: 'test', installationId: f.installationId,
     licenseId: license.licenseId, revokedAt: 'now', now: new Date(f.now) });
   const revocation = result;
   const accepted = await subscriptionLicense({ ...f, fetcher: async () => Response.json({ license: f.second.license, revocation }) });
@@ -107,7 +107,7 @@ test('seven-day checks and retries survive restarts without extending the signed
 
 test('a revoked server stops checking and cannot lose its signed revocation during restart or outage', async t => {
   const f = await fixture(t), license = verifyLicenseFile(f.second.license, f.keys, f.installationId);
-  const revocation = issueLicenseRevocation({ privateKeyPem: f.privateKeyPem, keyId: 'test', installationId: f.installationId,
+  const revocation = issueLicenseRevocation({ allowClassicalIssuer:t.issuerAlgorithm === 'ed25519', privateKeyPem: f.privateKeyPem, keyId: 'test', installationId: f.installationId,
     licenseId: license.licenseId, revokedAt: 'now', now: new Date(f.now) });
   await subscriptionLicense({ ...f, fetcher: async () => Response.json({ license: f.second.license, revocation }) });
   let calls = 0;

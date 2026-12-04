@@ -4,7 +4,7 @@ import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
 import { validateRequest } from '../src/validate-request.mjs';
 import { validIntakeOrigin } from '../src/intake-origin.mjs';
 import { createCloudflareTrialMailer } from '../src/cloudflare-email.mjs';
-import { encryptionKey, limiterKey, equal, hash, issuer, signEnvelope, token, from64, verifyLicenseIssuer } from './crypto.mjs';
+import { encryptionKey, limiterKey, equal, hash, issuer, issuerAlgorithm, signEnvelope, token, from64, verifyLicenseIssuer } from './crypto.mjs';
 import { TrialStore, Conflict } from './store.mjs';
 import { validateCatalogue, catalogueIdentity, publicArtifact, serverMajor } from './catalogue.mjs';
 import { byteRange } from './download.mjs';
@@ -37,8 +37,8 @@ const attachment = (filename, value) => new Response(value, { headers: { ...secu
   'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${filename}"` } });
 class HttpError extends Error { constructor(status, code) { super(code); this.status = status; } }
 const fail = (status, code) => { throw new HttpError(status, code); };
-async function body(request) {
-  if (Number(request.headers.get('content-length')) > 2048) fail(413, 'too_large');
+async function body(request, limit = 2048) {
+  if (Number(request.headers.get('content-length')) > limit) fail(413, 'too_large');
   const reader = request.body?.getReader();
   if (!reader) fail(400, 'invalid_request');
   let size = 0; const chunks = [];
@@ -46,7 +46,7 @@ async function body(request) {
     while (true) {
       const { done, value } = await reader.read(); if (done) break;
       size += value.byteLength;
-      if (size > 2048) { await reader.cancel(); fail(413, 'too_large'); }
+      if (size > limit) { await reader.cancel(); fail(413, 'too_large'); }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
@@ -92,9 +92,13 @@ async function release(env) {
   if (!/^[a-f0-9]{64}$/.test(env.TRIAL_CATALOGUE_SHA256 ?? '') || await hash(source) !== env.TRIAL_CATALOGUE_SHA256) throw Error('Catalogue integrity mismatch');
   const catalogue = validateCatalogue(JSON.parse(source));
   const publicKey = catalogue.issuerPublicKeys[env.TRIAL_ISSUER_KEY_ID];
+  const allowClassical = env.ALLOW_CLASSICAL_ISSUER === '1';
+  const algorithm = issuerAlgorithm(env.TRIAL_ISSUER_ALGORITHM, allowClassical);
   let cached = issuerCache.get(env);
-  if (!cached || cached.publicKey !== publicKey) {
-    cached = { publicKey, promise: issuer(env.TRIAL_ISSUER_PRIVATE_KEY, publicKey, env.TRIAL_ISSUER_ALGORITHM) }; issuerCache.set(env, cached);
+  if (!cached || cached.publicKey !== publicKey || cached.algorithm !== algorithm
+      || cached.allowClassical !== allowClassical || cached.privateKey !== env.TRIAL_ISSUER_PRIVATE_KEY) {
+    cached = { publicKey, algorithm, allowClassical, privateKey: env.TRIAL_ISSUER_PRIVATE_KEY,
+      promise: issuer(env.TRIAL_ISSUER_PRIVATE_KEY, publicKey, algorithm, { allowClassical }) }; issuerCache.set(env, cached);
   }
   const signingKey = await cached.promise;
   return { catalogue, publicKey, signingKey, identity: await catalogueIdentity(catalogue) };
@@ -111,7 +115,7 @@ async function entitledRelease(env, record) {
     selected = await release({ ...env, TRIAL_CATALOGUE_KEY: channel.objectKey, TRIAL_CATALOGUE_SHA256: channel.sha256 });
     if (!matches(serverMajor(selected.catalogue))) fail(503, 'catalogue_major_mismatch');
   }
-  if (record?.license && !await verifyLicenseIssuer(record.license, selected.catalogue.issuerPublicKeys)) fail(409, 'license_issuer_changed');
+  if (record?.license && !await verifyLicenseIssuer(record.license, selected.catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'license_issuer_changed');
   return selected;
 }
 function mailerFor(env) {
@@ -307,7 +311,8 @@ async function dispatch(request, env, now, schedule) {
   if (!match) fail(404, 'not_found');
   const [, , id, action] = match;
   const row = await store.get(id); let record = row?.trial;
-  const input = request.method === 'POST' ? await body(request) : null;
+  // ML-DSA signatures need a larger, still bounded operator-only upload.
+  const input = request.method === 'POST' ? await body(request, admin && action === 'approve-development' ? 12288 : 2048) : null;
   if (!admin && (action==='client-installer'||action?.startsWith('client-artifacts/'))) {
     if (!['GET','HEAD'].includes(request.method)) fail(405,'method_not_allowed');
     if (!row?.contact||!retained(row,at)||!await clientGrant(record,bearer,at)||!personalTrialAccess(record,env,at)) fail(401,'client_link_unavailable');
@@ -339,7 +344,7 @@ async function dispatch(request, env, now, schedule) {
       if (record && record.state !== 'requested') fail(409,'state_changed');
       const {catalogue,identity} = await release(env);
       let policy;
-      try {policy = await developmentPolicy(input,catalogue.issuerPublicKeys,at);} catch {fail(400,'invalid_development_policy');}
+      try {policy = await developmentPolicy(input,catalogue.issuerPublicKeys,at,{allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'});} catch {fail(400,'invalid_development_policy');}
       const value = token();
       const link = `${customerOrigin}/trial?open=1#${id}.${value}`;
       record = {...policy,state:'approved',approvedAt:new Date(at).toISOString(),payment:'none',trialDays:0,
@@ -355,7 +360,7 @@ async function dispatch(request, env, now, schedule) {
         if (Object.keys(input).join(',') !== 'maxUsers' || !Number.isSafeInteger(input.maxUsers) || input.maxUsers < 1 || input.maxUsers > 100) fail(400, 'invalid_request');
       } else empty(input);
       const { catalogue, identity } = action === 'approve' ? await release(env) : await entitledRelease(env, record);
-      if (action === 'update-release' && record.license && !await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys)) fail(409, 'license_issuer_changed');
+      if (action === 'update-release' && record.license && !await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'license_issuer_changed');
       const value = token();
       record = { ...record, state: 'approved', maxUsers: record?.maxUsers ?? input.maxUsers,
         approvedAt: record?.approvedAt ?? new Date(at).toISOString(), payment: 'none', trialDays: record?.kind === 'development' ? 0 : 10, serverMajorVersion: record?.serverMajorVersion ?? (action === 'approve' ? serverMajor(catalogue) : entitledMajor(record)),
@@ -392,7 +397,7 @@ async function dispatch(request, env, now, schedule) {
       if (Object.keys(input).sort().join(',') !== 'days,expectedExpiresAt' || !Number.isSafeInteger(input.days) || input.days < 1 || input.days > 60) fail(400, 'invalid_request');
       if (input.expectedExpiresAt !== record.expiresAt) fail(409, 'state_changed');
       const { signingKey, catalogue } = await entitledRelease(env, record);
-      if (!await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys)) fail(409, 'license_issuer_changed');
+      if (!await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'license_issuer_changed');
       const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(record.license).payload)));
       const expiresAt = new Date(Math.max(at, Date.parse(record.expiresAt)) + input.days * day).toISOString();
       const issuedAt = new Date(at).toISOString();
@@ -413,7 +418,7 @@ async function dispatch(request, env, now, schedule) {
         || input.installationId !== record.replacementRequest.installationId) fail(400, 'invalid_request');
       if (at >= Date.parse(record.expiresAt)) fail(409, 'license_expired');
       const { signingKey, catalogue } = await entitledRelease(env, record);
-      if (!await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys)) fail(409, 'license_issuer_changed');
+      if (!await verifyLicenseIssuer(record.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'license_issuer_changed');
       const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(record.license).payload)));
       const installedAt = new Date(at).toISOString();
       const license = await signEnvelope(signingKey, env.TRIAL_ISSUER_KEY_ID, '127Vaults license v1', {
@@ -592,7 +597,7 @@ async function dispatch(request, env, now, schedule) {
     if (!record.license && record.replacementActivation) {
       const retired = record.replacementHistory?.find(item => item.installationId === record.replacementActivation.installationId
         && item.licenseId === record.replacementActivation.licenseId);
-      if (!retired?.revocation || !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys)) fail(409, 'replacement_unavailable');
+      if (!retired?.revocation || !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'replacement_unavailable');
       const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(retired.license).payload)));
       if (!Number.isFinite(Date.parse(old.expiresAt)) || at >= Date.parse(old.expiresAt)) fail(409, 'license_expired');
       const issuedAt = new Date(at).toISOString();

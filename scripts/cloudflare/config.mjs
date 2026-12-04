@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { validIntakeOrigin } from '../../apps/public-intake/src/intake-origin.mjs';
-import { issuer } from '../../apps/public-intake/cloudflare/crypto.mjs';
+import { validateIssuerPublicKeys } from '../ops/issuer-key.mjs';
+import { issuer, issuerAlgorithm } from '../../apps/public-intake/cloudflare/crypto.mjs';
 import { versionParts } from '../../apps/public-intake/cloudflare/installer.mjs';
 import { billingConfig } from '../../apps/public-intake/cloudflare/dodo.mjs';
 import { legacyAssetDirectory } from '../sites/assets.mjs';
@@ -34,7 +35,7 @@ function deploymentPath(path, label) {
 }
 export function validateConfig(value, file) {
   const allowed = ['schemaVersion', 'accountId', 'origin', 'workerName', 'databaseName', 'bucketName', 'releaseId',
-    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'issuerAlgorithm', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory'];
+    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'issuerAlgorithm', 'allowClassicalIssuer', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory'];
   if (!value || Object.keys(value).some(key => !allowed.includes(key)) || value.schemaVersion !== 1
     || !/^[a-f0-9]{32}$/.test(value.accountId) || !validIntakeOrigin(value.origin)
     || new URL(value.origin).port || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(new URL(value.origin).hostname)
@@ -49,6 +50,8 @@ export function validateConfig(value, file) {
       || !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}$/.test(value.requestAlertFrom)
       || value.requestAlertFrom.split('@')[1].toLowerCase() !== new URL(value.origin).hostname))) throw Error('Invalid Cloudflare deployment configuration');
   if (value.minimumInstallerVersion !== undefined && !versionParts(value.minimumInstallerVersion)) throw Error('Invalid minimum installer version');
+  if (value.allowClassicalIssuer !== undefined && typeof value.allowClassicalIssuer !== 'boolean') throw Error('Invalid issuer compatibility policy');
+  value.issuerAlgorithm = issuerAlgorithm(value.issuerAlgorithm, value.allowClassicalIssuer);
   if (value.intakeProtection) {
     const p = value.intakeProtection;
     if (!value.sites || Object.keys(p).sort().join(',') !== 'cookieCooldownMs,siteKey,volumeThreshold,volumeWindowMs,waitMs'
@@ -149,18 +152,24 @@ export async function saveJson(file, value) {
   await rename(temp, file);
 }
 export async function loadSecrets(config, catalogue) {
-  const read = name => readFile(join(config.secretsDirectory, name), 'utf8').then(v => v.trim());
+  const algorithm = issuerAlgorithm(config.issuerAlgorithm, config.allowClassicalIssuer);
+  if (validateIssuerPublicKeys(catalogue.issuerPublicKeys, {allowClassical:config.allowClassicalIssuer}) !== algorithm) throw Error('Issuer algorithm mismatch');
+  const read = async name => {
+    const file = join(config.secretsDirectory, name), info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 16384) throw Error('Invalid deployment secret file');
+    return (await readFile(file, 'utf8')).trim();
+  };
   const values = { INTAKE_KEY: await read('intake-key'), OPERATOR_TOKEN: await read('operator-token'),
     TRIAL_ISSUER_PRIVATE_KEY: await read('issuer.pem') };
   if (!/^[a-f0-9]{64}$/i.test(values.INTAKE_KEY) || !/^[A-Za-z0-9_-]{43,128}$/.test(values.OPERATOR_TOKEN)) throw Error('Invalid deployment secrets');
   const publicKey = createPublicKey(values.TRIAL_ISSUER_PRIVATE_KEY).export({ type: 'spki', format: 'pem' });
   if (catalogue.issuerPublicKeys?.[config.issuerKeyId] !== publicKey) throw Error('Issuer does not match the selected server release');
-  if (config.issuerAlgorithm === 'ML-DSA-65') {
+  if (algorithm === 'ML-DSA-65') {
     const key = createPrivateKey(values.TRIAL_ISSUER_PRIVATE_KEY);
     if (key.asymmetricKeyType !== 'ml-dsa-65') throw Error('Issuer algorithm mismatch');
     values.TRIAL_ISSUER_PRIVATE_KEY = JSON.stringify(key.export({format:'jwk'}));
   }
-  await issuer(values.TRIAL_ISSUER_PRIVATE_KEY, publicKey, config.issuerAlgorithm);
+  await issuer(values.TRIAL_ISSUER_PRIVATE_KEY, publicKey, algorithm, { allowClassical: config.allowClassicalIssuer });
   if (config.emailFrom && !config.customerEmail) {
     values.TRIAL_EMAIL_API_TOKEN = await read('cloudflare-email-token');
     if (!/^[\x21-\x7e]{20,512}$/.test(values.TRIAL_EMAIL_API_TOKEN)) throw Error('Invalid email API token');
@@ -211,7 +220,8 @@ export function wranglerConfig(config, state, assetsDirectory) {
     r2_buckets: [{ binding: 'ARTIFACTS', bucket_name: config.bucketName }],
     ...(config.requestAlertTo ? { send_email: [{ name: 'REQUEST_ALERTS', destination_address: config.requestAlertTo }] } : {}),
     vars: { PUBLIC_INTAKE_ORIGIN: config.origin, TRIAL_ISSUER_KEY_ID: config.issuerKeyId,
-      ...(config.issuerAlgorithm ? {TRIAL_ISSUER_ALGORITHM:config.issuerAlgorithm} : {}),
+      TRIAL_ISSUER_ALGORITHM: issuerAlgorithm(config.issuerAlgorithm, config.allowClassicalIssuer),
+      ALLOW_CLASSICAL_ISSUER: config.allowClassicalIssuer === true ? '1' : '0',
       DODO_ENABLED: config.billing ? '1' : '0',
       ...(config.billing ? { DODO_MODE: config.billing.mode ?? 'test_mode', DODO_BUSINESS_ID: config.billing.businessId,
         DODO_PLANS: JSON.stringify(config.billing.plans),

@@ -703,3 +703,36 @@ from targeted corrections and retain source provenance without credentials.
 No existing vaults, profiles, trust stores, issuer keys or deployed certificates
 were migrated. No publication, push or production email occurred. CodeQL is
 configured for the subsequent push; its result for this commit remains pending.
+
+### Issuer defaults and operator compatibility
+
+New private-trial provisioning, disposable issuer generation, local site previews,
+offline licence/revocation signing and deployment preflight now require ML-DSA-65
+by default. Key generation uses Node's maintained cryptographic implementation
+and fresh operating-system entropy. Worker signing uses Web Crypto with the
+modern-algorithms runtime flag. Public-key pins are bounded, use one suite, and
+remain separate from private material. Failed generation, import, key matching
+or signing stops the operation; existing issuer files are never replaced.
+
+Classical issuer code remains available only through trusted operator policy:
+deployment configuration needs both `issuerAlgorithm: "Ed25519"` and
+`allowClassicalIssuer: true`, producing `ALLOW_CLASSICAL_ISSUER=1` in the Worker.
+Provisioning/key-generation tools accept `--allow-classical-issuer`; offline
+signing and local preview accept `--allow-classical-issuer true`. The release
+entry point has `-AllowClassicalIssuer`; coordinated release preparation carries
+the configured policy into catalogue preparation and its isolated acceptance
+driver. No customer-facing control enables this policy. Existing classical keys
+fail preflight under the default policy and require deliberate operator action.
+
+Worker licence verification rejects classical envelopes by default, including
+development licences and signed validation leases. Its signer cache binds the
+algorithm, compatibility policy, public pin and private material, so cached
+credentials cannot survive policy tightening or key changes. Only authenticated
+operator development-licence uploads receive a 12 KiB request limit for larger
+ML-DSA signatures; other request limits are unchanged, and licence verification
+still enforces its separate 8 KiB envelope limit.
+
+This closes issuer provisioning/default-policy gaps. Fully PQ password PAKE,
+browser HTTPS certificate authentication and third-party authenticators still
+depend on upstream capabilities described above. These changes do not make
+those remaining boundaries post-quantum.

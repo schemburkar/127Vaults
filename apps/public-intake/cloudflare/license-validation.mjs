@@ -5,7 +5,7 @@ import { LICENSE_CHECK_INTERVAL_MS, LICENSE_OFFLINE_GRACE_MS, LICENSE_VALIDATION
 export async function signedValidation(result, env, release, now) {
   if (!result?.license || result.revocation) return result;
   const { catalogue, signingKey } = await release();
-  if (!await verifyLicenseIssuer(result.license, catalogue.issuerPublicKeys)) throw Error('invalid_license_issuer');
+  if (!await verifyLicenseIssuer(result.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) throw Error('invalid_license_issuer');
   const license = JSON.parse(new TextDecoder().decode(from64(JSON.parse(result.license).payload)));
   return { ...result, validation: await signEnvelope(signingKey, env.TRIAL_ISSUER_KEY_ID, LICENSE_VALIDATION_DOMAIN, {
     installationId: license.installationId, licenseId: license.licenseId, sequence: license.sequence,
