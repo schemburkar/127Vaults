@@ -26,6 +26,8 @@ impl Drop for Cleanup {
 
 #[test]
 #[ignore = "run through pqc-transport.mjs --operation"]
+// Keep the ordered positive/negative lifecycle visible in this acceptance fixture.
+#[allow(clippy::too_many_lines)]
 fn authenticated_operation_and_same_profile_downgrade() {
     let directory = PathBuf::from(std::env::var_os("PQC_FIXTURE_PROFILE").unwrap());
     let value: serde_json::Value =
