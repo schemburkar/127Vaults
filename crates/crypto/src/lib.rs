@@ -3,6 +3,7 @@
 pub mod ecf1;
 pub mod generator;
 pub mod opaque;
+pub mod passkey;
 pub mod pqc;
 pub mod private_vault;
 pub mod secrets;

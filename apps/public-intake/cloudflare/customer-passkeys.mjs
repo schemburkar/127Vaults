@@ -2,6 +2,16 @@ import { generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { base64url, from64, hash, token, seal, unseal, limitIdentity } from './crypto.mjs';
 import { rawBody, reject } from './dodo.mjs';
+import { SettingsService } from '@simplewebauthn/server';
+import { decodeCredentialPublicKey, cose } from '@simplewebauthn/server/helpers';
+
+// The maintained verifier owns algorithm implementation and runtime detection.
+export async function passkeyAlgorithms({ allowClassical = false } = {}) {
+  allowClassical = allowClassical === true;
+  const pq = SettingsService.runtimeSupportsPQC() ? [-49, -48, -50] : [];
+  if (!pq.length && !allowClassical) reject(503, 'pqc_passkeys_unavailable');
+  return [...pq, ...(allowClassical ? [-7, -257] : [])];
+}
 
 const challengeCookie = '__Host-127v-passkey';
 const cookie = value => `${challengeCookie}=${value}; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Strict`;
@@ -23,6 +33,8 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
   if (!path.startsWith('/api/customer/passkeys')) return null;
   const origin = env.CUSTOMER_ORIGIN ?? env.PUBLIC_INTAKE_ORIGIN;
   const rpID = new URL(origin).hostname;
+  // Operator-controlled compatibility deployment flag; never read from requests.
+  const allowClassical = env.CUSTOMER_CLASSICAL_PASSKEYS === '1';
   const account = principal?.kind === 'email'
     ? await limitIdentity(store.limiterKey, `passkey-account:${origin}:${principal.email}`) : null;
   const load = async id => {
@@ -61,9 +73,13 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
     if (!row || row.value.origin !== origin || value.credential.response?.userHandle !== row.account) reject(403, 'invalid_passkey');
     let verified;
     try {
+      if (typeof row.value.publicKey !== 'string' || row.value.publicKey.length > 12000) reject(403, 'invalid_passkey');
+      const publicKey = from64(row.value.publicKey);
+      const algorithm = decodeCredentialPublicKey(publicKey).get(cose.COSEKEYS.alg);
+      if (!(await passkeyAlgorithms({ allowClassical })).includes(algorithm)) reject(403, 'unsupported_passkey_algorithm');
       verified = await verifyAuthenticationResponse({ response: value.credential, expectedChallenge: saved.challenge,
         expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
-        credential: { id: row.value.credentialID, publicKey: from64(row.value.publicKey),
+        credential: { id: row.value.credentialID, publicKey,
           counter: row.counter, transports: row.value.transports } });
     } catch { reject(403, 'invalid_passkey'); }
     if (!verified.verified) reject(403, 'invalid_passkey');
@@ -90,19 +106,23 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
     const { results } = await store.db.prepare('SELECT id FROM customer_passkeys WHERE account = ?').bind(account).all();
     if (results.length >= 20) reject(409, 'passkey_limit');
     const existing = await Promise.all(results.map(row => load(row.id)));
+    const algorithms = await passkeyAlgorithms({ allowClassical });
     const options = await generateRegistrationOptions({ rpID, rpName: '127Vaults Manage',
       userID: from64(account), userName: principal.email, attestationType: 'none',
-      supportedAlgorithmIDs: [-7, -257], authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      supportedAlgorithmIDs: algorithms, authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
       excludeCredentials: existing.map(row => ({ id: row.value.credentialID, transports: row.value.transports })) });
-    return challenge('register', { account, name: label }, options);
+    return challenge('register', { account, name: label, algorithms }, options);
   }
   if (path === '/api/customer/passkeys/register/verify' && request.method === 'POST') {
     const value = await input(request, ['challengeId', 'credential']);
     const saved = await consume(value.challengeId, 'register');
     let result;
     try {
+      const supported = await passkeyAlgorithms({ allowClassical });
+      const offered = Array.isArray(saved.algorithms) ? saved.algorithms.filter(algorithm => supported.includes(algorithm)) : [];
+      if (!offered.length) reject(403, 'unsupported_passkey_algorithm');
       result = await verifyRegistrationResponse({ response: value.credential, expectedChallenge: saved.challenge,
-        expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true, supportedAlgorithmIDs: [-7, -257] });
+        expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true, supportedAlgorithmIDs: offered });
     } catch { reject(403, 'invalid_passkey'); }
     if (!result.verified) reject(403, 'invalid_passkey');
     const credential = result.registrationInfo.credential;

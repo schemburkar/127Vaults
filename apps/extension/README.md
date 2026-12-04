@@ -1,11 +1,11 @@
 # 127Vaults browser extension (experimental)
 
-Run `pnpm install` before loading `apps/extension` unpacked. The workspace
-prepare hook stages canonical metadata helpers from `packages/domain` into
-the ignored `src/shared/` directory. After editing those shared helpers, run
-`pnpm --filter @127vaults/extension prepare` or `.\dev.ps1 extension` before
-clicking Reload. Extension checks/tests and package builds also stage these
-assets automatically. Credential creation and signing remain in extension code.
+Run `pnpm install`, then `.\dev.ps1 extension` before loading the unpacked
+development extension. The launcher builds and stages the pinned Rust/WASM core
+and canonical metadata helpers in the ignored `src/shared/` directory. The package
+prepare hook stages metadata only; it does not build Rust during dependency
+installation. Rerun the launcher after changing shared crypto/helpers and click
+Reload. Release gates build fresh WASM before staging the packaged extension.
 
 ## Website passkeys
 
@@ -29,14 +29,19 @@ and let you manage the item; private keys are excluded from ordinary editors.
 Deleting the item does not revoke the website's credential: remove it in that
 website's account settings too.
 
-This first provider handles top-level HTTPS pages, exact-host RP IDs, ES256,
+The standard provider requires ML-DSA-65 and handles top-level HTTPS pages, exact-host RP IDs,
 none attestation, discoverable credentials and registration credProps. Parent-domain RP IDs, frames,
-conditional mediation, WebAuthn extensions other than registration credProps retain the
-native browser path. **Use browser instead** is available before approval.
+conditional mediation, WebAuthn extensions other than registration credProps are unsupported.
+Classical-only sites are unsupported. Unsupported requests fail without an automatic
+browser fallback, and the other-provider button is unavailable in the standard build.
+The retained ES256 implementation is restricted to explicitly configured compatibility
+builds; `CLASSICAL_PASSKEYS_ENABLED` in the shared metadata module defaults to false.
+Native compatibility additionally requires the `classical-passkeys` Cargo feature.
 **Disable 127Vaults passkeys** removes provider registrations for all sites;
 reload existing pages to restore the original methods. Disabling preserves the
 shared browser site permission used by the vault connector. You can revoke site
-access separately in the browser extension settings. No account sign-in changes are included.
+access separately in the browser extension settings. Website passkeys are separate
+credentials from the Vault account's required PQ device proof.
 
 See the [security design](../../docs/security/website-passkeys.md). Node tests
 cover signatures, verification, exclusions, persistence ordering, navigation,

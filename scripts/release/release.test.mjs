@@ -14,6 +14,9 @@ async function fixture() {
   const repository = join(directory, 'repo');
   await mkdir(repository);
   const files = {
+    '.gitignore': '.tools/\nnode_modules/\n',
+    'package.json': JSON.stringify({ name: 'release-fixture', private: true, packageManager: 'pnpm@11.25.0' }),
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .: {}\n",
     'apps/extension/manifest.json': JSON.stringify({ manifest_version: 3, name: 'fixture', version: '0.1.0', permissions:[], optional_host_permissions:[], icons:{}, background: { service_worker: 'src/background.mjs', type: 'module' } }),
     'apps/extension/package.json': JSON.stringify({ name: 'fixture', type: 'module' }),
     'apps/extension/popup.html': '<html>fixture</html>',
@@ -26,6 +29,8 @@ async function fixture() {
     'unrelated.txt': 'one\n',
     'packages/domain/src/connection-help.mjs': 'export const connectionHelp = () => null;\n',
     'packages/domain/src/passkey-metadata.mjs': 'export const PASSKEY_META = "fixture";\n',
+    // Disposable packaging fixture, deliberately not a cryptographic module.
+    'scripts/build-fixture.mjs': 'import {mkdir,writeFile} from "node:fs/promises"; await mkdir("apps/web/wasm",{recursive:true}); await writeFile("apps/web/wasm/vaults_browser_fixture.js","export default function fixture() {}\\n"); await writeFile("apps/web/wasm/vaults_browser_fixture_bg.wasm",new Uint8Array([0,97,115,109,1,0,0,0]));\n',
   };
   for (const [name, contents] of Object.entries(files)) {
     await mkdir(join(repository, name, '..'), { recursive: true });
@@ -36,6 +41,8 @@ async function fixture() {
   await git(repository, ['config', 'user.name', 'Release fixture']);
   await git(repository, ['add', '.']);
   await git(repository, ['commit', '-qm', 'fixture']);
+  await mkdir(join(repository, '.tools/wasm-bindgen'), { recursive: true });
+  await writeFile(join(repository, '.tools/wasm-bindgen/fixture.txt'), 'Synthetic packaging builder; no cryptography.\n');
   return { directory, repository, outputRoot: join(directory, 'output'), cacheRoot: join(directory, 'cache') };
 }
 async function cleanup(directory) {
@@ -127,7 +134,8 @@ test('shared dependency changes invalidate the products that consume them', asyn
         (await inputFingerprint(item.repository, revision, product)).fingerprint])));
     };
     for (const [path, affected] of [
-      ['crates/crypto/src/lib.rs', ['desktop', 'cli', 'server']],
+      ['crates/crypto/src/lib.rs', ['desktop', 'cli', 'extension', 'server']],
+      ['crates/transport/src/lib.rs', products],
       ['apps/extension/src/passkeys.mjs', ['desktop', 'extension', 'server']],
       ['apps/extension/popup.html', ['extension']],
       ['packages/domain/src/item-types.ts', ['desktop', 'server']],

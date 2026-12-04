@@ -38,7 +38,7 @@ export function createLicenseWriteGuard({ pool, authenticate, origin, licenseFil
       writeError(res, 423, status.mode === 'missing' ? 'license_required' : status.mode === 'revoked' ? 'license_revoked'
         : status.mode === 'locked' ? 'license_locked' : 'license_read_only');
     } catch (error) {
-      writeError(res, error instanceof AuthError ? 401 : 503,
+      writeError(res, error instanceof AuthError ? error.status : 503,
         error instanceof AuthError ? 'authentication_required' : 'license_status_unavailable');
     }
     return true;

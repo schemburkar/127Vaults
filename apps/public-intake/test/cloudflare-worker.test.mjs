@@ -1,4 +1,5 @@
 import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
+import {protectWorkerTestSession} from './fixtures/pqc-portal.mjs';
 import { verifyLicenseValidationFile as validateLease } from '../../server/src/license-status.mjs';
 import { issueClientLink } from '../cloudflare/client-downloads.mjs';
 import { testWorker } from '../../../scripts/cloudflare/test-worker.mjs';
@@ -228,7 +229,7 @@ test('Cloud-only control owners can use manual Manage sign-in and see only their
   const message = await f.db.prepare('SELECT payload FROM customer_manual_mail WHERE id=?').bind(started.challengeId).first();
   const mail = await unseal(message.payload, await encryptionKey(env.INTAKE_KEY, 'customer-portal'), `manual-customer-mail:${started.challengeId}`);
   const code = /code is (\d{6})/.exec(mail.text)[1];
-  const verified = await request('complete', { challengeId: started.challengeId, code });
+  const verified = await protectWorkerTestSession(f, await request('complete', { challengeId: started.challengeId, code }), { env, now });
   const account = await (await request('me', null, verified.headers.get('set-cookie'))).json();
   assert.deepEqual(account.cloudTenants, [tenant]);
   assert.deepEqual(account.requests, []);
@@ -459,7 +460,7 @@ for (const conversion of [null, 'trial', 'development']) test(`Dodo Personal che
   assert.equal(messages.length, 1);
   const signedIn = await f.post('/api/customer/complete', { challengeId: started.challengeId, code: /code is (\d{6})/.exec(messages[0].text)[1] });
   assert.equal(signedIn.status, 200);
-  const cookie = signedIn.headers.get('set-cookie').split(';')[0];
+  const cookie = (await protectWorkerTestSession(f, signedIn)).headers.get('set-cookie').split(';')[0];
   const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'),
     await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
   const installationId = randomUUID();
@@ -656,7 +657,7 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
   const challenge = await (await f.post('/api/customer/start', { email })).json();
   const login = await f.post('/api/customer/complete', { challengeId: challenge.challengeId, code: mockCode });
   assert.equal(login.status, 200);
-  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const cookie = (await protectWorkerTestSession(f, login)).headers.get('set-cookie').split(';')[0];
   const post = (path, body) => f.mf.dispatchFetch(origin + path, { method: 'POST', headers: {
     Origin: origin, Cookie: cookie, 'Content-Type': 'application/json',
   }, body: JSON.stringify(body) });

@@ -9,6 +9,9 @@ import {randomBytes,createHash} from 'node:crypto';
 import {createLocalSites} from './local.mjs';
 import {readLocalMail} from './mail.mjs';
 const require=createRequire(import.meta.url),playwright=require(process.env.VAULTS_PLAYWRIGHT_MODULE||'playwright');
+const args=process.argv.slice(2);
+if(args.length>1||args.some(arg=>!['--edge','--firefox'].includes(arg)))throw Error('Usage: node scripts/sites/pqc-browser.mjs [--edge|--firefox]');
+const engine=args.includes('--edge')?'Edge':'Firefox';
 const directory=await mkdtemp(join(tmpdir(),'127v-pqc-browser-'));
 let local,browser;
 async function port(){const server=createServer();await new Promise(done=>server.listen(0,'127.0.0.1',done));const port=server.address().port;await new Promise(done=>server.close(done));return port;}
@@ -18,7 +21,7 @@ try{
  const post=(surface,path,value,headers={})=>local.request(surface,path,{method:'POST',headers:{Origin:origins[surface],'Content-Type':'application/json',...headers},body:JSON.stringify(value)});
  const email='pqc_'+randomBytes(8).toString('hex')+'@example.invalid';
  assert.equal((await post('public','/api/waitlist',{email,plan:'personal',requestedSeats:3,consent:true,organization:'',website:''})).status,202);
- browser=await playwright.firefox.launch({headless:true});
+ browser=engine==='Edge'?await playwright.chromium.launch({channel:'msedge',headless:true}):await playwright.firefox.launch({headless:true});
  const errors=[];
  async function context(){const context=await browser.newContext();await context.route('**/*',route=>{const url=new URL(route.request().url());return ['localhost','admin.localhost','manage.localhost','127.0.0.1'].includes(url.hostname)?route.continue():route.abort();});const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));return{context,page};}
  const first=await context();
@@ -58,10 +61,12 @@ try{
  await lost.page.reload();await account(lost.page);
  await lost.page.getByRole('button',{name:'Sign-in & security',exact:true}).click();await lost.page.locator('#pqc-recovery-rotate').click();await savedCode(lost.page);
  assert.deepEqual(errors,[]);
- const digest=createHash('sha256');for(const path of ['packages/browser-auth/site-pqc-client.mjs','apps/public-intake/cloudflare/site-pqc.mjs','apps/public-intake/cloudflare/customer-portal.mjs','scripts/sites/local.mjs','customer-website/portal-client.mjs'])digest.update(path).update(await readFile(path));
+ const digest=createHash('sha256');for(const path of ['packages/browser-auth/site-pqc-client.mjs','apps/public-intake/cloudflare/site-pqc.mjs','apps/public-intake/cloudflare/customer-portal.mjs','scripts/sites/local.mjs','customer-website/portal-client.mjs','apps/public-intake/cloudflare/customer-passkeys.mjs','apps/web/wasm/vaults_browser_fixture_bg.wasm','scripts/sites/pqc-browser.mjs'])digest.update(path).update(await readFile(path));
  const receipt={checkedAt:new Date().toISOString(),sourceDigest:digest.digest('hex'),browser:'Firefox',checks:['actual production Manage UI email sign-in with local mail capture','automatic ML-DSA enrollment','nonextractable AES key and encrypted unlock storage','page reload retains protected session','logout and fresh primary/PQ sign-in retain the same device','fresh PQ proof replaces recovery code','fresh browser requires recovery','recovery rotates device and recovery code','old browser session revoked','revoked browser recovery creates a fresh signing identity','confirmed recovery clears the prior encrypted record','lost enrollment response resumes and permits PQ-authorized recovery-code replacement'],productionAccounts:false,productionKeys:false,emailsSent:0,externalRequestsAllowed:false};
- await writeFile('docs/security/pqc-browser-verification.json',JSON.stringify(receipt,null,2)+'\n');
- console.log('Actual Firefox Manage enrollment, repeat sign-in and browser recovery passed.');
+ receipt.browser=engine; receipt.version=browser.version();
+ receipt.sourceDigestAlgorithm='SHA-256';
+ await writeFile(`docs/security/pqc-browser${engine==='Edge'?'-edge':''}-verification.json`,JSON.stringify(receipt,null,2)+'\n');
+ console.log(`Actual ${engine} Manage enrollment, repeat sign-in and browser recovery passed.`);
 }finally{
  await browser?.close();await local?.close();
  const target=resolve(directory);if(!target.startsWith(resolve(tmpdir())+sep)||!basename(target).startsWith('127v-pqc-browser-'))throw Error('Unsafe fixture cleanup target');

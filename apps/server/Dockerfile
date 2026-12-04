@@ -60,6 +60,8 @@ COPY apps/web/src/pwa-replica.mjs apps/web/src/pwa-replica.mjs
 COPY apps/web/src/browser-enrollment.mjs apps/web/src/browser-enrollment.mjs
 COPY apps/web/src/vault-lifecycle.mjs apps/web/src/vault-lifecycle.mjs
 COPY apps/web/src/signed-sync.mjs apps/web/src/signed-sync.mjs
+COPY apps/web/src/pqc-device.mjs apps/web/src/pqc-device.mjs
+COPY apps/web/src/pqc-trust.mjs apps/web/src/pqc-trust.mjs
 COPY apps/web/mvp-client.mjs apps/web/mvp-client.mjs
 COPY apps/web/src/http-client.mjs apps/web/src/http-client.mjs
 COPY apps/web/src/client-errors.mjs apps/web/src/client-errors.mjs

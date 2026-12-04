@@ -15,6 +15,46 @@ const TARGET: &str = "cd222222-2222-4222-8222-222222222222";
 const ENROLLMENT: &str = "ef333333-3333-4333-8333-333333333333";
 
 #[test]
+fn pq_passkeys_survive_encrypted_offline_storage_and_stay_redacted() {
+    let (mut session, vault, item) = session_with_editable_item("http://127.0.0.1:1");
+    session.online = false;
+    let site = "https://pq-passkey.example.invalid";
+    let seed = vaults_crypto::passkey::generate_seed().unwrap();
+    let key = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.encode(seed.as_slice()));
+    let mut id = [0; 32];
+    OsRng.try_fill_bytes(&mut id).unwrap();
+    let meta = json!({"version":2,"algorithm":-49,"signCount":0,"origin":site,"rpId":"pq-passkey.example.invalid","credentialId":URL_SAFE_NO_PAD.encode(id),"userHandle":"AQ","username":"synthetic","displayName":"Synthetic"});
+    session
+        .item_upsert(
+            &vault,
+            Some(&item),
+            "Synthetic login",
+            site,
+            "synthetic",
+            "",
+            &[],
+        )
+        .unwrap();
+    session
+        .passkey_save_into(&vault, Some(&item), site, &meta, &key)
+        .unwrap();
+    assert_eq!(session.passkey_list(site).unwrap()[0]["metadata"], meta);
+    let read = session.passkey_get(&vault, &item, site).unwrap();
+    assert_eq!(read["privateKey"], key.as_str());
+    assert!(
+        session
+            .passkey_get(&vault, &item, "https://evil.example.invalid")
+            .is_err()
+    );
+    let summary = session.item_get(&vault, &item, None).unwrap().to_string();
+    assert!(!summary.contains(key.as_str()));
+    let replica =
+        serde_json::to_string(&session.replica_store.load(&vault).unwrap().unwrap()).unwrap();
+    assert!(!replica.contains(key.as_str()));
+    assert!(!replica.contains("Synthetic login"));
+}
+
+#[test]
 fn cli_browsing_reads_encrypted_offline_indexes_without_opening_item_bodies() {
     use crate::list_output::{ListFormat, ListOutputArgs, items, vaults};
     let password = uuid::Uuid::new_v4().to_string();
@@ -841,6 +881,7 @@ pub(crate) fn session(origin: &str) -> Session {
         .join(format!("127vaults-device-test-{}", uuid::Uuid::new_v4()));
     let session = Session {
         client: crate::native_http_builder()
+            .unwrap()
             .timeout(Duration::from_secs(10))
             .no_proxy()
             .build()
@@ -2434,6 +2475,7 @@ fn live_tls_postgres_device_lifecycle() {
         fs::read(std::env::var("VAULTS_DEVICE_FIXTURE_CA").expect("missing fixture CA")).unwrap();
     let mut session = session(&origin);
     session.client = crate::native_http_builder()
+        .unwrap()
         .https_only(true)
         .tls_built_in_root_certs(false)
         .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())

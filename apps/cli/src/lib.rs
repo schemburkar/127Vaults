@@ -882,7 +882,7 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
     let certificate = reqwest::Certificate::from_pem(&ca)
         .map_err(|_| "CA file is not a usable PEM certificate".to_owned())?;
-    let client = native_http_builder()
+    let client = native_http_builder()?
         .https_only(true)
         .tls_built_in_root_certs(false)
         .add_root_certificate(certificate)
@@ -938,21 +938,22 @@ pub(crate) struct CloudTrust {
     pub checkpoint_key: String,
 }
 
-fn native_http_builder() -> reqwest::blocking::ClientBuilder {
-    static PROVIDER: std::sync::Once = std::sync::Once::new();
-    PROVIDER.call_once(|| {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    });
-    reqwest::blocking::Client::builder()
+fn native_http_builder() -> Result<reqwest::blocking::ClientBuilder, String> {
+    #[cfg(feature = "classical-tls")]
+    {
+        vaults_transport::compatibility_http_builder()
+    }
+    #[cfg(not(feature = "classical-tls"))]
+    vaults_transport::http_builder()
 }
 
-pub(crate) fn cloud_http_builder() -> reqwest::blocking::ClientBuilder {
-    native_http_builder()
+pub(crate) fn cloud_http_builder() -> Result<reqwest::blocking::ClientBuilder, String> {
+    Ok(native_http_builder()?
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(0)
         .connect_timeout(std::time::Duration::from_secs(3))
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(30)))
 }
 
 fn cloud_endpoint(input: &str) -> Result<String, String> {
@@ -1095,7 +1096,7 @@ pub(crate) fn configured_cloud_trust(
 pub fn establish_cloud_trust(config_dir: &std::path::Path, url: &str) -> Result<String, String> {
     namespace::Namespace::current()?.prepare_profile(config_dir)?;
     let origin = cloud_endpoint(url)?;
-    let client = cloud_http_builder()
+    let client = cloud_http_builder()?
         .build()
         .map_err(|_| "could not initialize Cloud HTTPS client")?;
     let discovered = discover_cloud(&client, &origin)?;
@@ -1606,7 +1607,7 @@ fn enroll_device_with_identity(
 pub(crate) fn trusted_http_builder(
     config_dir: &std::path::Path,
 ) -> Result<reqwest::blocking::ClientBuilder, String> {
-    let builder = cloud_http_builder();
+    let builder = cloud_http_builder()?;
     if configured_cloud_trust(config_dir)?.is_some() {
         return Ok(builder);
     }
@@ -2664,6 +2665,17 @@ mod tests {
             .no_proxy()
             .build()
             .unwrap();
+        if std::env::var("PQC_FIXTURE_EXPECT_CLASSICAL_REJECT").as_deref() == Ok("1")
+            && !cfg!(feature = "classical-tls")
+        {
+            assert!(
+                client
+                    .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
+                    .send()
+                    .is_err()
+            );
+            return;
+        }
         let response = client
             .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
             .send()

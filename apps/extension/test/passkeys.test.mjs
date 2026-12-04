@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicKey, verify, createHash } from 'node:crypto';
-import { createPasskey, assertPasskey, decode, encode, passkeyFields, readMetadata, validateRequest, matches } from '../src/passkeys.mjs';
+import { createPasskey as createRaw, assertPasskey as assertRaw, decode, encode, passkeyFields as fieldsRaw, readMetadata as metadataRaw, validateRequest as validateRaw, matches } from '../src/passkeys.mjs';
+// Dedicated compatibility fixtures. Production callers never supply this policy.
+const compatibility = Object.freeze({ allowClassical: true });
+const createPasskey = (...args) => createRaw(...args, compatibility);
+const assertPasskey = (...args) => assertRaw(...args, compatibility);
+const passkeyFields = (...args) => fieldsRaw(...args, compatibility);
+const readMetadata = fields => metadataRaw(fields, compatibility);
+const validateRequest = (...args) => validateRaw(...args, compatibility);
 const origin = 'https://login.example.test';
 const createOptions = { challenge: encode(new Uint8Array(32).fill(9)), rp: { id: 'login.example.test', name: 'Example' }, user: { id: encode(Uint8Array.of(1, 2)), name: 'alice', displayName: 'Alice' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] };
 test('ES256 none registration and DER assertions verify against the registered SPKI', async () => {

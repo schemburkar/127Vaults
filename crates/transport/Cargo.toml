@@ -1,0 +1,17 @@
+[package]
+name = "vaults-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+classical-tls = ["rustls/tls12"]
+
+[dependencies]
+reqwest = { version = "=0.12.23", default-features = false, features = ["blocking", "json", "rustls-tls-webpki-roots-no-provider"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["prefer-post-quantum", "std"] }
+
+[lints]
+workspace = true

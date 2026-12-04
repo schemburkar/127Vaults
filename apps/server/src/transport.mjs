@@ -1,6 +1,22 @@
 import { isIP } from 'node:net';
 import { validServerHostname } from './hostname.mjs';
 
+// The compatibility switch belongs to operator configuration, never an HTTP
+// request. Unsupported PQ runtimes fail while creating their secure context.
+export function pqTlsOptions(env = {}) {
+  if (env.VAULTS_CLASSICAL_TLS !== undefined && !['0', '1'].includes(env.VAULTS_CLASSICAL_TLS)) throw Error('Invalid classical TLS compatibility flag.');
+  const compatibility = env.VAULTS_CLASSICAL_TLS === '1';
+  let ecdhCurve = compatibility ? 'X25519MLKEM768:X25519:prime256v1:secp384r1' : 'X25519MLKEM768';
+  if (env.VAULTS_TLS_GROUPS !== undefined) {
+    const offered = env.VAULTS_TLS_GROUPS;
+    if (!compatibility || typeof offered !== 'string' || offered.length > 128 || !offered.length
+      || offered.split(':').some(group => !['X25519MLKEM768', 'X25519', 'prime256v1', 'secp384r1'].includes(group))) throw Error('Custom TLS groups require explicit classical compatibility.');
+    ecdhCurve = offered;
+  }
+  return { minVersion: compatibility ? 'TLSv1.2' : 'TLSv1.3', maxVersion: 'TLSv1.3',
+    ecdhCurve, ...(compatibility ? {} : { ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' }) };
+}
+
 const privateV4 = value => {
   if (isIP(value) !== 4) return false;
   const [a, b] = value.split('.').map(Number);

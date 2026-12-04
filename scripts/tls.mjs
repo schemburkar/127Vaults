@@ -5,6 +5,13 @@ import { isIP } from 'node:net';
 import { relative, resolve } from 'node:path';
 
 const IMAGE = 'docker.io/alpine/openssl:3.5.4';
+export function certificateKeySummary(pem) {
+  const size = typeof pem === 'string' ? Buffer.byteLength(pem) : Buffer.isBuffer(pem) ? pem.length : 0;
+  if (size < 1 || size > 131072) throw Error('Invalid certificate size.');
+  const certificate = new X509Certificate(pem);
+  const namedCurve = certificate.publicKey.asymmetricKeyDetails?.namedCurve ?? null;
+  return { isCA: certificate.ca, namedCurve, p256CA: certificate.ca && namedCurve === 'prime256v1' };
+}
 const { validServerHostname } = await import(existsSync(new URL('../apps/server/src/hostname.mjs', import.meta.url))
   ? '../apps/server/src/hostname.mjs' : './hostname.mjs');
 export function certificateSan(endpoint) {
@@ -26,6 +33,10 @@ if (!['init', 'renew'].includes(action) || !targetArg) {
   throw new Error('Usage: node server.mjs tls init|renew localhost|<literal-ip> <absolute-private-directory>');
 }
 const target = resolve(targetArg);
+if (action === 'renew') {
+  const existingCa = certificateKeySummary(readFileSync(resolve(target, 'ca/ca.crt')));
+  if (existingCa.p256CA) console.warn('Existing P-256 CA: leaf renewal preserves this trust anchor. Plan a separate CA migration; this operation does not replace client trust.');
+}
 const current = resolve(target, 'live/server.crt');
 const localAdmin = argv.includes('--local-admin') || (action === 'renew' && existsSync(current)
   && new X509Certificate(readFileSync(current)).checkIP('127.0.0.1'));
@@ -48,7 +59,7 @@ umask 077
 mkdir -p /tls/ca /tls/live /tls/pending
 if [ "$ACTION" = init ]; then
   test ! -e /tls/ca/ca.key || { echo 'CA already exists' >&2; exit 1; }
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -nodes -days 1825 \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes -days 1825 \
     -subj /CN=127Vaults-local-CA -addext basicConstraints=critical,CA:true,pathlen:0 \
     -addext keyUsage=critical,keyCertSign,cRLSign -keyout /tls/ca/ca.key -out /tls/ca/ca.crt
   : > /tls/ca/index.txt
@@ -58,7 +69,7 @@ else
 fi
 openssl x509 -in /tls/ca/ca.crt -checkend 7776300 -noout
 rm -rf /tls/pending/*
-openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 \
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -sha384 \
   -subj /CN=127Vaults-local-server -keyout /tls/pending/server.key -out /tls/pending/server.csr
 openssl rand -hex 16 > /tls/ca/serial
 cat > /tls/pending/ca.cnf <<EOF
@@ -70,7 +81,7 @@ new_certs_dir=/tls/ca/newcerts
 serial=/tls/ca/serial
 certificate=/tls/ca/ca.crt
 private_key=/tls/ca/ca.key
-default_md=sha256
+default_md=sha384
 policy=allow_cn
 unique_subject=no
 [allow_cn]
@@ -119,6 +130,7 @@ if (process.platform === 'win32') {
 }
 if (run.error || run.status !== 0) throw new Error('Certificate operation failed; the previous live pair was preserved until validation completed.');
 console.log(`Public CA: ${resolve(target, 'ca', 'ca.crt')}`);
+console.log(`Certificate key policy: ${JSON.stringify(certificateKeySummary(readFileSync(resolve(target, 'ca/ca.crt'))))}`);
 console.log(`CA file SHA-256 (desktop/CLI): ${createHash('sha256').update(readFileSync(resolve(target, 'ca', 'ca.crt'))).digest('hex')}`);
 console.log('Install that CA explicitly only after verifying its displayed SHA-256 fingerprint. Never distribute ca.key.');
 }

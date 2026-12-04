@@ -1,7 +1,43 @@
-//! Disposable fixture bridge only. No user input, decryption, or secret export.
+//! Browser cryptographic bridge. Device/root keys stay behind opaque handles.
+//! Portable software-passkey seeds are explicitly exported for encrypted vault storage.
 use vaults_crypto::ecf1::{Core as Ecf1Core, Error as Ecf1Error, KeyHandle};
 use vaults_crypto::secrets::{SecretBuffer, SecretHandle, SecretStore};
 use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
+
+/// Fresh portable software-passkey seed, never a device/root key.
+/// # Errors
+/// Fails closed if browser entropy is unavailable.
+#[wasm_bindgen]
+pub fn generate_pqc_passkey_seed() -> Result<Vec<u8>, JsError> {
+    vaults_crypto::passkey::generate_seed()
+        .map(|seed| seed.to_vec())
+        .map_err(|_| JsError::new("Passkey entropy unavailable"))
+}
+
+/// Standard `WebAuthn` ML-DSA-65 public key.
+/// # Errors
+/// Rejects malformed seed bytes.
+#[wasm_bindgen]
+pub fn pqc_passkey_public_key(seed: Vec<u8>) -> Result<Vec<u8>, JsError> {
+    let seed = Zeroizing::new(seed);
+    let result = vaults_crypto::passkey::public_key(&seed);
+    result.map_err(|_| JsError::new("Invalid passkey seed"))
+}
+
+/// Standard `WebAuthn` assertion; only accepts fixed-size authenticator data.
+/// # Errors
+/// Rejects malformed inputs and entropy failures.
+#[wasm_bindgen]
+pub fn pqc_passkey_sign(
+    seed: Vec<u8>,
+    authenticator_data: &[u8],
+    client_hash: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    let seed = Zeroizing::new(seed);
+    let result = vaults_crypto::passkey::sign(&seed, authenticator_data, client_hash);
+    result.map_err(|_| JsError::new("Passkey signing failed"))
+}
 
 /// Generates locally using shared Rust logic and browser secure entropy.
 /// # Errors

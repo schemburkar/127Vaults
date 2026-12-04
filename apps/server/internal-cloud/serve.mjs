@@ -10,16 +10,17 @@ import { createInternalCloudEnrollmentHandlers, createInternalCloudTenantHandler
 import { cloudWebAssets } from './node-assets.mjs';
 import { cloudInvitationMailer } from './invitation-mailer.mjs';
 import { applyCloudTunnelIngress } from './tunnel-ingress.mjs';
+import { pqTlsOptions } from '../src/transport.mjs';
 
-export async function createCloudHttpsServer({ pool, tls, bridge, tokenKey, checkpointPrivateKey, mailer, tunnelIngress = false, publicOrigin, onError }) {
+export async function createCloudHttpsServer({ pool, tls, bridge, tokenKey, checkpointPrivateKey, mailer, tunnelIngress = false, publicOrigin, onError, allowClassicalTls = false, allowClassicalDeviceAuth = false }) {
   const checkpointPublicKey = createPublicKey(checkpointPrivateKey)
     .export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64url');
   const dispatch = await createInternalCloudRuntimeBoundary({
     pool, region: 'global', publicOrigin, webAssets: cloudWebAssets,
-    handle: createInternalCloudTenantHandlers({ bridge, tokenKey, checkpointPrivateKey, checkpointPublicKey, mailer }),
+    handle: createInternalCloudTenantHandlers({ bridge, tokenKey, checkpointPrivateKey, checkpointPublicKey, mailer, allowClassicalDeviceAuth }),
     handleEnrollment: createInternalCloudEnrollmentHandlers({ bridge, tokenKey })
   });
-  const server = createServer({ ...tls, minVersion: 'TLSv1.2', maxHeaderSize: 8192 }, containRequestErrors(async (req, res) => {
+  const server = createServer({ ...tls, ...pqTlsOptions({ VAULTS_CLASSICAL_TLS: allowClassicalTls ? '1' : '0' }), maxHeaderSize: 8192 }, containRequestErrors(async (req, res) => {
     try {
       if (tunnelIngress) applyCloudTunnelIngress(req);
       await dispatch(req, res);
@@ -72,7 +73,7 @@ async function serve(env) {
   pool.on('error', () => console.error('Cloud database pool error.'));
   try {
     const server = await createCloudHttpsServer({ pool, tls: { cert, key }, bridge, tokenKey, checkpointPrivateKey, mailer,
-      tunnelIngress: ingress === 'cloudflare-tunnel',
+      tunnelIngress: ingress === 'cloudflare-tunnel', allowClassicalTls: env.VAULTS_CLASSICAL_TLS === '1', allowClassicalDeviceAuth: env.VAULTS_CLASSICAL_DEVICE_AUTH === '1',
       onError: () => console.error('Cloud request failed.') });
     server.on('error', () => { console.error('Cloud listener failed.'); process.exitCode = 1; void pool.end(); });
     for (const signal of ['SIGINT', 'SIGTERM']) {

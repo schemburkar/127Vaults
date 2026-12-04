@@ -347,6 +347,7 @@ mod tests {
             }
         });
         let client = crate::native_http_builder()
+            .unwrap()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(10))
             .build()

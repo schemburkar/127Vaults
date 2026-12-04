@@ -698,6 +698,11 @@ fn unlock_with_rotation_device(
             promote_rotation,
         );
     }
+    if !cfg!(feature = "classical-device-auth")
+        && (session_response["pqc"]["authenticated"] != true || pq_record.is_none())
+    {
+        return Err("PQ device authentication is required; local identity and queued changes were preserved".into());
+    }
     let sync_transport = HttpSyncTransport::new(
         client.clone(),
         origin.clone(),

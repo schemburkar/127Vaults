@@ -12,6 +12,8 @@
     "test:security": "node scripts/security-regression.mjs",
     "test:pqc-auth": "node scripts/pqc-auth-regression.mjs --extended",
     "test:pqc-auth:browser": "node scripts/sites/pqc-browser.mjs",
+    "test:pqc-auth:extension": "node scripts/pqc-extension-browser.mjs",
+    "test:pqc-auth:vault:edge": "node tests/internal/server/pqc-transport.mjs --edge --authenticate",
     "test:billing": "node scripts/billing-check.mjs",
     "test:device-management": "node scripts/device-management-smoke.mjs",
     "server": "node server.mjs",

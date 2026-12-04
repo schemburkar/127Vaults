@@ -1,0 +1,760 @@
+{
+  "checkedAt": "2026-12-04T10:47:57.939Z",
+  "sourceCommitParent": "6bbaa40c187d8a9c93d9aac47820695ec1897568",
+  "sourceDigest": "66eec449608a774a9553d2a94a540658fe15b13a467f0bcb54ca1dab075953ff",
+  "sourceFiles": [
+    {
+      "path": "Cargo.lock",
+      "gitBlob": "2de5ccf615293195b9464807b8a243082e837abd",
+      "sha256": "ddd2844e061e5137d4274f2312d53f637ca276b59825dfd1e0b0b75b4d96003e"
+    },
+    {
+      "path": "Cargo.toml",
+      "gitBlob": "dcb71ffcd1c42eb5fb6cbe655a36de489a237089",
+      "sha256": "9595664cad5623066563e62f6db6a69a06e5feee7c82ff6e6608869c1ca390c8"
+    },
+    {
+      "path": "apps/cli/Cargo.toml",
+      "gitBlob": "591dc5d2054dc339680354012e7df3ae69857d43",
+      "sha256": "eb8f16a17173ed271563d2f118a5413c2702d71ef000320f9ae2b21b17084181"
+    },
+    {
+      "path": "apps/cli/src/client.rs",
+      "gitBlob": "ff5f13de0c2d10ff2612621988171c55b56dbd0a",
+      "sha256": "e5d861c667f174f8fb0f7144141a5dc511b43bea393a1f9869d26f9078606eaf"
+    },
+    {
+      "path": "apps/cli/src/client/pqc.rs",
+      "gitBlob": "1f38f5917e4f4c07447db41663b8f99d259651b2",
+      "sha256": "57cdaaf85d306eaa89ddc494b23b43e821123bb6bb8e23a7af70c18387b7264a"
+    },
+    {
+      "path": "apps/cli/src/device_transport_tests.rs",
+      "gitBlob": "4a2fbb32b993a60a97087ee63b7ba06464eb2af7",
+      "sha256": "45535f8620956d08934bd921b0cfc930f4c9bdd9f327399d4b1f05837e3c9d41"
+    },
+    {
+      "path": "apps/cli/src/lib.rs",
+      "gitBlob": "9b3a9941e8c715a6aa9027d220f5792110d97280",
+      "sha256": "5618f69a8dbd7eb187ba44c908f992258a50f10328220f27cc5ee430d79e0ded"
+    },
+    {
+      "path": "apps/cli/src/native_passkeys.rs",
+      "gitBlob": "275d0b915fddd727930451969ecec9424efecda3",
+      "sha256": "6df004cf7d252ad9cb898d44ab77260fc5f08173166d97d9dea60ebc0c3df10f"
+    },
+    {
+      "path": "apps/cli/src/passkeys.rs",
+      "gitBlob": "5045820c503a1bd490f4e9cc91738c336522883f",
+      "sha256": "2cc6648271a7d62e021ca5e457804a64a343afa133f9f1c67c88837fb08fd5e0"
+    },
+    {
+      "path": "apps/extension/README.md",
+      "gitBlob": "af695f6978c486f1c6b92b3429aa4a4ad697af07",
+      "sha256": "bf905ebaa73f11921b9313317191c7a0b77cb9b1fe6e23e76bc6a7d929510b76"
+    },
+    {
+      "path": "apps/extension/manifest.json",
+      "gitBlob": "d76b101d10b06c07032cc54cdf830858c7040acf",
+      "sha256": "b22cd3100ab89598f44a8a05fe3ab0ed1c3991ebe066adbef00f7c164cd8bda3"
+    },
+    {
+      "path": "apps/extension/package.json",
+      "gitBlob": "3d24f6fe87233db1ba295177704b8f3dd462d9ca",
+      "sha256": "11f952998e185a89885b9a1f502a3de4ea2654c5f75fb4a420c087b7eed9503e"
+    },
+    {
+      "path": "apps/extension/popup.html",
+      "gitBlob": "32f29e8b4d75ed0e8d48ef90e25188c733932d58",
+      "sha256": "d43c0668fd70d6c97f98a2adaff1405d1efaea990ef70bbc15435155c9d4418e"
+    },
+    {
+      "path": "apps/extension/src/background.mjs",
+      "gitBlob": "a85f40410212eacca4542c0b53f7fcf41c8b2908",
+      "sha256": "384b5c392bbf2672f3e8528ea136462e8ceb399b744895e99ccb4e03c98f3ae8"
+    },
+    {
+      "path": "apps/extension/src/passkey-page.js",
+      "gitBlob": "6c1f87f1faf9ca70c6380080791713cba6012e6f",
+      "sha256": "267cefbd389db90a289a2d3ff68e95ae84c506a5959da6cf8424587f2d00af71"
+    },
+    {
+      "path": "apps/extension/src/passkey-provider.mjs",
+      "gitBlob": "ebfc2210a0d4eed35c06b908fe7ec2f56a93b6ad",
+      "sha256": "5ded5c4e59827c24bd5a46202ec924daca151e026903f4f2d18c286b5268a2b6"
+    },
+    {
+      "path": "apps/extension/src/passkeys.d.mts",
+      "gitBlob": "d47d5aa5fe224f42638f04e13a2dae5ce2d14431",
+      "sha256": "ccf9074ddb6cdb443d799a317eec51eecc1cafb84e911415d91b473525ed157f"
+    },
+    {
+      "path": "apps/extension/src/passkeys.mjs",
+      "gitBlob": "3a4f7e9cac911f3fbfdd01721312e7f44823dce1",
+      "sha256": "953e62124309c3d58359d5207ba7d874b1983bc1af28018d7a4297dd8f940152"
+    },
+    {
+      "path": "apps/extension/src/popup-passkeys.mjs",
+      "gitBlob": "6e9cdb1e6eb619ff66d400b9f608d03f3e17edc0",
+      "sha256": "90f7ddf09ebd29c49903c4028e51c20bd17881b8f6f3ff713833f142227fee60"
+    },
+    {
+      "path": "apps/extension/test/passkey-page-policy.test.mjs",
+      "gitBlob": "36de9a415ac2a1ecde5d90f64c6fa4596393f5d5",
+      "sha256": "1c475dbf9f81e211d254c2ff108ef45c0dcdfd26e6f5aa9e9110af833b1640c7"
+    },
+    {
+      "path": "apps/extension/test/passkey-provider.test.mjs",
+      "gitBlob": "b7e1e9b5b4e1776dd446258f7794712b5599e551",
+      "sha256": "b340cedf5965d639fcb4349db699d8ac80f95b19fa9c7f95aae96e8dac79b6ce"
+    },
+    {
+      "path": "apps/extension/test/passkeys.test.mjs",
+      "gitBlob": "3fa2ce3fe8dc08f6601716a3476aa1280c65cffd",
+      "sha256": "ebfe0e7391a25178cd08d34299bbcd1fec27868c816a2bc9e10085d1df8d9eb9"
+    },
+    {
+      "path": "apps/extension/test/pqc-passkeys.test.mjs",
+      "gitBlob": "24d996949807b57efc9f73e555f462c9e6dbbd3a",
+      "sha256": "712d9300d06c3a55b4769a5694eb1bc181765c41c4a809d45b91a1c3bf6243f9"
+    },
+    {
+      "path": "apps/installer/Cargo.toml",
+      "gitBlob": "03182aac002006a21c43734f7afb91c92005426a",
+      "sha256": "d8ed1a0b880f68f806d5e72b890fcc4e6b3b73f49e65699489e3ae666b278027"
+    },
+    {
+      "path": "apps/installer/src/browser_trust.rs",
+      "gitBlob": "1deda92207042fa108681b8fec9e18e7036fe65b",
+      "sha256": "2842db0ecac732bcdf074f6ee78d4b70a488a1a22dc0ecd555827f08104fc14c"
+    },
+    {
+      "path": "apps/installer/src/prerequisites.rs",
+      "gitBlob": "1d4b332083a85f719d85dcf13a764b80544233ff",
+      "sha256": "054a3b5d5350ce56f46b95464d81940c8b9172a032dcdbcb9cca43c55f49e0d4"
+    },
+    {
+      "path": "apps/installer/src/transport.rs",
+      "gitBlob": "b0ce4ff0318e3733ed62c979b0f7a84300400189",
+      "sha256": "68622706cf4b6103f64da7e22fe8d5b1f17edad7cc484955cdcf5d23bb2051c7"
+    },
+    {
+      "path": "apps/public-intake/cloudflare/customer-passkeys.mjs",
+      "gitBlob": "74a71caea0b6c3238b5507a90a77f548cb8e5ea7",
+      "sha256": "90d978f060f63b9175f7394a500708cfe03b866683369305ff0affa0499c5352"
+    },
+    {
+      "path": "apps/public-intake/cloudflare/site-pqc.mjs",
+      "gitBlob": "408658fd55ff40c21cc1cd4d6ebc409c1c506ace",
+      "sha256": "a34979ad4033e26f7a83205cd259992378f79a8eed020036cb433a8014667da6"
+    },
+    {
+      "path": "apps/public-intake/test/cloudflare-worker.test.mjs",
+      "gitBlob": "6257201c8da8a99833a51536e93e3ba72c097c88",
+      "sha256": "8f7bd50eb33bca96451f13e91cc6860c3802d7352f6f177307083dd54ad65be6"
+    },
+    {
+      "path": "apps/public-intake/test/fixtures/pqc-portal.mjs",
+      "gitBlob": "e0c0575f4ffd93c928c9a577d9195b761376dcfe",
+      "sha256": "2ad862c426d0828d369639dec96a080b0b2cf8a8091e00139047eda7c5f0133b"
+    },
+    {
+      "path": "apps/public-intake/test/passkey-policy.test.mjs",
+      "gitBlob": "86d1ad3db235e38ad0b259b86210b2f123bf24fd",
+      "sha256": "64af2c0660f24538bd7bd1766b6418d869c9ccebe6159ec2c69e60ab06eecf9d"
+    },
+    {
+      "path": "apps/public-intake/test/site-pqc.test.mjs",
+      "gitBlob": "18ab1faefdd0a8becea5706bcf8aff7c1a82eda7",
+      "sha256": "f6977ac3c0c679fd5f6207db0cf8e261fdd7793a16a5bd93c0e3371c5c996a42"
+    },
+    {
+      "path": "apps/server/Dockerfile",
+      "gitBlob": "b185b143c368894a982e58eb0ffd249a93222a79",
+      "sha256": "4cb7b6063c6d6e5839bba2c70d8c3e60811deec230346d3d43e5e87939f5fbbf"
+    },
+    {
+      "path": "apps/server/internal-cloud/serve.mjs",
+      "gitBlob": "927dfa6d11946882f5e23411627a4b8f0a3cc8c5",
+      "sha256": "31525eb30a4649e8974685435e312d1b5206bbae8868612dadea82a56b8ed4f0"
+    },
+    {
+      "path": "apps/server/internal-cloud/tenant-handlers.mjs",
+      "gitBlob": "566b642097ba8b8e3d932b2e65ae04312b40136e",
+      "sha256": "4bead72342de35a7c208ee7279c907843326483656073d9ea749232530223a15"
+    },
+    {
+      "path": "apps/server/internal-cloud/worker.mjs",
+      "gitBlob": "33ae37ccb5031ced265873592934552dff611307",
+      "sha256": "4f07817a87145f3468247a557d8417c68ded577f9ecbe97d90e8ad402e8ad346"
+    },
+    {
+      "path": "apps/server/src/auth-pg.mjs",
+      "gitBlob": "9630d812be44eb618cf06858e8a011371db9d972",
+      "sha256": "1d95edcc7bb85228610851338d769d33ecfa5bd6f6a1cbad2894e4eb6ee02708"
+    },
+    {
+      "path": "apps/server/src/auth-policy.mjs",
+      "gitBlob": "c35d7241edda3508869a1b24947e2da392110bcc",
+      "sha256": "f436fdef558f17d88860868c6cff19fbf060dac36b6e49d703b8f52c0d8a39f7"
+    },
+    {
+      "path": "apps/server/src/license-write-guard.mjs",
+      "gitBlob": "3528ece7c5ac7782dee3ec730a71742dca994e61",
+      "sha256": "457be08318e1500928ed61b3d6604bc182862f2223c3ea76f45fe79b6d72e25a"
+    },
+    {
+      "path": "apps/server/src/main.mjs",
+      "gitBlob": "2d4d5591cf4677392356bec20a44b2a6859a76f2",
+      "sha256": "820368bed569ddbcbd62cb2d9acb8006656d78fc6fe73a138767a4f125f1003c"
+    },
+    {
+      "path": "apps/server/src/transport.mjs",
+      "gitBlob": "8e555100dd686be1586c6da4a677bd255f32de5c",
+      "sha256": "cf1e5e287bb103ba1589b20dfd789c3cfb2c0e366ac9c86f2fdda4fb1d4489e9"
+    },
+    {
+      "path": "apps/server/test/pqc-principal-policy.test.mjs",
+      "gitBlob": "e4dd0310d90d8d0150ab9372625097d0ca30b166",
+      "sha256": "2bb43fedc1209c0175ca574b789b7834195b42b88a3c9913c140929b5f1a0d03"
+    },
+    {
+      "path": "apps/server/test/transport.test.mjs",
+      "gitBlob": "b5a8263f6adfbae63da68612cf13262e0c98708b",
+      "sha256": "481b5ab94ae738e9e80b7f7715ecba7332989de3a0391482273231a16679425d"
+    },
+    {
+      "path": "apps/web/mvp-client.mjs",
+      "gitBlob": "eea94a17c86ae5ec2e6a450e2852a77bcefa4ab9",
+      "sha256": "d27791585312277d5fa72d961b61a59ca9d8974356439f3b441f83693b9d1fd4"
+    },
+    {
+      "path": "apps/web/pwa-build.mjs",
+      "gitBlob": "b195da88d8f38b1dc071bf06def21cb3b90686cd",
+      "sha256": "948fe21d7f5946f6c74fa2009e5f8a5b98bc950b791aa159ca3e8bb3d5c901d9"
+    },
+    {
+      "path": "apps/web/test/passkeys-crypto.test.mjs",
+      "gitBlob": "6d4d35604a0732f99f6934ad14afa6070eed3352",
+      "sha256": "c1990125d43875e5be82bc981f8a874fec1b198c20f14970e04709855a6bfe7c"
+    },
+    {
+      "path": "apps/web/test/runtime-assets.test.mjs",
+      "gitBlob": "8940135c9fddcb30d7d194fe396c80784b3dac12",
+      "sha256": "2e07af40402d7a32d9ef791536f9f40ff12776522e00ae42eb2af421a2f3de87"
+    },
+    {
+      "path": "apps/web/vite.config.ts",
+      "gitBlob": "451fdc25d173c9463db28b3074de29c3cf828b98",
+      "sha256": "c7fed0ae69d96c318f644f8f90b2f18499dc7c0d83e42f968c1eb087f63ade5d"
+    },
+    {
+      "path": "crates/browser-fixture/Cargo.toml",
+      "gitBlob": "59351fcf4464202767c86aedb5e8181e7f341d4c",
+      "sha256": "1f645b0806bd629878acfb67934474c713274376b90f8a1fb6cc435408a56ca7"
+    },
+    {
+      "path": "crates/browser-fixture/src/lib.rs",
+      "gitBlob": "2a9d863f839ced9e9fe68be026a9fcb77acdf643",
+      "sha256": "e4fa81fe09026ce319325211ff07b9f49903b16bee0c3fb05f61402d10dd7f22"
+    },
+    {
+      "path": "crates/crypto/src/lib.rs",
+      "gitBlob": "4ab4ef485d6cf199081a8976ac0ce0d12dfcbbfb",
+      "sha256": "96acd457d9fcdec89cd3603dd8c0add6dedafc284984e8cbc649ed4fae7ccbe4"
+    },
+    {
+      "path": "crates/crypto/src/passkey.rs",
+      "gitBlob": "5bfa73765f95e26725d71b8d15896527791d9d9e",
+      "sha256": "619afeb5bc5f7cf6e3c7e84ea9c7c233846b205207ca35b32990c176961fc547"
+    },
+    {
+      "path": "crates/transport/Cargo.toml",
+      "gitBlob": "2b321bcaa0565096bd39444c8dd5330d677089a9",
+      "sha256": "25d02bc04d0448655420aafb3e515dd8e483b8f2ce7c9d3ae43ea0eb6e74efe3"
+    },
+    {
+      "path": "crates/transport/src/lib.rs",
+      "gitBlob": "78a120468c9785d23da3ad0a09dc466c40e57843",
+      "sha256": "5b9a6073b1c780706bd7b63bb1e0c0b237103e0390682f0e130a9f7ea9eab927"
+    },
+    {
+      "path": "crates/transport/tests/compatibility-explicit.rs",
+      "gitBlob": "e51b0064b18f61667dd729123f048d47fc5302aa",
+      "sha256": "198c4c8e0a12bd0bd7d08ae46072bad3f1e36cea7f2b331e5b7a5ee7c9c98c8c"
+    },
+    {
+      "path": "crates/transport/tests/provider-conflict.rs",
+      "gitBlob": "8656336e44327e424165935e67ce308dcd13de8a",
+      "sha256": "38d60851c029dc897585365dc219d5f6878bd2756b6e3fc804652c53008e4767"
+    },
+    {
+      "path": "deploy/tls-profile.test.mjs",
+      "gitBlob": "3f6a707e3e8359937674148c02822b93b152ee90",
+      "sha256": "d2f08c7941d5f7f9199c08a49395014b5df005b0afea8e835a9beeaa82884cc1"
+    },
+    {
+      "path": "deploy/tls.test.mjs",
+      "gitBlob": "918d4e5aa17ef97d9d62804db7008ecc369cb2da",
+      "sha256": "18290c268f6673f65892541a2bf70e4cb548d5dfb0ff812a679480640ffca397"
+    },
+    {
+      "path": "docs/security/pqc-authentication-regressions.json",
+      "gitBlob": "fe6c839a3ffa8302286c77778d27e0fc6852b6c5",
+      "sha256": "7e651f7f9f55f9fde938149970c45ad5a3059b5b8d2799f84cf0b2abb5766ec7"
+    },
+    {
+      "path": "docs/security/pqc-browser-edge-verification.json",
+      "gitBlob": "e6ac92e4dbb1516944432a588c73db480327ffcd",
+      "sha256": "f72866ac3b55fcad93ad19be8cb19af098b2bb2a2d776cb7714c3abc9a698461"
+    },
+    {
+      "path": "docs/security/pqc-browser-verification.json",
+      "gitBlob": "2f8246114aabbb5c1d3f91cb43fff15814334ab7",
+      "sha256": "91adbb6d2ac198229b0866e5687880ac9e8a115fcf6cb48b0d9cfb79cbb6b9eb"
+    },
+    {
+      "path": "docs/security/pqc-certificate-profile-verification.json",
+      "gitBlob": "1c098d95ec74f589c9fb46bf764b58635fa6c5d6",
+      "sha256": "1aaa059db10e827ab2fa34ad3fbc1bc678553c287433b6f6e553c77abd4f7bfb"
+    },
+    {
+      "path": "docs/security/pqc-extension-browser-verification.json",
+      "gitBlob": "37d182e5888a1831e09309085b1143d8cda9af94",
+      "sha256": "bd9bcc224ec54e55432c385730b0a1994ec2b7d33714afa7ae8489701edf3235"
+    },
+    {
+      "path": "docs/security/pqc-phase-one.md",
+      "gitBlob": "55d63eedd729e2bccd81888c6bdb0d8d579887da",
+      "sha256": "cfb49d0a55c520eeba77d2822396ac84bd21f80f9c866ad92a7ae1edc0973936"
+    },
+    {
+      "path": "docs/security/server-hardening-verification.json",
+      "gitBlob": "9b44c7d384d3b0b6ac8000652d06c6d7e7e6d7f1",
+      "sha256": "e4a6ff16f7f0c1fa863351433a0442b83307c256572f40ca93f0e990d2d92362"
+    },
+    {
+      "path": "package.json",
+      "gitBlob": "29908080a2a1a9cfa2508ac3c44a08da8058948f",
+      "sha256": "8e8420f2761bbf473fcfc3ad581c27de7feb6e5600c8446bdce07df908d9385d"
+    },
+    {
+      "path": "packages/domain/src/passkey-metadata.d.mts",
+      "gitBlob": "6a4f7731c497c54d0dc9fd11aa1651ddf3785c05",
+      "sha256": "78e5f115cba76f86d3dc6c0fc75c69fa7e40ff15af6396e7fa38117b4553a59b"
+    },
+    {
+      "path": "packages/domain/src/passkey-metadata.mjs",
+      "gitBlob": "da65a014a8bb520a808cc423d689c193b439b1fa",
+      "sha256": "a39a7e3df1e0532368d6bba60a7a99a5ade51d1861e1d31b34bab4aeda30f52f"
+    },
+    {
+      "path": "packages/domain/test/passkey-metadata.test.mjs",
+      "gitBlob": "4c150a9ba81241bb21e2ad56c69a859e54fcf178",
+      "sha256": "bbba80f468c4c1290c634f957235718ddbd76281d167c3101fdb7b31e2252b00"
+    },
+    {
+      "path": "public-website/security-technical.html",
+      "gitBlob": "7365f88476e0bae3dcb14db23d691cea89fba159",
+      "sha256": "cbd86925ee52193f3c68af51417cff4f4871d31a9cc512a34904e5a6cb54675e"
+    },
+    {
+      "path": "scripts/dev-launcher.test.mjs",
+      "gitBlob": "02f84430732cef6c90e272e36b523a36b51c060f",
+      "sha256": "f2dc87d3309ef04f7138ab519843b1a8463fde82dc3ee3703840412f181b8a7c"
+    },
+    {
+      "path": "scripts/extension-assets.mjs",
+      "gitBlob": "e3fe889a953971df85aeb56f95ba71640491d57f",
+      "sha256": "256c55371adb86f4a9b7e0b641c07bf62d2aa6212358c63e6a9ec3b44999ed21"
+    },
+    {
+      "path": "scripts/extension-dev.mjs",
+      "gitBlob": "a69cbcda1761c4702cebb40c2e6dfadebd27f29f",
+      "sha256": "b247eb56ab92e8c575205c678852ef8698c4b8df5a672bb9e73fec5d4cf7ce84"
+    },
+    {
+      "path": "scripts/installed-extension-passkey-fixture.mjs",
+      "gitBlob": "af9e35afe44be9c33fce6fa9eea6b7793f39e095",
+      "sha256": "c3f9875a0ad6344552c7d36a972e0f4aaf0091e837ce7e94d8f15d7d98182865"
+    },
+    {
+      "path": "scripts/pqc-auth-regression.mjs",
+      "gitBlob": "d338ea4a7285818902599ee325e3094150b2fbe0",
+      "sha256": "0e3c24586817b719a9aef247a36d6f8533008c320c516581e0098ea00b8fc9b5"
+    },
+    {
+      "path": "scripts/pqc-extension-browser.mjs",
+      "gitBlob": "9ba7bd0979ecf9b37621ff77158ef3c9e3fec2eb",
+      "sha256": "905537fbc4e7eae8db8d88aa07b6f0667578705956dbe30fdefc5f58f3c039a5"
+    },
+    {
+      "path": "scripts/release/plan.mjs",
+      "gitBlob": "1c41d49ac50daf50b65ed7d1c4cb83b826780f33",
+      "sha256": "3aaf0a873ffe9a2ed3a05d7a3906e1515b6fc0662623de3417fa239cd3cd7559"
+    },
+    {
+      "path": "scripts/release/release.mjs",
+      "gitBlob": "cd81d53e49a671368883f0b25bc1b25185f6c2ab",
+      "sha256": "c5c6ed5004b7eac06d6ace37f4aa8a697ec8e30d333b51b6db1fbbae47fc7116"
+    },
+    {
+      "path": "scripts/release/release.test.mjs",
+      "gitBlob": "ee423bb7faf29b2fbdc069e799ea285b61fc8df8",
+      "sha256": "dfea896ceec178245988a9885584b071df2727e323edd1a3522fd69a07eff54c"
+    },
+    {
+      "path": "scripts/sites/portal.test.mjs",
+      "gitBlob": "418018b555be66e42781b9f892262d6aaa156378",
+      "sha256": "4bc64a1f63ecdf2f19813b20c3584c0334130d9ed0f1e62cc9e31a0ada627ca1"
+    },
+    {
+      "path": "scripts/sites/pqc-browser.mjs",
+      "gitBlob": "ce09e96d30c2c392b0b3804dc61f04b6038961e1",
+      "sha256": "b66602e3cf46a403d5b36baa9fae6bdf1f5032044804d625bff8cdb090db3cb5"
+    },
+    {
+      "path": "scripts/tls.mjs",
+      "gitBlob": "b9dfb6ef25c73982b9b29bb013271281b7b68917",
+      "sha256": "86fa64425bc5b8e6136e10bdea988e47f349bbee64fd33d11a247d3c6db158c0"
+    },
+    {
+      "path": "tests/internal/server/pqc-authentication.mjs",
+      "gitBlob": "ad39b702e0f07e41cc96653c8779d9ea4fa0c348",
+      "sha256": "74439ec97ef666516a8cddfbf4a98b3a0e4b24df45424d483320409030c40f54"
+    },
+    {
+      "path": "tests/internal/server/pqc-edge.mjs",
+      "gitBlob": "738583c1aaca42c7cf39703e4f6003ac96dedd80",
+      "sha256": "96aa7d0c672c58aa8f3808b9a43db4419bbd540101b33bb680c699d0e9de758d"
+    },
+    {
+      "path": "tests/internal/server/pqc-transport.mjs",
+      "gitBlob": "6f9d6d14dc3777d7ad19cc4f3f8868a3e6f05f16",
+      "sha256": "a9616372222c32ff7f9fbb28e165ec3942a894003e9b09dd2d3b2fa5f6de66a6"
+    }
+  ],
+  "policy": {
+    "passkeys": "ML-DSA-65 required by default; retained ES256 compatibility is off",
+    "deviceAuthentication": "PQ proof required for protected APIs; provisional sessions can enroll only",
+    "tls": "TLS 1.3, X25519MLKEM768 and 256-bit AEAD required by default",
+    "compatibility": "explicit operator/build configuration only; no customer toggle",
+    "certificateDefaults": "new private CA and leaf P-384/SHA-384; classical signatures, not a PQ certificate claim"
+  },
+  "checks": {
+    "windows": {
+      "log": ".tools/pqc-final-shared-transport.log",
+      "sha256": "3a83e20e1052f364cc219804826582c6682d6b6198b66b60a7b7eeab2bb26864",
+      "results": [
+        {
+          "passed": 145,
+          "failed": 0,
+          "ignored": 4
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 42,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "linux": {
+      "log": ".tools/pqc-final-linux-shared.log",
+      "sha256": "4facb811d1ec274aba266c6faa157f2c469c533121c5e7cf4bf33cf1590b6a3b",
+      "results": [
+        {
+          "passed": 145,
+          "failed": 0,
+          "ignored": 4
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 39,
+          "failed": 0,
+          "ignored": 1
+        },
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "cryptoProtocolAndBrowserBridge": {
+      "log": ".tools/pqc-final-native.log",
+      "sha256": "65fcf9ae1c7f64d4d26f65e49e62fa34a1b0bf536201f876f32bcab7072c9eab",
+      "results": [
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 145,
+          "failed": 0,
+          "ignored": 4
+        },
+        {
+          "passed": 25,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "pqRegressions": {
+      "log": ".tools/pqc-final-extended.log",
+      "sha256": "b2cc9ecbfbbcac7b94860ee57028673c9fc6d518898d0b4cc3dfe9b45e90f0bd",
+      "tests": 143,
+      "passed": 143,
+      "failed": 0,
+      "skipped": 0
+    },
+    "server": {
+      "log": ".tools/pqc-final-server.log",
+      "sha256": "758837b34fc64f32ed8d6a7506359ea9cdbf3a9c637a2b4dc6716356a9b743b2",
+      "tests": 250,
+      "passed": 248,
+      "failed": 0,
+      "skipped": 2
+    },
+    "extension": {
+      "log": ".tools/pqc-final-extension.log",
+      "sha256": "e779ae2dc30665f5b6cd4e6d0a20937400d29b22fb35d35caf06ed8367479b62",
+      "tests": 40,
+      "passed": 40,
+      "failed": 0,
+      "skipped": 0
+    },
+    "sites": {
+      "log": ".tools/pqc-final-sites.log",
+      "sha256": "1038cc5039ee0431399959dc2a330937bee3d1ce2223289ef3bb131a37a78350",
+      "tests": 63,
+      "passed": 63,
+      "failed": 0,
+      "skipped": 0
+    },
+    "publicationAndLauncher": {
+      "log": ".tools/pqc-final-publication.log",
+      "sha256": "809ba445911abce3b07615bc43632e1fd985bd607525667d6039ddf6e2c333f8",
+      "tests": 108,
+      "passed": 108,
+      "failed": 0,
+      "skipped": 0
+    },
+    "affectedReleaseRerun": {
+      "log": ".tools/pqc-final-release-integration.log",
+      "sha256": "f74293d13d7d76514005e2c92df94f39af22617003ffc61be33ee8369c21d2f9",
+      "tests": 9,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0
+    },
+    "certificateInputs": {
+      "log": ".tools/pqc-final-certificate-inputs.log",
+      "sha256": "29369ab7e527f969386aea222c5587fd2c4703b40a9ab8bed2d9ba7972252ed1",
+      "tests": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0
+    },
+    "certificateIssuance": {
+      "log": ".tools/pqc-final-certificates.log",
+      "sha256": "5caae4dc6f407bc3e43009f4ca3172e4917b45830fa2dd3c32e1c5f36c7c1423",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0
+    },
+    "intake": {
+      "initial": {
+        "log": ".tools/pqc-final-intake.log",
+        "sha256": "578e6913c38ee2b347109c1b8ca38fd7ff60c673c68b575c4f5f7abbc379f6d4",
+        "tests": 149,
+        "passed": 144,
+        "failed": 5,
+        "skipped": 0
+      },
+      "corrected": {
+        "log": ".tools/pqc-final-intake-corrections.log",
+        "sha256": "5b98954253001a28e9becc2686c27f93d0d8a0d92fb4365fba4b883408467217",
+        "tests": 5,
+        "passed": 5,
+        "failed": 0,
+        "skipped": 0
+      },
+      "outcome": "Five email-only fixture setups updated to perform the production PQ ceremony; all five affected cases passed, with no production policy rollback."
+    },
+    "compatibilityFeatureIsolation": {
+      "log": ".tools/pqc-final-transport-features.log",
+      "sha256": "e0c54d77b4195abc2531a1206609e113dcb7df3c6b8889261fe627bd42aa702a",
+      "results": [
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "defaultClippy": {
+      "log": ".tools/pqc-final-shared-clippy.log",
+      "sha256": "24cb8cd320079d89f4246adcbf584e32597db70b1d2b2ab75781bd3ded7f146c"
+    },
+    "compatibilityClippy": {
+      "log": ".tools/pqc-final-compatibility-clippy.log",
+      "sha256": "56224642e09e87e5c311abe6d67bc5a50386afd6e4d2087c231082580b51b5ec"
+    },
+    "desktopCheck": {
+      "log": ".tools/pqc-final-desktop-check.log",
+      "sha256": "93687628995f943761feddd0797aafb1feadad07f811197a41ed73a29d4d9807"
+    },
+    "webCheck": {
+      "log": ".tools/pqc-final-web-check.log",
+      "sha256": "22d7818c8b2c254b39390da49986b7fc7fe6d6431527cf6e5b14ea6cb6a3f3bb"
+    },
+    "actualFirefox": {
+      "log": ".tools/pqc-final-firefox-transport.log",
+      "sha256": "b13d051a40eefedcf0889760e56eb49b07947913753d02abe34286b6a23948a3"
+    },
+    "actualStandalonePwaAndInstaller": {
+      "log": ".tools/pqc-final-pwa.log",
+      "sha256": "be3d009c751664f2dad76e606300a361a00c13516f9d192b348198cae2ffa18b"
+    },
+    "defaultClassicalTlsRejection": {
+      "log": ".tools/pqc-final-tls-rejection.log",
+      "sha256": "ed75559d531b74837d3c36dece8964b5a3ae8ea70b723ad4f40a8a5cf0855364"
+    },
+    "explicitClassicalTlsCompatibility": {
+      "log": ".tools/pqc-final-tls-compatibility.log",
+      "sha256": "c0ff71f5ca03cc6c71fab82405ad747db2e6e687cc7bfaf0b50d9828828def69"
+    }
+  },
+  "limits": [
+    "Fully PQ OPAQUE and public browser certificate authentication remain upstream boundaries.",
+    "macOS/mobile hardware and real OS credential-store round trips were not verified.",
+    "CodeQL at the resulting source commit remains pending the next push."
+  ],
+  "productionAccounts": false,
+  "productionKeys": false,
+  "productionEmailsSent": 0,
+  "pushed": false,
+  "deployed": false
+}

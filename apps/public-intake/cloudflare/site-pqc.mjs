@@ -28,7 +28,7 @@ export async function sitePqcState(env,store,realm,origin,principal,key){
  const {results}=await store.db.prepare('SELECT id FROM site_pqc_keys WHERE account = ? AND revoked_at IS NULL ORDER BY created_at,id').bind(account).all();
  const enrolled=await store.db.prepare('SELECT 1 FROM site_pqc_recovery WHERE account = ?').bind(account).first();
  const registered=Boolean(enrolled)||results.length>0||Boolean(await store.db.prepare('SELECT 1 FROM site_pqc_keys WHERE account = ? LIMIT 1').bind(account).first());
- const required=registered||env[realm==='manage'?'CUSTOMER_PQC_AUTH':'CLOUD_ADMIN_PQC_AUTH']==='1';
+ const required=registered||env.SITE_CLASSICAL_DEVICE_AUTH!=='1';
  return{account,required,registered,authenticated:results.some(row=>row.id===principal.pqcId),devices:results.map(row=>row.id)};
 }
 async function input(request,allowed){

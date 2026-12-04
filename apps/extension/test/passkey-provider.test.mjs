@@ -1,4 +1,8 @@
 import test from 'node:test';
+import { createRequire } from 'node:module';
+import { configurePqcPasskeys } from '../src/passkeys.mjs';
+const fixtureRequire = createRequire(import.meta.url);
+configurePqcPasskeys(async () => fixtureRequire('../../server/wasm-auth/vaults_browser_fixture.cjs'));
 import assert from 'node:assert/strict';
 import { installPasskeyProvider } from '../src/passkey-provider.mjs';
 import { encode } from '../src/passkeys.mjs';
@@ -39,8 +43,11 @@ test('approved registration persists before success; assertions never disclose k
   });
   const ui = { id: 'extension' }, page = { id: 'extension', frameId: 0, documentId: 'doc', url: origin, tab: { id: 1, url: origin } };
   const send = (message, sender = ui) => new Promise(resolve => listener(message, sender, resolve));
-  const request = { kind: 'passkey.request', id: 'page-create', operation: 'create', options: { challenge: encode(new Uint8Array(32).fill(8)), rp: { id: 'example.test' }, user: { id: 'AQ', name: 'alice', displayName: 'Alice' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } };
+  const request = { kind: 'passkey.request', id: 'page-create', operation: 'create', options: { challenge: encode(new Uint8Array(32).fill(8)), rp: { id: 'example.test' }, user: { id: 'AQ', name: 'alice', displayName: 'Alice' }, pubKeyCredParams: [{ type: 'public-key', alg: -49 }] } };
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  const unsupported = await send({ ...request, options: { ...request.options, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], allowClassical: true } }, page);
+  assert.match(unsupported.error, /does not offer.*PQ/);
+  assert.notEqual(unsupported.useBrowser, true);
   delaySave = true;
   let replied = false;
   const registration = send(request, page).then(value => { replied = true; events.push('page-success'); return value; });

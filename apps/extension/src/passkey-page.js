@@ -39,10 +39,11 @@
   });
   for (const operation of ['create', 'get']) {
     credentials[operation] = function (input) {
-      if (!input?.publicKey || input.signal?.aborted) return native[operation](input);
+      if (!input?.publicKey) return native[operation](input);
+      if (input.signal?.aborted) return Promise.reject(new DOMException('Passkey request was aborted.', 'AbortError'));
       let options;
-      try { options = serialize(operation, input); } catch { return native[operation](input); }
-      if (!options) return native[operation](input);
+      try { options = serialize(operation, input); } catch { return Promise.reject(new DOMException('Unsupported Vault passkey request.', 'NotSupportedError')); }
+      if (!options) return Promise.reject(new DOMException('This request is unsupported by the Vault passkey provider.', 'NotSupportedError'));
       const id = crypto.randomUUID();
       return new Promise((resolve, reject) => {
         const abort = () => { if (!pending.delete(id)) return; cleanup(); window.postMessage({ channel: '127vaults.passkey.cancel', id }, location.origin); reject(new DOMException('Passkey request was aborted.', 'AbortError')); };

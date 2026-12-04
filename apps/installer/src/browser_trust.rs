@@ -98,7 +98,7 @@ pub fn guide(
         return Err("Public CA changed; browser trust was not modified".into());
     }
     let certificate = reqwest::Certificate::from_pem(&fs::read(ca)?)?;
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::transport::native_client_builder()?
         .https_only(true)
         .tls_built_in_root_certs(false)
         .add_root_certificate(certificate)

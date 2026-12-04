@@ -175,6 +175,9 @@ pub(crate) fn dispatch(
             return Err("Credential excluded by website".to_owned());
         }
         let algorithms = field(&request, 4)?.as_array().ok_or("Missing algorithms")?;
+        if !crate::passkeys::CLASSICAL_PASSKEYS_ENABLED {
+            return Err("Classical native passkeys are disabled by build policy".to_owned());
+        }
         if !algorithms.iter().any(|entry| {
             text_field(entry, "alg")
                 .ok()

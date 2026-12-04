@@ -41,16 +41,17 @@ export async function snapshot(plan, attempt) {
   await git(plan.repository, ['archive', '--format=tar', `--output=${archive}`, plan.revision]);
   await execute('tar', ['-xf', archive, '-C', source]);
   // Each build gets fresh committed files. Only compiler/store caches are shared.
-  if (plan.product !== 'extension') {
+  {
     const target = join(plan.cacheRoot, 'rust-target');
     await mkdir(target, { recursive: true });
     if (await exists(join(source, 'target'))) throw Error('The committed snapshot unexpectedly contains target/.');
     await symlink(target, join(source, 'target'), process.platform === 'win32' ? 'junction' : 'dir');
   }
-  if (plan.product === 'server') {
+  if (['server', 'extension'].includes(plan.product)) {
     const generator = join(plan.repository, '.tools/wasm-bindgen');
     await access(generator);
-    await mkdir(join(source, '.tools'));
+    await mkdir(join(source, '.tools'), { recursive: true });
+    if (await exists(join(source, '.tools/wasm-bindgen'))) throw Error('The committed snapshot unexpectedly contains a WASM generator.');
     await symlink(generator, join(source, '.tools/wasm-bindgen'), process.platform === 'win32' ? 'junction' : 'dir');
   }
   return source;
@@ -61,11 +62,11 @@ export async function doctor(plan) {
   const versions = { node: process.version, git: await execute('git', ['--version'], { capture: true, quiet: true }), platform: process.platform, architecture: process.arch };
   await execute('tar', ['--version'], { capture: true, quiet: true });
   if (process.platform !== 'win32' && plan.product === 'extension') await execute('zip', ['-v'], { capture: true, quiet: true });
-  if (plan.product !== 'extension') {
+  {
     versions.rust = await execute('rustc', ['--version'], { cwd: plan.repository, capture: true, quiet: true });
     versions.cargo = await execute('cargo', ['--version'], { cwd: plan.repository, capture: true, quiet: true });
   }
-  if (['desktop', 'server'].includes(plan.product)) {
+  if (['desktop', 'server', 'extension'].includes(plan.product)) {
     versions.pnpm = await pnpm(['--version'], { capture: true, quiet: true });
     const rootPackage = JSON.parse(await git(plan.repository, ['show', `${plan.revision}:package.json`]));
     if (`pnpm@${versions.pnpm}` !== rootPackage.packageManager) throw Error(`Expected ${rootPackage.packageManager}; found pnpm@${versions.pnpm}.`);
@@ -101,10 +102,11 @@ export async function gates(plan, source) {
     await record('Rust installer tests', () => execute('cargo', ['test', '--locked', '-p', 'vaults-installer'], { cwd: source }));
     await record('Rust installer lint', () => execute('cargo', ['clippy', '--locked', '-p', 'vaults-installer', '--all-targets', '--', '-D', 'warnings'], { cwd: source }));
   }
-  if (['desktop', 'server'].includes(plan.product)) {
+  if (['desktop', 'server', 'extension'].includes(plan.product)) {
     await record('locked workspace dependencies', () => pnpm(['install', '--frozen-lockfile', '--store-dir', join(plan.cacheRoot, 'pnpm-store')], { cwd: source }));
   }
   if (plan.product === 'extension') {
+    await record('fresh extension Rust/WASM cryptography', () => execute(process.execPath, ['scripts/build-fixture.mjs'], { cwd: source }));
     await prepareExtensionAssets(source);
     const directory = join(source, 'apps/extension/src');
     const scripts = (await readdir(directory)).filter(name => /\.(mjs|js)$/.test(name));

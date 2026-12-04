@@ -5,13 +5,20 @@ use serde_json::{Value, json};
 use crate::client::Session;
 pub(crate) const META: &str = "__127vaults_passkey";
 pub(crate) const KEY: &str = "__127vaults_passkey_key";
+pub(crate) const CLASSICAL_PASSKEYS_ENABLED: bool = cfg!(feature = "classical-passkeys");
 
 fn bytes(value: &Value, min: usize, max: usize) -> Result<(), String> {
     let text = value.as_str().ok_or("invalid passkey bytes")?;
-    let decoded = URL_SAFE_NO_PAD
-        .decode(text)
-        .map_err(|_| "invalid passkey bytes")?;
-    if decoded.len() < min || decoded.len() > max || URL_SAFE_NO_PAD.encode(decoded) != text {
+    if text.len() > (max * 4).div_ceil(3) {
+        return Err("invalid passkey bytes".to_owned());
+    }
+    let decoded = zeroize::Zeroizing::new(
+        URL_SAFE_NO_PAD
+            .decode(text)
+            .map_err(|_| "invalid passkey bytes")?,
+    );
+    let canonical = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.encode(decoded.as_slice()));
+    if decoded.len() < min || decoded.len() > max || canonical.as_str() != text {
         return Err("invalid passkey bytes".to_owned());
     }
     Ok(())
@@ -21,8 +28,8 @@ pub(crate) fn validate(meta: &Value, site: &str) -> Result<(), String> {
     let url = url::Url::parse(site).map_err(|_| "invalid passkey origin")?;
     if url.scheme() != "https"
         || url.origin().ascii_serialization() != site
-        || meta["version"] != 1
-        || meta["algorithm"] != -7
+        || !((CLASSICAL_PASSKEYS_ENABLED && meta["version"] == 1 && meta["algorithm"] == -7)
+            || (meta["version"] == 2 && meta["algorithm"] == -49))
         || meta["signCount"] != 0
         || meta["origin"] != site
         || meta["rpId"].as_str() != url.host_str()
@@ -36,6 +43,14 @@ pub(crate) fn validate(meta: &Value, site: &str) -> Result<(), String> {
     bytes(&meta["userHandle"], 1, 64)
 }
 
+fn private_key(meta: &Value, key: &Value) -> Result<(), String> {
+    if meta["algorithm"] == -49 {
+        bytes(key, 32, 32)
+    } else {
+        bytes(key, 64, 512)
+    }
+}
+
 fn metadata(summary: &Value, site: &str) -> Result<Value, String> {
     let fields = summary["customFields"]
         .as_array()
@@ -44,12 +59,13 @@ fn metadata(summary: &Value, site: &str) -> Result<Value, String> {
     if rows.len() != 1 || rows[0]["type"] != "metadata" {
         return Err("passkey is unavailable".to_owned());
     }
-    let meta: Value = serde_json::from_str(
-        rows[0]["value"]
-            .as_str()
-            .ok_or("invalid passkey metadata")?,
-    )
-    .map_err(|_| "invalid passkey metadata")?;
+    let text = rows[0]["value"]
+        .as_str()
+        .ok_or("invalid passkey metadata")?;
+    if text.len() > 4096 {
+        return Err("invalid passkey metadata".to_owned());
+    }
+    let meta: Value = serde_json::from_str(text).map_err(|_| "invalid passkey metadata")?;
     validate(&meta, site)?;
     if !same_site(&summary["website"], site) {
         return Err("passkey does not match site".to_owned());
@@ -93,7 +109,7 @@ impl Session {
         let summary = self.item_get(vault, item, None)?;
         let meta = metadata(&summary, site)?;
         let key = self.item_get(vault, item, Some(KEY))?;
-        bytes(&key, 64, 512)?;
+        private_key(&meta, &key)?;
         Ok(json!({"metadata":meta,"privateKey":key}))
     }
 
@@ -138,7 +154,7 @@ impl Session {
         key: &str,
     ) -> Result<Value, String> {
         validate(meta, site)?;
-        bytes(&json!(key), 64, 512)?;
+        private_key(meta, &json!(key))?;
         // Attachment is limited to a matching login without an existing key.
         if self.passkey_list(site)?.as_array().is_some_and(|rows| {
             rows.iter()
@@ -235,9 +251,29 @@ impl Session {
 mod tests {
     use super::*;
     #[test]
+    fn pq_passkeys_validate_seed_shape_and_bound_metadata() {
+        use rand_core::RngCore as _;
+        let seed = vaults_crypto::passkey::generate_seed().unwrap();
+        let mut id = [0; 32];
+        rand_core::OsRng.try_fill_bytes(&mut id).unwrap();
+        let meta = json!({"version":2,"algorithm":-49,"signCount":0,"origin":"https://example.test","rpId":"example.test","credentialId":URL_SAFE_NO_PAD.encode(id),"userHandle":"AQ","username":"synthetic","displayName":"Synthetic"});
+        assert!(validate(&meta, "https://example.test").is_ok());
+        assert!(private_key(&meta, &json!(URL_SAFE_NO_PAD.encode(seed.as_slice()))).is_ok());
+        assert!(private_key(&meta, &json!(URL_SAFE_NO_PAD.encode(&seed[..31]))).is_err());
+        assert!(private_key(&meta, &json!("A".repeat(1_000_000))).is_err());
+        let summary = json!({"website":"https://example.test","customFields":[{"id":META,"type":"metadata","value":" ".repeat(4097)}]});
+        assert!(metadata(&summary, "https://example.test").is_err());
+        let mut wrong = meta;
+        wrong["version"] = json!(1);
+        assert!(validate(&wrong, "https://example.test").is_err());
+    }
+    #[test]
     fn rejects_cross_origin_and_invalid_credentials() {
         let meta = json!({"version":1,"algorithm":-7,"signCount":0,"origin":"https://login.example.test","rpId":"login.example.test","credentialId":URL_SAFE_NO_PAD.encode([1;32]),"userHandle":"AQ","username":"alice","displayName":"Alice"});
-        assert!(validate(&meta, "https://login.example.test").is_ok());
+        assert_eq!(
+            validate(&meta, "https://login.example.test").is_ok(),
+            CLASSICAL_PASSKEYS_ENABLED
+        );
         assert!(validate(&meta, "https://evil.test").is_err());
         assert!(validate(&meta, "http://login.example.test").is_err());
         let mut wrong = meta;
@@ -248,7 +284,11 @@ mod tests {
     fn a_login_can_hold_a_passkey_without_changing_its_type_or_url_path() {
         let meta = json!({"version":1,"algorithm":-7,"signCount":0,"origin":"https://example.test","rpId":"example.test","credentialId":URL_SAFE_NO_PAD.encode([1;32]),"userHandle":"AQ","username":"alice","displayName":"Alice"});
         let summary = json!({"itemType":"login","website":"https://example.test/account","customFields":[{"id":META,"type":"metadata","value":meta.to_string()}]});
-        assert_eq!(metadata(&summary, "https://example.test").unwrap(), meta);
+        if CLASSICAL_PASSKEYS_ENABLED {
+            assert_eq!(metadata(&summary, "https://example.test").unwrap(), meta);
+        } else {
+            assert!(metadata(&summary, "https://example.test").is_err());
+        }
         assert!(metadata(&summary, "https://evil.test").is_err());
     }
 }

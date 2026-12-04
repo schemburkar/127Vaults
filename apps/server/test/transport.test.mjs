@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports } from '../src/transport.mjs';
+import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports, pqTlsOptions } from '../src/transport.mjs';
+
+test('TLS requires hybrid PQ by default and classical groups require explicit operator compatibility', () => {
+  assert.deepEqual(pqTlsOptions(), { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768', ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' });
+  assert.throws(() => pqTlsOptions({ VAULTS_TLS_GROUPS: 'X25519' }));
+  assert.throws(() => pqTlsOptions({ VAULTS_CLASSICAL_TLS: 'yes' }));
+  assert.throws(() => pqTlsOptions({ VAULTS_CLASSICAL_TLS: '1', VAULTS_TLS_GROUPS: 'unreviewed-group' }));
+  assert.equal(pqTlsOptions({ VAULTS_CLASSICAL_TLS: '1', VAULTS_TLS_GROUPS: 'X25519' }).ecdhCurve, 'X25519');
+  assert.equal(pqTlsOptions({ VAULTS_CLASSICAL_TLS: '1' }).minVersion, 'TLSv1.2');
+});
 
 test('additional private endpoints preserve the original origin and forbid cross-origin requests', () => {
   const primary = transportConfig({});

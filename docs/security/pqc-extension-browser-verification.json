@@ -1,0 +1,16 @@
+{
+  "checkedAt": "2026-12-04T09:58:43.467Z",
+  "sourceDigest": "2d7ce077c032aa1b2790074b1c83c4f15ad5e43eb9ce3655f10a152207ba5bff",
+  "browser": "Edge",
+  "version": "158.0.4370.45",
+  "mode": "packaged MV3 service worker",
+  "checks": [
+    "production static worker imports and packaged WASM load under extension CSP",
+    "ML-DSA-65 selected ahead of ES256",
+    "standard registration and assertion independently verified",
+    "wrong origin and missing user verification refused"
+  ],
+  "productionAccounts": false,
+  "productionKeys": false,
+  "nativeHostOpened": false
+}

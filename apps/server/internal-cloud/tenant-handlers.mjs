@@ -11,6 +11,7 @@ function tenantCheckpointPqcKey(privateKey, tenantId) {
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AuthService } from '../src/auth-service.mjs';
 import { createAuthHandler } from '../src/auth-handler.mjs';
+import { requirePqcPrincipal } from '../src/auth-policy.mjs';
 import { PgAuthStore } from '../src/auth-pg.mjs';
 import { OpaqueAdapter, RegistrationAdapter, createRegistrationCompletion } from '../src/opaque-adapter.mjs';
 import { OnboardingService } from '../src/onboarding.mjs';
@@ -54,7 +55,7 @@ async function loadEnrollmentEntitlement(tenantId, _now, transaction) {
   return { mode: 'active', maxActiveUsers };
 }
 
-export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpointPrivateKey, checkpointPublicKey, mailer }) {
+export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpointPrivateKey, checkpointPublicKey, mailer, allowClassicalDeviceAuth = false }) {
   if (!bridge || !Buffer.isBuffer(tokenKey) || tokenKey.length !== 32 || !checkpointPrivateKey ||
       typeof checkpointPublicKey !== 'string') throw new Error('Cloud authentication and checkpoint keys required.');
   const opaque = new OpaqueAdapter(bridge);
@@ -72,7 +73,8 @@ export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpoint
     }
     const authService = new AuthService({ store: new PgAuthStore(pool, tokenKey, publicKey, { tenantId: tenant.id }), opaque, pqcEnrollment: true });
     const ceremony = tenantCeremony(tokenKey, tenant.id);
-    const authenticate = async token => context.requirePrincipal(await authService.authenticate(token));
+    const bootstrapAuthenticate = async token => context.requirePrincipal(await authService.authenticate(token));
+    const authenticate = async token => requirePqcPrincipal(await bootstrapAuthenticate(token), { allowClassical: allowClassicalDeviceAuth });
     const onboarding = new OnboardingService({
       store: new PgOnboardingStore(pool, { tenantId: tenant.id, loadEntitlement: loadEnrollmentEntitlement }), mailer, tokenKey
     });
@@ -85,7 +87,7 @@ export function createInternalCloudTenantHandlers({ bridge, tokenKey, checkpoint
         invitationsEnabled: Boolean(mailer) }),
       ...(mailer ? [createOnboardingHandler(onboarding, createRegistrationCompletion(opaque, registration), origin, authenticate, registration, ceremony)] : []),
       createDeviceEnrollmentHandler(deviceStore, authenticate, origin),
-      createDevicePqcHandler(new PgDevicePqcStore(pool), authenticate, origin),
+      createDevicePqcHandler(new PgDevicePqcStore(pool), bootstrapAuthenticate, origin),
       createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin,registration,opaque}),
       createDeviceLifecycleHandler(deviceStore, authenticate, origin),
       createSignedSyncHandler(syncStore, authenticate, origin, { checkpointPublicKey }),

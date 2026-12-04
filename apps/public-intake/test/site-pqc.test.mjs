@@ -10,6 +10,20 @@ import {handleSitePqc,sitePqcState,verifySitePqc} from '../cloudflare/site-pqc.m
 import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
 const origin='https://manage.example.test',canonical=v=>Buffer.from(JSON.stringify(v,Object.keys(v).sort()));
 const makeKey=()=>{const key=generateKeyPairSync('ml-dsa-65');return{key,keyId:randomBytes(32).toString('base64url'),publicKey:pqcPublicKey(key.privateKey).toString('base64url')}};
+
+test('fresh accounts require PQ by default even without enable flags; only explicit compatibility can opt out', async t => {
+  const f = await fixture(t);
+  delete f.env.CUSTOMER_PQC_AUTH;
+  delete f.env.CLOUD_ADMIN_PQC_AUTH;
+  assert.equal((await f.call('/status')).value.required, true);
+  f.env.SITE_CLASSICAL_DEVICE_AUTH = '1';
+  assert.equal((await f.call('/status')).value.required, false);
+  delete f.env.SITE_CLASSICAL_DEVICE_AUTH;
+  const key = makeKey(), started = await f.start(key);
+  assert.equal((await f.complete(key, started)).status, 200);
+  f.env.SITE_CLASSICAL_DEVICE_AUTH = '1';
+  assert.equal((await f.call('/status')).value.required, true);
+});
 async function fixture(t,realm='manage'){
  const db=new LocalD1();t.after(()=>db.close());
  for(const file of ['0001_trials.sql','0009_site_pqc.sql'])db.database.exec(await readFile(new URL('../cloudflare/migrations/'+file,import.meta.url),'utf8'));

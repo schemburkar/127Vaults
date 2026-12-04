@@ -1,6 +1,6 @@
 {
-  "checkedAt": "2026-12-04T04:04:53.947Z",
-  "sourceDigest": "45bcc8da5ac22d8cd5ef2fddcdac31b4270fd7f265fda96187de19e8b3a2a238",
+  "checkedAt": "2026-12-04T10:01:51.237Z",
+  "sourceDigest": "176d7d5bae0b073286e8a511a00d79ab0a55eeaaf623817ed0facb0ad4683c81",
   "browser": "Firefox",
   "checks": [
     "actual production Manage UI email sign-in with local mail capture",
@@ -19,5 +19,7 @@
   "productionAccounts": false,
   "productionKeys": false,
   "emailsSent": 0,
-  "externalRequestsAllowed": false
+  "externalRequestsAllowed": false,
+  "version": "159.0",
+  "sourceDigestAlgorithm": "SHA-256"
 }

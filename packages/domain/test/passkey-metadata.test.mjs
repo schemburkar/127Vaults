@@ -2,8 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PASSKEY_META, encode, decode, readMetadata } from '../src/passkey-metadata.mjs';
 
-const metadata = { version: 1, algorithm: -7, rpId: 'login.example.test', origin: 'https://login.example.test', credentialId: encode(new Uint8Array(32).fill(9)), userHandle: 'AQ', username: 'sample', displayName: 'Sample', signCount: 0 };
+const metadata = { version: 2, algorithm: -49, rpId: 'login.example.test', origin: 'https://login.example.test', credentialId: encode(new Uint8Array(32).fill(9)), userHandle: 'AQ', username: 'sample', displayName: 'Sample', signCount: 0 };
 const fields = value => [{ id: PASSKEY_META, type: 'metadata', value: JSON.stringify(value) }];
+
+test('classical metadata is disabled unless trusted compatibility policy explicitly enables it', () => {
+  const classical = { ...metadata, version: 1, algorithm: -7 };
+  assert.throws(() => readMetadata(fields(classical)));
+  assert.deepEqual(readMetadata(fields(classical), { allowClassical: true }), classical);
+});
 
 test('metadata parsing preserves the stored representation and ignores ordinary fields', () => {
   assert.deepEqual(readMetadata([...fields(metadata), { id: 'note', type: 'text', value: 'unchanged' }]), metadata);

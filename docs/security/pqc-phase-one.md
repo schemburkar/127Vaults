@@ -492,3 +492,214 @@ standard gates deliberately rerun shared cases; they are not a unique-test sum.
 The one-use challenge is now consumed only when its account, primary-session
 hash and browser-cookie hash match. A different principal or browser cannot
 invalidate another browser's pending challenge by learning its public ID.
+
+### Passkey and platform continuation — December 4, 2026
+
+Legacy-data migration is out of scope at the owner's request. No existing vault
+or profile was deleted or reset by this work. Classical passkey code is retained
+behind default-off policy for deliberate future compatibility builds. Classical-only
+websites are unsupported by the standard provider; no customer toggle is exposed.
+
+Vault's standard extension software authenticator requires ML-DSA-65 (COSE -49),
+and refuses classical-only offers or a failed PQ backend without falling back.
+The maintained Rust `ml-dsa` implementation generates a fresh 32-byte portable
+seed using fallible OS/browser entropy and produces randomized, standard
+WebAuthn signatures over authenticator data and the client-data hash. This is
+deliberately separate from the domain-separated device proof protocol. Portable
+passkey seeds are password fields inside authenticated encrypted vault items;
+root/device handles still cannot be exported through these APIs. Temporary Rust
+seed buffers use `Zeroizing`, and JavaScript byte copies are cleared in failure
+and success paths. No new salts or nonces are introduced by this signature suite.
+
+Version-2 passkey metadata binds ML-DSA-65 to an exact-host HTTPS origin. Native
+storage/retrieval accepts only the 32-byte seed shape for that version, bounds
+encoded bytes before decoding and metadata before parsing, and retains the
+existing fresh-verification and site restrictions. Offline native tests verify
+round trips, redaction and ciphertext-only replica storage. Standard SPKI and
+COSE registration/assertion interoperability is independently verified with
+Node and SimpleWebAuthn. Fresh credentials are generated for these round trips.
+
+Manage now advertises ML-DSA-65/44/87 when the maintained SimpleWebAuthn runtime
+detector supports PQ verification. The encrypted, one-use registration challenge
+retains its offered algorithm list, and verification uses that same list. A real
+local-workerd portal test registers and authenticates an ML-DSA-65 credential and
+checks tampered signatures, origin restrictions, expiry, replay and removal.
+The independent registered-browser PQ factor remains mandatory. Classical primary
+passkeys are rejected by default; a deliberate compatibility deployment does not
+remove an already-enrolled PQ factor.
+
+Extension packages include the generated Rust/WASM module, loaded statically by
+the MV3 worker with the required narrow WASM CSP permission. A real packaged Edge
+worker test verifies creation and assertion without opening a native host or
+live vault. Release fingerprints now include the crypto and WASM sources, and
+extension release gates build fresh bindings before staging and testing them.
+Development extension preparation runs the same existing build script. Package
+installation stages metadata only, so installing dependencies does not require
+an already-built WASM module. Launcher and release snapshot regressions cover
+these changes without publishing anything.
+
+The real Vault browser checks exposed omitted runtime assets: `pqc-trust.mjs`
+was missing from the HTTPS/offline asset maps, and `pqc-device.mjs` was missing
+from the dev/runtime-image paths. These omissions prevented the secure client
+from starting. Both modules are now included in the relevant server, Vite,
+offline-shell and Docker paths. A TypeScript-AST regression follows every static
+module import in the offline manifest and checks both HTTP launchers, preventing
+another unserved transitive dependency from passing only unit tests.
+
+After the fix, actual Firefox and Edge Vault sign-ins passed against disposable
+HTTPS/PostgreSQL: automatic PQ enrollment, revocation of the provisional classical
+session, dual-proof authentication, lock and repeated unlock. Both negotiated
+X25519MLKEM768, as did the native trusted CLI probe. Firefox trusts a fixture CA
+in its temporary NSS profile. Edge first rejects the unknown certificate and
+then trusts only the fresh fixture leaf SPKI, without changing Windows trust.
+Manage enrollment/recovery also passed in real Edge. Native Rust tests passed on
+Windows and Ubuntu WSL, including encrypted offline PQ passkeys and peer-chain
+verification. Desktop frontend/native compilation passed on Windows; that is
+not a claim of a GUI or OS-credential-store round trip on every platform.
+
+Remaining boundaries are explicit:
+
+- Fully PQ OPAQUE is upstream protocol work. The pinned stable `opaque-ke` suite
+  uses a classical OPRF/key exchange. Upstream's prerelease hybrid exchange still
+  uses a classical OPRF; switching to it would not establish a fully PQ PAKE.
+  Mandatory ML-DSA device proofs remain in force. No bespoke PAKE was introduced.
+- Public WebPKI certificates, Cloudflare Access JWT signing and third-party
+  platform authenticators are controlled by their providers. Hybrid TLS key
+  exchange and the independent PQ device factor do not turn those classical
+  signatures into PQ signatures. Initial trust/bootstrap retains its documented
+  boundary.
+- Actual Edge PWA installation and standalone-mode authentication now pass. The
+  initial headless launcher could not launch an app window; the bounded fixture
+  now uses an offscreen window manager and independently checks real standalone
+  display mode. It authenticates, locks and authenticates again, then removes
+  the disposable installation/profile. macOS/mobile hardware and the disabled
+  Windows native-passkey picker were not validated by this run.
+- Exact-commit CodeQL remains for the push/release workflow. No push, deployment,
+  provider email, production account or production key was used.
+
+Maintained implementation/protocol references:
+
+- https://simplewebauthn.dev/docs/advanced/server/pqc-ml-dsa-support
+- https://github.com/facebook/opaque-ke/blob/main/CHANGELOG.md
+- https://datatracker.ietf.org/doc/html/draft-vos-cfrg-pqpake
+- https://chromedevtools.github.io/devtools-protocol/tot/PWA/
+
+Repeatable entry points include `pnpm test:pqc-auth:extension`,
+`pnpm test:pqc-auth:vault:edge`, and
+`pnpm test:pqc-auth:browser -- --edge` (or run the corresponding Node script
+directly). Browser tools and fixture images must already be provisioned as for
+the existing Firefox transport fixture. Verification receipts are retained in
+this directory and detailed local logs under `.tools/pqc-*.log`.
+
+#### Required PQ defaults and retained compatibility code
+
+This policy supersedes the earlier classical-fallback measurements. Classical
+implementations remain in source for deliberate future compatibility builds;
+they are off and unavailable in the standard product. Website request fields,
+stored passkey metadata and browser preferences cannot enable them.
+
+- `CLASSICAL_PASSKEYS_ENABLED = false` in the shared metadata source is the
+  JavaScript build policy. Retained ES256 creation/assertion tests explicitly
+  opt into a trusted compatibility policy; normal provider calls do not.
+  Native storage additionally requires the `classical-passkeys` Cargo feature
+  before accepting version-1/ES256 credentials. All Cargo features default off.
+- Manage only offers/verifies ML-DSA passkeys by default. A runtime without PQ
+  verification fails closed. `CUSTOMER_CLASSICAL_PASSKEYS=1` is a retained
+  operator-only deployment override, never an HTTP or customer-UI option.
+  Verification intersects a saved challenge's offers with the current policy,
+  and checks the stored credential's actual COSE algorithm on authentication.
+- Active extension requests cannot silently fall through to the native browser
+  after an unsupported request or a validation error. The other-provider control
+  is hidden and its backend action disabled under the standard policy. Disabling
+  the entire extension provider remains an explicit user action outside Vault's
+  authenticator; that does not make another provider a supported Vault suite.
+- Native TLS now uses only AWS-LC's X25519MLKEM768 group and TLS 1.3 by default,
+  including its initial trust probe. An already-installed incompatible Rust TLS
+  provider produces an error instead of weakening the policy. The retained
+  `classical-tls` Cargo feature enables a deliberate compatibility build.
+  Standard TLS suites also require AES-256-GCM or ChaCha20-Poly1305; AES-128
+  negotiation is not admitted by the standard native provider/listener policy.
+  The shared `vaults-transport` crate supplies this policy to CLI, Desktop and
+  the standalone installer, including installer downloads, prerequisite downloads
+  and the certificate-pinned browser-trust probe. The installer no longer selects
+  its old ring-backed client independently. The compatibility feature is forwarded
+  explicitly by each consuming package and defaults off.
+- Owned Node listeners require the same hybrid group/TLS 1.3 by default,
+  including local administration and the internal Cloud HTTPS listener.
+  `VAULTS_CLASSICAL_TLS=1` retains explicit operator compatibility; only that
+  mode accepts an allowlisted `VAULTS_TLS_GROUPS` override. No runtime capability
+  failure automatically selects a classical group.
+- Classical provisional Vault sessions are restricted to PQ enrollment. Protected
+  vault, sync, settings, account-management and ownership handlers require the
+  database-authenticated PQ flag. The flag also requires a registered PQ key.
+  Self-hosted and Cloud composition enforce the same rule. Existing principal,
+  origin, CSRF, epoch and revocation checks remain in force. A separate explicit
+  `VAULTS_CLASSICAL_DEVICE_AUTH=1` operator override retains compatibility code.
+  Browser and native clients reject a server that omits a completed PQ proof;
+  `CLASSICAL_DEVICE_AUTH_ENABLED` and the native `classical-device-auth` feature
+  default off. Failure preserves local identity and encrypted queued work.
+- Manage/Admin device proof is required for a fresh account even if the older
+  enable flag is absent. `SITE_CLASSICAL_DEVICE_AUTH=1` is the explicit retained
+  compatibility switch; it cannot turn off an already-enrolled factor.
+
+These are separate, deliberately scoped switches. A future customer needing
+classical website passkeys does not thereby receive classical TLS or an account
+authentication bypass. Enabling a compatibility build requires its own policy
+review and exact-source verification; no such build was published here.
+
+#### Browser and certificate policy evidence
+
+Cloudflare's support table lists hybrid PQ key agreement as default in Chrome
+and Edge 131+, Firefox desktop 132+ (Android 145+) and Safari 26+. Thus the
+certificate-signature limitation does not prevent using PQ-protected transport
+today. Derivative versions/policies and actual platform behavior still require
+specific evidence; ordinary browser support does not prove PWA installation.
+
+Google's December 3, 2026 announcement plans a March 15, 2027 distrust date for
+P-256 CA keys in certificate chains. It encourages replacing the site's own
+P-256 key as well and describes MTC-based PQ authentication as an upcoming
+browser/CA deployment. This is distinct from hybrid key agreement. The post
+does not establish how every manually installed private trust anchor is treated.
+
+New private CA and leaf generation now use P-384 and SHA-384 through the existing
+scripted issuance flow. P-384 is still classical; this change addresses the
+announced certificate-policy direction and does not claim PQ authentication.
+Leaf renewal preserves the existing CA and warns if that CA uses P-256; it does
+not silently rotate the trust anchor or change installed client trust. Existing
+certificate files and Cloudflare-managed certificates were not replaced.
+
+References checked December 4, 2026:
+
+- https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-support/
+- https://blog.google/security/keeping-https-connections-safe-in-chrome/
+
+#### Local completion evidence
+
+The final default-policy checks passed on Windows and Ubuntu WSL, including the
+shared transport and standalone installer. Default and explicitly enabled
+compatibility builds passed Clippy. A conflict test proves that a preinstalled
+classical provider is rejected; another proves that merely compiling the
+compatibility feature cannot weaken the shared default entry point.
+
+Actual Edge standalone-PWA authentication passed with provisional access denied,
+PQ enrollment, revocation of the provisional session, repeated dual-proof
+authentication and real standalone display mode. CLI and standalone installer
+connections negotiated X25519MLKEM768. Both clients rejected a classical-only
+server by default, and both reached the expected protected/health routes only
+under the explicit compatibility build. Ordinary Firefox/Edge Vault and Manage
+enrollment/recovery checks also passed, as did the packaged MV3 signer.
+
+The server regression passed 248 cases with two explicit database-role skips;
+the extended PQ suite passed 143 cases; extension tests passed 40 cases. The
+149-case intake/domain run initially identified five email-only billing/directory
+fixtures. Those fixtures now perform the real PQ ceremony, and all five affected
+cases passed without a policy rollback. Publication/launcher/TLS unit checks
+passed 108 cases, with the affected nine release checks rerun after adding the
+shared transport dependency. The disposable P-384 issuance/renewal fixture
+passed and preserved the CA and previous leaf. Counts overlap across standard
+gates and are not a unique-test sum. Receipts distinguish whole-suite results
+from targeted corrections and retain source provenance without credentials.
+
+No existing vaults, profiles, trust stores, issuer keys or deployed certificates
+were migrated. No publication, push or production email occurred. CodeQL is
+configured for the subsequent push; its result for this commit remains pending.

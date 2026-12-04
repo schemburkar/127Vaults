@@ -1,4 +1,4 @@
-// Real website adapter, popup approval, encrypted native persistence and ES256 assertion.
+// Real website adapter, popup approval, encrypted native persistence and ML-DSA-65 assertion.
 // This module is called only by the isolated synthetic-site/profile harness.
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify } from 'node:crypto';
@@ -9,7 +9,7 @@ export async function runInstalledPasskeyFixture({page,worker,popup,context,orig
   <button id="create">Create fixture passkey</button><button id="get">Use fixture passkey</button><button id="abort">Abort fixture request</button>
   <script>
   window.fixture={};
-  document.querySelector('#create').onclick=()=>{fixture.error=null;navigator.credentials.create({publicKey:{challenge:new Uint8Array(32).fill(11),rp:{id:location.hostname,name:'Fictitious internal fixture'},user:{id:Uint8Array.of(1,2,3),name:'fixture-owner',displayName:'Fictitious owner'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required'},attestation:'none',timeout:60000,extensions:{credProps:true}}}).then(value=>fixture.created=value.toJSON(),error=>fixture.error=String(error));};
+  document.querySelector('#create').onclick=()=>{fixture.error=null;navigator.credentials.create({publicKey:{challenge:new Uint8Array(32).fill(11),rp:{id:location.hostname,name:'Fictitious internal fixture'},user:{id:Uint8Array.of(1,2,3),name:'fixture-owner',displayName:'Fictitious owner'},pubKeyCredParams:[{type:'public-key',alg:-49}],authenticatorSelection:{userVerification:'required'},attestation:'none',timeout:60000,extensions:{credProps:true}}}).then(value=>fixture.created=value.toJSON(),error=>fixture.error=String(error));};
   document.querySelector('#get').onclick=()=>{fixture.error=null;fixture.controller=new AbortController();navigator.credentials.get({publicKey:{challenge:new Uint8Array(32).fill(12),rpId:location.hostname,userVerification:'required',allowCredentials:[{type:'public-key',id:Uint8Array.from(atob(fixture.created.id.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))}],timeout:60000},signal:fixture.controller.signal}).then(value=>fixture.assertion=value.toJSON(),error=>fixture.error=String(error));};
   document.querySelector('#abort').onclick=()=>fixture.controller?.abort();
   </script>`}));
@@ -46,7 +46,7 @@ export async function runInstalledPasskeyFixture({page,worker,popup,context,orig
   const client=JSON.parse(Buffer.from(created.response.clientDataJSON,'base64url'));
   assert.equal(client.origin,origin);assert.equal(client.type,'webauthn.create');
   assert.equal(client.challenge,Buffer.alloc(32,11).toString('base64url'));
-  assert.equal(created.response.publicKeyAlgorithm,-7);
+  assert.equal(created.response.publicKeyAlgorithm,-49);
   checks.push('real website create and explicit popup approval persist before returning');
   await view.close();
   await page.locator('#get').click();view=await approvalPopup();
@@ -59,8 +59,8 @@ export async function runInstalledPasskeyFixture({page,worker,popup,context,orig
   assert.ok(auth.subarray(0,32).equals(createHash('sha256').update(new URL(origin).hostname).digest()));
   assert.equal(auth[32],0x0d);
   const key=createPublicKey({key:Buffer.from(created.response.publicKey,'base64url'),format:'der',type:'spki'});
-  assert.ok(verify('sha256',Buffer.concat([auth,createHash('sha256').update(data).digest()]),key,Buffer.from(assertion.response.signature,'base64url')));
-  checks.push('real installed provider assertion verifies ES256, challenge, RP and verification flags');
+  assert.ok(verify(null,Buffer.concat([auth,createHash('sha256').update(data).digest()]),key,Buffer.from(assertion.response.signature,'base64url')));
+  checks.push('real installed provider assertion verifies ML-DSA-65, challenge, RP and verification flags');
   await view.close();
   await page.evaluate(()=>{fixture.assertion=null;});await page.locator('#get').click();
   view=await approvalPopup();await view.locator('#passkey-cancel').click();await page.waitForFunction(()=>!!fixture.error);

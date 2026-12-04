@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { windowsOperatorSid, certificateSan } from '../scripts/tls.mjs';
+import { windowsOperatorSid, certificateSan, certificateKeySummary } from '../scripts/tls.mjs';
+
+test('certificate inspection bounds operator-supplied bytes before parsing', () => {
+  for (const value of ['', Buffer.alloc(131073)]) assert.throws(() => certificateKeySummary(value), /size/);
+  assert.throws(() => certificateKeySummary(Buffer.from('not a certificate')));
+});
 
 test('private-CA SAN is exact DNS or IP and cannot inject certificate extensions', () => {
   assert.equal(certificateSan('vault.home.arpa'), 'DNS:vault.home.arpa');

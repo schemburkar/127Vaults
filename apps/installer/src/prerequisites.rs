@@ -357,7 +357,7 @@ fn install_compose(root: &Path) -> Result<PathBuf> {
         "docker-compose"
     });
     // Public release assets redirect to GitHub's asset CDN; no invitation is attached.
-    let public_client = reqwest::blocking::Client::builder()
+    let public_client = transport::native_client_builder()?
         .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(5))
         .timeout(Duration::from_secs(600))

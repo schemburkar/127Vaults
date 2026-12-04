@@ -119,26 +119,27 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
     return { ...await response.json(), cookie: cookie + '; ' + response.headers.get('set-cookie').split(';')[0] };
   }
   const client = (type, challenge) => Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
-  async function register(name) {
+  async function register(name, algorithm = -49, expectedStatus = 200) {
     const start = await begin('/register/options', { name });
-    const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    assert.equal(start.options.pubKeyCredParams.some(value => value.alg === algorithm), expectedStatus === 200);
+    const pair = algorithm === -49 ? generateKeyPairSync('ml-dsa-65') : generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const jwk = pair.publicKey.export({ format: 'jwk' });
     const credentialID = randomBytes(32);
-    const publicKey = isoCBOR.encode(new Map([[1, 2], [3, -7], [-1, 1], [-2, decode(jwk.x)], [-3, decode(jwk.y)]]));
+    const publicKey = isoCBOR.encode(algorithm === -49 ? new Map([[1, 7], [3, -49], [-1, decode(jwk.pub)]]) : new Map([[1, 2], [3, -7], [-1, 1], [-2, decode(jwk.x)], [-3, decode(jwk.y)]]));
     const size = Buffer.alloc(2); size.writeUInt16BE(credentialID.length);
     const authData = Buffer.concat([sha(rpID), Buffer.from([0x45]), Buffer.alloc(4), Buffer.alloc(16), size, credentialID, publicKey]);
     const credential = { id: b64(credentialID), rawId: b64(credentialID), type: 'public-key', clientExtensionResults: {},
       response: { clientDataJSON: b64(client('webauthn.create', start.options.challenge)), transports: ['internal'],
         attestationObject: b64(isoCBOR.encode(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]))) } };
     const response = await post('/register/verify', { challengeId: start.challengeId, credential }, start.cookie);
-    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(response.status, expectedStatus, await response.clone().text());
     assert.equal((await post('/register/verify', { challengeId: start.challengeId, credential }, start.cookie)).status, 403);
-    return { pair, id: b64(credentialID), userHandle: start.options.user.id };
+    return { pair, algorithm, id: b64(credentialID), userHandle: start.options.user.id };
   }
   function assertion(key, options, bad = false) {
     const clientData = client('webauthn.get', options.challenge);
     const authData = Buffer.concat([sha(rpID), Buffer.from([0x05]), Buffer.alloc(4)]);
-    const signature = sign('sha256', Buffer.concat([authData, sha(clientData)]), key.pair.privateKey);
+    const signature = sign(key.algorithm === -49 ? null : 'sha256', Buffer.concat([authData, sha(clientData)]), key.pair.privateKey);
     if (bad) signature[signature.length - 1] ^= 1;
     return { id: key.id, rawId: key.id, type: 'public-key', clientExtensionResults: {}, response: {
       clientDataJSON: b64(clientData), authenticatorData: b64(authData), signature: b64(signature), userHandle: key.userHandle } };
@@ -147,8 +148,9 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
     const start = await begin('/login/options', {}, '');
     return f.protect(await post('/login/verify', { challengeId: start.challengeId, credential: assertion(key, start.options, bad) }, start.cookie));
   }
+  await register('Classical-only credential', -7, 403);
   const first = await register('Laptop');
-  const second = await register('Phone');
+  const second = await register('Phone', -49);
   const expired = await begin('/login/options', {}, '');
   await f.local.database.prepare('UPDATE customer_passkey_challenges SET expires_at = 0 WHERE id = ?').bind(expired.challengeId).run();
   assert.equal((await post('/login/verify', { challengeId: expired.challengeId, credential: assertion(first, expired.options) }, expired.cookie)).status, 403);

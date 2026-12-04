@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { createSecureContext } from 'node:tls';
 import pg from 'pg';
 import { requireSchema, schemaVersion } from './schema.mjs';
-import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports } from './transport.mjs';
+import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports, pqTlsOptions } from './transport.mjs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { AuthService } from './auth-service.mjs';
 import { createAuthHandler } from './auth-handler.mjs';
+import { requirePqcPrincipal } from './auth-policy.mjs';
 import { PgAuthStore } from './auth-pg.mjs';
 import { OpaqueAdapter, RegistrationAdapter, createRegistrationCompletion } from './opaque-adapter.mjs';
 import { OnboardingService } from './onboarding.mjs';
@@ -70,8 +71,9 @@ try {
   for (const alias of transports.values()) {
     if (alias !== transport && !certificate.checkIP(alias.endpoint)) fail('Certificate is missing a vault endpoint alias.');
   }
-  const context = createSecureContext({ cert, key, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3' });
-  tls = { cert, key, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3', SNICallback(name, callback) {
+  const policy = pqTlsOptions(env);
+  const context = createSecureContext({ cert, key, ...policy });
+  tls = { cert, key, ...policy, SNICallback(name, callback) {
     if (!sniAllowed(name, transport)) callback(new Error('Unrecognized TLS name'));
     else callback(null, context);
   } };
@@ -79,7 +81,7 @@ try {
     if (!sniAllowed(name, adminTransport)) callback(new Error('Unrecognized local administration TLS name'));
     else callback(null, context);
   } };
-} catch { fail('Valid readable TLS certificate and key files are required; HTTP fallback is forbidden.'); }
+} catch { fail('Valid TLS files and a runtime supporting the configured PQ TLS policy are required; HTTP fallback is forbidden.'); }
 const token = readinessToken(env);
 const database = runtimeDatabaseConfig(env);
 const pool = new pg.Pool({ ...database, max: 4,
@@ -116,7 +118,8 @@ const loadEntitlement = async (tenantId, now) => loadLicenseStatus({licenseFile:
   publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,
   installationId:tenantId,now,clock:licenseClock});
 const onboardingService=new OnboardingService({store:new PgOnboardingStore(pool,{loadEntitlement}),mailer,tokenKey});
-const authenticate=token=>authService.authenticate(token);
+const bootstrapAuthenticate=token=>authService.authenticate(token);
+const authenticate=async token=>requirePqcPrincipal(await bootstrapAuthenticate(token),{allowClassical:env.VAULTS_CLASSICAL_DEVICE_AUTH==='1'});
 const pqCheckpointKey=serverPqcKey(checkpointSeed,installation);
 const syncStore=new PgSignedSyncStore(pool,checkpointPrivateKey,{pqPrivateKey:pqCheckpointKey});
 const deviceStore=new PgDeviceLifecycleStore(pool);
@@ -132,7 +135,7 @@ const adminOptions={pool,operators:loadOperators(env.VAULTS_ADMIN_OPERATORS_FILE
 function handlersFor(config) {
   const registration=new RegistrationAdapter({opaque,setup,installation,serverPublicKey:publicKey,tokenKey,origin:config.origin,authorizeStart:input=>onboardingService.authorizeRegistration(input)});
   const authHandler=createAuthHandler(authService,config.origin);
-  const onboardingHandler=createOnboardingHandler(onboardingService,createRegistrationCompletion(opaque,registration),config.origin,token=>authService.authenticate(token),registration);
+  const onboardingHandler=createOnboardingHandler(onboardingService,createRegistrationCompletion(opaque,registration),config.origin,authenticate,registration);
   const privateVaultHandler=createPrivateVaultHandler(new PgPrivateVaultStore(pool,syncStore),authenticate,config.origin);
   const vaultSettingsHandler=createVaultSettingsHandler(new PgVaultSettingsStore(pool),authenticate,config.origin);
   const vaultRemovalHandler=createVaultRemovalHandler(new PgVaultRemovalStore(pool),authenticate,config.origin);
@@ -140,7 +143,7 @@ function handlersFor(config) {
   const deviceLifecycleHandler=createDeviceLifecycleHandler(deviceStore,authenticate,config.origin);
   const credentialRotationHandler=createCredentialRotationHandler({store:new PgCredentialRotationStore(pool),authenticate,origin:config.origin,registration,opaque});
   const deviceEnrollmentHandler=createDeviceEnrollmentHandler(deviceStore,authenticate,config.origin);
-  const devicePqcHandler=createDevicePqcHandler(new PgDevicePqcStore(pool),authenticate,config.origin);
+  const devicePqcHandler=createDevicePqcHandler(new PgDevicePqcStore(pool),bootstrapAuthenticate,config.origin);
   const ownershipHandler=createOwnershipHandler(adminManagement,authenticate,config.origin);
   const adminHandler=createAdminHandler({...adminOptions,origin:config.origin,localOnly:config === transport && transport.mode === 'loopback' && !localAdmin});
   const licenseHandler=createLicenseHandler({pool,authenticate,origin:config.origin,licenseFile:env.VAULTS_LICENSE_FILE,publicKeyFile:env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,revocationFile:env.VAULTS_LICENSE_REVOCATION_FILE,clock:licenseClock});
@@ -176,6 +179,7 @@ const webFiles=new Map([
   ['/app/pwa-replica.mjs',['../../web/src/pwa-replica.mjs','text/javascript; charset=utf-8']],
   ['/app/browser-enrollment.mjs',['../../web/src/browser-enrollment.mjs','text/javascript; charset=utf-8']],
   ['/app/pqc-device.mjs',['../../web/src/pqc-device.mjs','text/javascript; charset=utf-8']],
+  ['/app/pqc-trust.mjs',['../../web/src/pqc-trust.mjs','text/javascript; charset=utf-8']],
   ['/app/vault-lifecycle.mjs',['../../web/src/vault-lifecycle.mjs','text/javascript; charset=utf-8']],
   ['/app/signed-sync.mjs',['../../web/src/signed-sync.mjs','text/javascript; charset=utf-8']],
   ['/app/passkeys.mjs',['../../extension/src/passkeys.mjs','text/javascript; charset=utf-8']],

@@ -8,7 +8,7 @@ import { OpaqueAdapter, RegistrationAdapter } from '../../../apps/server/src/opa
 const require=createRequire(import.meta.url),pg=createRequire(new URL('../../../apps/server/package.json',import.meta.url))('pg');
 const b64=value=>Buffer.from(value).toString('base64url'),un=value=>Buffer.from(value,'base64url');
 const uuid=value=>{const h=Buffer.from(value).toString('hex');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`};
-export async function browserAuthentication(page,{dbPort,password,port}) {
+export async function browserAuthentication(page,{dbPort,password,port,browser='Firefox'}) {
   const pool=new pg.Pool({host:'127.0.0.1',port:Number(dbPort),database:'vaults_experimental',user:'vaults',password,max:2});
   const wasm=require('../../../apps/server/wasm-auth/vaults_browser_fixture.cjs'),core=new wasm.ExperimentalEcf1Core();
   try {
@@ -36,9 +36,20 @@ export async function browserAuthentication(page,{dbPort,password,port}) {
     await pool.query('INSERT INTO vaults.devices(tenant_id,account_id,id,signing_public_key,credential_epoch,credential_epoch_seen) VALUES($1,$2,$3,$4,1,1)',[tenant,accountId,deviceId,un(publicKey)]);
     await pool.query('INSERT INTO vaults.private_directories(tenant_id,account_id,revision,directory) VALUES($1,$2,$3,$4)',[tenant,accountId,uuid(directory.subarray(36,52)),directory]);
     await page.goto(origin+'/');
-    await page.waitForFunction(()=>document.getElementById('login')&&!document.getElementById('login').disabled);
-    await page.evaluate(username=>{document.getElementById('username').value=username},username);
-    await page.locator('#login-next').click();
+    let provisionalAccessChecked = false;
+    await page.route('**/api/v1/devices/pqc/start', async route => {
+      assert.equal(await page.evaluate(async () => (await fetch('/api/v1/vaults')).status), 403);
+      provisionalAccessChecked = true;
+      await route.continue();
+    });
+    await page.waitForFunction(username=>document.getElementById('state')?.textContent==='Locked' && document.getElementById('username')?.value===username,username).catch(async error=>{
+      console.error('Disposable browser startup:',await page.evaluate(()=>({state:document.getElementById('state')?.textContent,message:document.getElementById('message')?.textContent,hasControls:!!document.getElementById('login-next')?.onclick,secureContext:isSecureContext})));
+      throw error;
+    });
+    if (await page.locator('#username').isVisible()) {
+      await page.locator('#username').fill(username);
+      await page.locator('#login-next').click();
+    }
     await page.locator('#master').waitFor({state:'visible'});
     await page.evaluate(({master,secret})=>{document.getElementById('master').value=master;document.getElementById('secret').value=secret},{master,secret:secret.toString('hex')});
     await page.locator('#login').click();
@@ -46,6 +57,7 @@ export async function browserAuthentication(page,{dbPort,password,port}) {
     const state=(await pool.query('SELECT pqc_authenticated,revoked_at FROM vaults.sessions WHERE tenant_id=$1 AND device_id=$2 ORDER BY created_at',[tenant,deviceId])).rows;
     assert.equal(state.filter(row=>row.revoked_at===null).length,1);
     assert.equal(state.at(-1).pqc_authenticated,true);
+    assert.equal(provisionalAccessChecked, true);
     assert.ok(state.some(row=>!row.pqc_authenticated&&row.revoked_at));
     assert.equal((await pool.query('SELECT generation FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2',[tenant,deviceId])).rows[0].generation,'1');
     await page.evaluate(()=>document.getElementById('lock').click());
@@ -58,12 +70,12 @@ export async function browserAuthentication(page,{dbPort,password,port}) {
     assert.equal((await pool.query('SELECT generation FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2',[tenant,deviceId])).rows[0].generation,'1');
     await page.evaluate(()=>document.getElementById('lock').click());secret.fill(0);
     await mkdir(new URL('../../../.tools/verification/pqc-continuation/',import.meta.url),{recursive:true});
-    await writeFile(new URL('../../../.tools/verification/pqc-continuation/actual-browser-authentication.json',import.meta.url),JSON.stringify({
-      checkedAt:new Date().toISOString(),checks:['actual production Firefox app over trusted fixture HTTPS',
+    await writeFile(new URL(`../../../.tools/verification/pqc-continuation/actual-${browser.toLowerCase().replaceAll(' ','-')}-authentication.json`,import.meta.url),JSON.stringify({
+      checkedAt:new Date().toISOString(),browser,checks:['actual production app over trusted fixture HTTPS',
         'reviewed OPAQUE registration and root fixture against disposable PostgreSQL',
         'automatic encrypted-seed staging and PQ enrollment','classical session revoked',
         'two-proof sign-in reaches unlocked vault','lock and repeated two-proof unlock retain the same generation'],
       activePqSessions:1,signingKeyGeneration:1,liveAccounts:false,productionKeys:false,emailsSent:0},null,2)+'\n');
-    console.log('Actual Firefox app: automatic PQ enrollment, revoked classical session, two-proof login, lock and repeat unlock passed.');
+    console.log(`Actual ${browser} app: automatic PQ enrollment, revoked classical session, two-proof login, lock and repeat unlock passed.`);
   } finally {core.lock();core.free();await pool.end();}
 }

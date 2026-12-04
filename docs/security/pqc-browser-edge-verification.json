@@ -1,0 +1,25 @@
+{
+  "checkedAt": "2026-12-04T10:01:35.556Z",
+  "sourceDigest": "176d7d5bae0b073286e8a511a00d79ab0a55eeaaf623817ed0facb0ad4683c81",
+  "browser": "Edge",
+  "checks": [
+    "actual production Manage UI email sign-in with local mail capture",
+    "automatic ML-DSA enrollment",
+    "nonextractable AES key and encrypted unlock storage",
+    "page reload retains protected session",
+    "logout and fresh primary/PQ sign-in retain the same device",
+    "fresh PQ proof replaces recovery code",
+    "fresh browser requires recovery",
+    "recovery rotates device and recovery code",
+    "old browser session revoked",
+    "revoked browser recovery creates a fresh signing identity",
+    "confirmed recovery clears the prior encrypted record",
+    "lost enrollment response resumes and permits PQ-authorized recovery-code replacement"
+  ],
+  "productionAccounts": false,
+  "productionKeys": false,
+  "emailsSent": 0,
+  "externalRequestsAllowed": false,
+  "version": "158.0.4370.45",
+  "sourceDigestAlgorithm": "SHA-256"
+}

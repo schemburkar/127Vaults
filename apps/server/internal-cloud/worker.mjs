@@ -111,7 +111,7 @@ export default {
         const dispatch = await createCloudRouting({
           pool, region: 'global', schemaChecksum, overlayChecksum, webAssets, serveLanding, verifyRequest() {},
           handle: createInternalCloudTenantHandlers({ bridge, tokenKey, checkpointPrivateKey, checkpointPublicKey,
-            mailer: invitationMailer(env.INVITATION_MAIL) }),
+              mailer: invitationMailer(env.INVITATION_MAIL), allowClassicalDeviceAuth: env.VAULTS_CLASSICAL_DEVICE_AUTH === '1' }),
           handleEnrollment: createInternalCloudEnrollmentHandlers({ bridge, tokenKey })
         });
         await dispatch(req, res);

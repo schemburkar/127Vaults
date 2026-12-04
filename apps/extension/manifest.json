@@ -7,5 +7,6 @@
   "action": { "default_title": "127Vaults", "default_popup": "popup.html", "default_icon": { "16": "src/icons/icon-16.png", "24": "src/icons/icon-24.png", "32": "src/icons/icon-32.png" } },
   "permissions": ["activeTab", "idle", "nativeMessaging", "scripting", "storage"],
   "background": { "service_worker": "src/background.mjs", "type": "module" },
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
   "optional_host_permissions": ["https://*/*"]
 }

@@ -1,0 +1,19 @@
+// Synthetic portal driver for tests of billing/directory behavior. It completes
+// the production PQ ceremony instead of disabling the default security policy.
+import { protectFixtureSession } from '../../../../scripts/sites/fixtures/pqc-device.mjs';
+import { handleCustomerPortal } from '../../cloudflare/customer-portal.mjs';
+import { TrialStore } from '../../cloudflare/store.mjs';
+import { encryptionKey, limiterKey } from '../../cloudflare/crypto.mjs';
+
+const devicesByFixture = new WeakMap();
+export async function protectWorkerTestSession(fixture, response, { env = fixture.env, now = Date.now() } = {}) {
+  const origin = env.CUSTOMER_ORIGIN ?? env.PUBLIC_INTAKE_ORIGIN;
+  const store = fixture.store ?? new TrialStore(fixture.db,
+    await encryptionKey(env.INTAKE_KEY, 'contacts'), await encryptionKey(env.INTAKE_KEY, 'trials'),
+    () => now, await limiterKey(env.INTAKE_KEY));
+  let devices = devicesByFixture.get(fixture);
+  if (!devices) { devices = new Map(); devicesByFixture.set(fixture, devices); }
+  return protectFixtureSession({ origins: { customer: origin },
+    request: (_surface, path, options) => handleCustomerPortal(new Request(origin + path, options), env, store, now),
+  }, response, devices);
+}

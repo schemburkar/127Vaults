@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const classicalOnly = process.argv.includes('--classical-server');
+const nativeCompatibility = process.argv.includes('--native-compatibility');
 const dir = await mkdtemp(join(tmpdir(), '127vaults-pqc-'));
 const file = name => join(dir, name);
 const db = 'pqc-' + randomBytes(12).toString('hex');
@@ -47,7 +48,7 @@ try {
     VAULTS_TOKEN_KEY_FILE:file('token'), VAULTS_CHECKPOINT_KEY_FILE:file('checkpoint'),
     VAULTS_OPAQUE_NODE_MODULE:resolve('apps/server/wasm-auth/vaults_browser_fixture.cjs') };
   if (process.argv.includes('--authenticate')) {
-    if (!process.argv.includes('--firefox')) throw Error('--authenticate requires --firefox');
+    if (!process.argv.includes('--firefox') && !process.argv.includes('--edge')) throw Error('--authenticate requires --firefox or --edge');
     const provisioned = await run(process.execPath,['apps/server/src/entry.mjs','provision','initialize'],{env,windowsHide:true});
     const {installationId} = JSON.parse(provisioned.stdout.trim());
     const {issueSelfHostedLicense} = await import('../../../scripts/ops/issue-self-hosted-license.mjs');
@@ -60,8 +61,8 @@ try {
     env.VAULTS_LICENSE_PUBLIC_KEYS_FILE = file('fixture-license-keys.json');
     env.VAULTS_LICENSE_CLOCK_FILE = file('fixture-license-clock.json');
   }
-  if (classicalOnly) await writeFile(file("classical.cjs"), "require('node:tls').DEFAULT_ECDH_CURVE = 'X25519';\n");
-  child = spawn(process.execPath,['--trace-tls',...(classicalOnly ? ['--require',file('classical.cjs')] : []),'apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  if (classicalOnly) { env.VAULTS_CLASSICAL_TLS = '1'; env.VAULTS_TLS_GROUPS = 'X25519'; }
+  child = spawn(process.execPath,['--trace-tls','apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
   let log = '', partial = '', inHello = false, groups = [];
   child.stdout.on('data', chunk => { log = (log + chunk).slice(-4096); });
   // Discard all TLS trace data except the server's selected key share.
@@ -85,19 +86,28 @@ try {
     const req = get({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca:[],agent:false,rejectUnauthorized:true}, done);
     req.on('error',reject);
   }), error => ['UNABLE_TO_VERIFY_LEAF_SIGNATURE','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(error.code));
-  for (const [group,id] of (classicalOnly ? [['X25519',29]] : [['X25519MLKEM768',4588],['X25519',29]])) {
+  if (!classicalOnly) {
+    await assert.rejects(new Promise((done, reject) => {
+      const req = get({ hostname:'127.0.0.1', port, path:'/api/v1/vaults', ca, agent:false,
+        ecdhCurve:'X25519', minVersion:'TLSv1.3', maxVersion:'TLSv1.3', rejectUnauthorized:true }, done);
+      req.on('error', reject);
+    }), error => /handshake|SSL|TLS/.test(error.message));
+    console.log('Default Vault TLS rejects a classical-only key-exchange offer.');
+  }
+  for (const [group,id] of (classicalOnly ? [['X25519',29]] : [['X25519MLKEM768',4588]])) {
     groups = [];
     const result = await new Promise((done,reject) => {
       const req = request({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca,agent:false,timeout:5000,
         ecdhCurve:group,minVersion:'TLSv1.3',maxVersion:'TLSv1.3',rejectUnauthorized:true},res => {
-        const { authorized } = res.socket, protocol = res.socket.getProtocol();
+        const { authorized } = res.socket, protocol = res.socket.getProtocol(), cipher = res.socket.getCipher().standardName;
         let body = ''; res.on('data', b => { body += b; });
-        res.on('end', () => done({authorized,protocol,status:res.statusCode,body}));
+        res.on('end', () => done({authorized,protocol,cipher,status:res.statusCode,body}));
       });
       req.on('timeout',() => req.destroy(Error('TLS timeout'))); req.on('error',reject); req.end();
     });
     assert.equal(result.status,401); assert.match(result.body,/authentication_required/);
     assert.equal(result.protocol,'TLSv1.3'); assert.equal(result.authorized,true);
+    if (!classicalOnly) assert(['TLS_AES_256_GCM_SHA384','TLS_CHACHA20_POLY1305_SHA256'].includes(result.cipher));
     await delay(100); assert.deepEqual([...new Set(groups)],[id]);
     console.log('Node reference client:',group,'TLS 1.3, verified certificate, protected route 401');
   }
@@ -115,10 +125,31 @@ try {
     console.log('Firefox protected route 401, selected group ID',groups[0]);
   }
   groups = [];
-  const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli','--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
-    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port)},windowsHide:true});
-  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],[classicalOnly ? 29 : 4588]);
-  console.log('Native CLI trusted client: protected route 401, selected group ID',groups[0]);
+  if (process.argv.includes('--edge')) {
+    const { probeEdge } = await import('./pqc-edge.mjs');
+    let authenticate;
+    if (process.argv.includes('--authenticate')) {
+      const { browserAuthentication } = await import('./pqc-authentication.mjs');
+      authenticate = (page, options) => browserAuthentication(page, { dbPort, password, port, dir, ...options });
+    }
+    await probeEdge(dir, port, authenticate, { pwa: process.argv.includes('--pwa') });
+    await delay(100);
+    assert.deepEqual([...new Set(groups)], [classicalOnly ? 29 : 4588]);
+    console.log('Edge selected TLS group ID', groups[0]);
+    groups = [];
+  }
+  const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli',...(nativeCompatibility ? ['--features','classical-tls'] : []),'--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:classicalOnly?'1':'0'},windowsHide:true});
+  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],classicalOnly && !nativeCompatibility ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(classicalOnly && !nativeCompatibility ? 'Default native CLI rejects classical-only TLS.' : `Native CLI trusted client: protected route 401, selected group ID ${groups[0]}`);
+  groups = [];
+  const installer = await run('cargo', ['test','--locked','--offline','-p','vaults-installer',
+    ...(nativeCompatibility ? ['--features','classical-tls'] : []),'--bin','127vaults-install',
+    'transport::tests::disposable_installer_pq_tls','--','--exact','--ignored'],
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:classicalOnly?'1':'0'},windowsHide:true});
+  assert.match(installer.stdout,/1 passed/); await delay(100);
+  assert.deepEqual([...new Set(groups)],classicalOnly && !nativeCompatibility ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(classicalOnly && !nativeCompatibility ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
 } finally {
   if (child && child.exitCode === null) {
     const exit = new Promise(done => child.once('exit',done)); child.kill(); await exit;

@@ -76,7 +76,7 @@ impl Api {
 }
 
 pub fn client() -> Result<Client> {
-    Ok(Client::builder()
+    Ok(native_client_builder()?
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(20))
@@ -86,6 +86,17 @@ pub fn client() -> Result<Client> {
             env!("VAULTS_INSTALLER_VERSION")
         ))
         .build()?)
+}
+
+pub(crate) fn native_client_builder() -> Result<reqwest::blocking::ClientBuilder> {
+    #[cfg(feature = "classical-tls")]
+    {
+        Ok(vaults_transport::compatibility_http_builder()?)
+    }
+    #[cfg(not(feature = "classical-tls"))]
+    {
+        Ok(vaults_transport::http_builder()?)
+    }
 }
 
 pub fn verified_download(
@@ -153,6 +164,31 @@ pub fn file_hash(path: &Path) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires a disposable PQ TLS fixture"]
+    fn disposable_installer_pq_tls() {
+        let profile = std::path::PathBuf::from(std::env::var_os("PQC_FIXTURE_PROFILE").unwrap());
+        let port: u16 = std::env::var("PQC_FIXTURE_PORT").unwrap().parse().unwrap();
+        let ca = std::fs::read(profile.join("installation-ca.pem")).unwrap();
+        let client = super::native_client_builder()
+            .unwrap()
+            .https_only(true)
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
+            .no_proxy()
+            .build()
+            .unwrap();
+        let response = client
+            .get(format!("https://127.0.0.1:{port}/health/live"))
+            .send();
+        if std::env::var("PQC_FIXTURE_EXPECT_CLASSICAL_REJECT").as_deref() == Ok("1")
+            && !cfg!(feature = "classical-tls")
+        {
+            assert!(response.is_err());
+        } else {
+            assert_eq!(response.unwrap().status(), reqwest::StatusCode::OK);
+        }
+    }
     use super::*;
     use std::net::TcpListener;
     fn response(bytes: &'static [u8]) -> Response {
@@ -170,7 +206,10 @@ mod tests {
             .unwrap();
             socket.write_all(bytes).unwrap();
         });
-        Client::new()
+        vaults_transport::http_builder()
+            .unwrap()
+            .build()
+            .unwrap()
             .get(format!("http://{address}"))
             .send()
             .unwrap()

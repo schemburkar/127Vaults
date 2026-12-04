@@ -3,6 +3,11 @@ import { HttpBoundaryError, parseJsonObject } from './http-boundary.mjs';
 
 export const AUTH_BODY_LIMIT = 16 * 1024;
 export const AUTH_COOKIE = '__Host-127v-session';
+
+export function requirePqcPrincipal(auth, { allowClassical = false } = {}) {
+  if (allowClassical !== true && auth?.pqcAuthenticated !== true) throw new AuthError(403);
+  return auth;
+}
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const ATTEMPT_TTL_MS = 2 * 60 * 1000;
 export const INTERMEDIATE_TTL_MS = 60 * 1000;

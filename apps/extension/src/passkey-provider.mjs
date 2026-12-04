@@ -2,6 +2,7 @@ import { passkeysEnabled, windowsNativeOnly } from './passkey-settings.mjs';
 import { createPasskeyQueue } from './passkey-queue.mjs';
 import { createPasskey, assertPasskey, matches } from './passkeys.mjs';
 import { originOf, permissionPattern } from './match.mjs';
+import { CLASSICAL_PASSKEYS_ENABLED } from './shared/passkey-metadata.mjs';
 
 export function installPasskeyProvider(nativeRequest) {
   const queue = createPasskeyQueue();
@@ -77,7 +78,10 @@ export function installPasskeyProvider(nativeRequest) {
     if (sender.id !== chrome.runtime.id || !message?.kind?.startsWith('passkey.')) return;
     const work = async () => {
       if (sender.tab) {
-        if (await windowsNativeOnly(chrome)) return { useBrowser: true };
+        if (await windowsNativeOnly(chrome)) {
+          if (!CLASSICAL_PASSKEYS_ENABLED) throw Error('The native picker is unavailable under the required PQ passkey policy.');
+          return { useBrowser: true };
+        }
         if (sender.frameId !== 0) throw Error('Passkeys require a top-level page.');
         if (message.kind === 'passkey.cancel') { queue.cancelPage(sender, message.id); return { ok: true }; }
         if (message.kind !== 'passkey.request') throw Error('Page cannot perform this passkey operation.');
@@ -87,7 +91,7 @@ export function installPasskeyProvider(nativeRequest) {
           queue.add(message, sender, response => { chrome.action.setBadgeText({ tabId: sender.tab.id, text: '' }).catch(() => {}); respond(response); });
           await chrome.action.setBadgeText({ tabId: sender.tab.id, text: 'KEY' }).catch(() => {});
           chrome.action.openPopup?.().catch(() => {});
-        } catch (error) { return { useBrowser: true, error: String(error?.message || error) }; }
+        } catch (error) { return { error: String(error?.message || error) }; }
         return undefined; // The pending ceremony holds the response channel.
       }
       if (message.kind === 'passkey.pending') return { requests: queue.list(message.tabId) };
@@ -100,7 +104,7 @@ export function installPasskeyProvider(nativeRequest) {
       if (!row) throw Error('Passkey request expired. Start again on the website.');
       if (message.kind === 'passkey.cancel') {
         if (row.processing) throw Error('A passkey operation is in progress.');
-        queue.finish(row.id, { useBrowser: message.useBrowser === true, error: 'Passkey request cancelled.' });
+        queue.finish(row.id, { useBrowser: CLASSICAL_PASSKEYS_ENABLED && message.useBrowser === true, error: 'Passkey request cancelled.' });
         await chrome.action.setBadgeText({ tabId: row.tabId, text: '' });
         return { ok: true };
       }

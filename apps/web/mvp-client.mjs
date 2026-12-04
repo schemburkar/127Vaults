@@ -9,7 +9,7 @@ import init, {
   ExperimentalOpaqueBridge,
   generate_secret,
 } from "/wasm/vaults_browser_fixture.js";
-import { PASSKEY_META, PASSKEY_KEY, readMetadata, passkeyFields } from '/app/passkeys.mjs';
+import { PASSKEY_META, PASSKEY_KEY, CLASSICAL_DEVICE_AUTH_ENABLED, readMetadata, passkeyFields } from '/app/passkeys.mjs';
 import { PwaReplica, isInstalledApp, networkUnavailable, replicaRead, recordRevision, collapseQueue, requireEntitlement } from '/app/pwa-replica.mjs';
 import { requestBrowserEnrollment, finishBrowserEnrollment } from '/app/browser-enrollment.mjs';
 import { enrollPqcDevice, pqcDeviceProof, pqcDeviceSignature } from '/app/pqc-device.mjs';
@@ -819,9 +819,11 @@ async function authenticateOnline(secret, password) {
       return await authenticateOnline(secret, password);
     }
     if (logged.pqc?.authenticated && !identity.pqc?.confirmed) {
+      if (!identity.pqc?.publicKey || !identity.pqc?.envelope) { serverAuthenticated = false; throw Error('PQ device identity is missing; server authentication response was rejected.'); }
       identity = { ...identity, pqc: { ...identity.pqc, confirmed: true } };
       await saveIdentity(identity);
     }
+    if (!CLASSICAL_DEVICE_AUTH_ENABLED && logged.pqc?.authenticated !== true) { serverAuthenticated = false; throw Error('PQ device authentication is required; local identity and queued changes were preserved.'); }
     const nextIdentity = { ...identity, installationId: verified.p.installation, serverPublicKey: b64(verified.p.serverPublicKey),
       ...(discovery ? { cloudOrigin: tenantUrl, checkpointPublicKey: discovery.checkpointPublicKey } : {}) };
     if (discovery && !identity.checkpointPublicKey) await saveIdentity(nextIdentity);

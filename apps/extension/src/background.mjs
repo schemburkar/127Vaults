@@ -1,6 +1,15 @@
 import { restorePasskeyScripts } from './passkey-settings.mjs';
 import { originOf, permissionPattern } from './match.mjs';
 import { installPasskeyProvider } from './passkey-provider.mjs';
+import initPqc, * as pqcCore from './shared/vaults_browser_fixture.js';
+import { configurePqcPasskeys } from './passkeys.mjs';
+
+let pqcReady;
+configurePqcPasskeys(async () => {
+  pqcReady ??= initPqc().catch(error => { pqcReady = undefined; throw error; });
+  await pqcReady;
+  return pqcCore;
+});
 
 let nativePort = null;
 let nextNativeId = 1;

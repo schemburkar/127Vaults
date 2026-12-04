@@ -11,6 +11,10 @@ test('PowerShell launcher validates all services and preserves launch commands w
   const root = await mkdtemp(join(tmpdir(), '127vaults launcher '));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'scripts'));
+  await mkdir(join(root, 'scripts/release'));
+  await copyFile(new URL('./release/process.mjs', import.meta.url), join(root, 'scripts/release/process.mjs'));
+  // Disposable launcher fixture: verify the scripted build runs without Rust.
+  await writeFile(join(root, 'scripts/build-fixture.mjs'), 'import {mkdir,writeFile} from "node:fs/promises"; await mkdir("apps/web/wasm",{recursive:true}); await writeFile("apps/web/wasm/vaults_browser_fixture.js","export default function fixture() {}\\n"); await writeFile("apps/web/wasm/vaults_browser_fixture_bg.wasm",new Uint8Array([0,97,115,109,1,0,0,0]));');
   await mkdir(join(root,'apps/cli/src'),{recursive:true});
   await mkdir(join(root,'apps/extension/src'),{recursive:true});
   await mkdir(join(root, 'packages/domain/src'), { recursive: true });
