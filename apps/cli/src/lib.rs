@@ -2726,6 +2726,12 @@ mod tests {
         args.server_id = identity["installationId"].as_str().unwrap().to_owned();
         super::establish_trust(&args).unwrap();
         assert!(imported.join("trust.conf").exists());
+        let setup = super::server_connection::setup_status(&imported).unwrap();
+        assert_eq!(
+            setup["ownerRequired"], true,
+            "fixture must be a fresh installation, not a seeded account"
+        );
+        assert!(!imported.join("device.conf").exists());
         let response = client
             .get(format!("https://127.0.0.1:{port}/api/v1/vaults"))
             .send()

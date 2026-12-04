@@ -1398,6 +1398,63 @@ mod tests {
         t
     }
     #[test]
+    fn fresh_profiles_recover_an_item_from_only_ciphertext_and_encryption_credentials() {
+        let password = crate::random_test_bytes();
+        let account_secret = crate::random_test_bytes();
+        let plaintext = crate::random_test_bytes();
+        let mut first = Core::new();
+        let root = first
+            .create_root(&template(1), &password, &account_secret)
+            .unwrap();
+        let vault = first
+            .create_vault(root.handle.unwrap(), &template(2))
+            .unwrap();
+        let item = first
+            .encrypt_item(vault.handle.unwrap(), &template(3), &plaintext)
+            .unwrap();
+        first.lock();
+        // This is the cryptographic restoration primitive, not server enrollment.
+        // Each profile has an independent handle store; only ciphertext is copied.
+        for _ in 0..2 {
+            let mut restored = Core::new();
+            assert!(
+                restored
+                    .unwrap_root(
+                        &root.envelope,
+                        &root.context,
+                        &password,
+                        &crate::random_test_bytes()
+                    )
+                    .is_err()
+            );
+            assert!(
+                restored
+                    .unwrap_root(
+                        &root.envelope,
+                        &root.context,
+                        &crate::random_test_bytes(),
+                        &account_secret
+                    )
+                    .is_err()
+            );
+            let root_handle = restored
+                .unwrap_root(&root.envelope, &root.context, &password, &account_secret)
+                .unwrap();
+            let vault_handle = restored
+                .unwrap_vault(root_handle, &vault.envelope, &vault.context)
+                .unwrap();
+            assert_eq!(
+                restored
+                    .decrypt_item(vault_handle, &item.envelope, &item.context)
+                    .unwrap()
+                    .as_slice(),
+                plaintext.as_slice()
+            );
+            restored.lock();
+        }
+    }
+
+    #[test]
     fn hierarchy_round_trip_and_rejections() {
         let password = crate::random_test_bytes();
         let account_secret = crate::random_test_bytes();

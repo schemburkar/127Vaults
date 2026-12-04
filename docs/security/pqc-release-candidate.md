@@ -1,36 +1,50 @@
-# PQ release candidate gate
+# Scoped fresh-install PQ gate
 
-External-site stored credentials prefer ML-DSA-65 and permit ES256 by default.
-The scoped external-site policy is independent of the disabled native picker,
-disabled native OS credential creation and required Vault/Manage/Admin PQ proofs.
-The former shared flag was traced through metadata, type declarations, extension
-creation, popup/provider handoff, native storage and native CTAP registration.
-Native CTAP registration now has its own disabled policy. Neither site options
-nor stored metadata can enable that picker. Native persistence refuses to attach
-a new classical credential to a login that already holds a PQ passkey.
+The per-wrapper ML-KEM requirement is superseded. The existing symmetric
+wrappers are retained: a fresh 256-bit account root is wrapped by a key derived
+from Argon2id(password, fresh salt) and the independent 32-byte account secret
+through domain-separated HKDF. A root-derived key wraps each random 256-bit
+vault key; XChaCha20-Poly1305 authenticates the ciphertext and context.
 
-## Release decision: blocked
+## Root protection trace
 
-The requested hybrid ML-KEM protection for vault keys is not implemented.
-In crates/crypto/src/ecf1.rs, create_vault generates a random 32-byte vault key
-and seals it under a root-derived HKDF key; unwrap_vault reverses that symmetric
-envelope. crates/crypto/Cargo.toml includes ML-DSA but no ML-KEM dependency.
-ML-KEM in the transport provider protects HTTPS, not this envelope. Symmetric
-XChaCha20 encryption and ML-DSA sync signatures are not evidence of hybrid
-ML-KEM key encapsulation. Manage/Admin proof checks cannot provide a key-wrap
-property absent from the vault format.
+- Setup: random root and vault keys are created in the Rust core. The server
+  stores the wrapped root and vault envelopes, not plaintext encryption keys.
+- Pairing: a surviving trusted device signs the bound approval with Ed25519
+  and ML-DSA-65. The receiving profile also needs the account secret and password
+  to unwrap the same root; approval alone cannot decrypt the stored root.
+- Sync: protected sessions, ML-DSA operation/checkpoint proofs and hybrid TLS
+  protect admission and transit. Vault ciphertext remains symmetrically encrypted.
+- Native recovery: RecoverDevice is replacement pairing from a fresh profile,
+  requiring a surviving trusted device plus the encryption credentials. All
+  devices lost/offline-kit/admin-assisted recovery is NOT established as a
+  supported production recovery path. In-memory model tests are not evidence
+  that such a production endpoint exists.
+- Backup restore: restoring server database/identity files restores ciphertext
+  and transport/signing identity. The account password plus high-entropy secret
+  are still needed. Plaintext user exports are outside the PQ profile.
+- Manage/Admin: device/session/recovery codes and operator roles do not contain
+  private-vault roots. Access-control checks cannot replace missing encryption
+  credentials. Account replacement is not recovery of the previous vault root.
 
-Do not issue the proposed release claim. The candidate needs a reviewed,
-versioned hybrid recipient-key envelope wired into actual pairing, sync and
-recovery, explicit suite binding and fail-closed downgrade tests. A standalone
-KEM round trip or a TLS observation cannot pass this gate. No new PQ vault-key
-mode is advertised or enabled for existing installations; upgrades are unverified.
-Public browser certificates, PQ PAKE and untested clients are outside this gate.
+## Current verdict: blocked at fresh native owner bootstrap
 
-Targeted local checks use LEGION5P Windows x64, native Rust CLI/shared transport,
-Node 24 and an isolated PostgreSQL fixture. Packaged MV3 passkey checks use
-installed Edge and synthetic websites. Exact-commit results are retained under
-.tools/pqc-rc-*.log and .tools/pqc-rc-verification.json. Fresh production-package
-installation and the full requested release chain must not be inferred from
-these component checks. No push, deployment, production account or live data
-changes are authorized or performed.
+Named target: LEGION5P Windows x64 native CLI/Desktop, local Node HTTPS server
+with a fresh private ML-DSA identity and isolated PostgreSQL database. Initial
+server identity is verifiable and an empty installation reports ownerRequired.
+The shipping native Desktop's Create first owner account control opens
+registrationUrl in the server-hosted web setup; native CLI has no first-owner
+registration command. The native path does not create the initial root/account
+itself. Seeding account rows through SQL or protocol unit fixtures would skip
+this required step and cannot pass fresh install -> pairing -> sync -> recover.
+This is a native bootstrap workflow limitation, not a demand to change public
+browser certificates or password PAKE. No complete native supported-setup chain
+is certified here. No excluded recovery path is counted as a passing recovery.
+
+Exact-commit component tests and disposable target evidence are retained in
+.tools/pqc-fresh-profile-verification.json and .tools/pqc-fresh-*.log. The core
+restoration test uses fresh credentials and independent handle stores; it proves
+item decryption from encrypted envelopes and rejects either wrong encryption
+credential, but is not an end-to-end installed-client recovery claim. Existing
+external-site passkey changes are untouched. No push, deployment or production
+access is authorized.
