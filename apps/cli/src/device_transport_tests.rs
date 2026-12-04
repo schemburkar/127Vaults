@@ -925,6 +925,8 @@ pub(crate) fn session(origin: &str) -> Session {
         sync_transport: None,
         online: true,
         background_license_refresh: false,
+        // Synthetic entitlement time, independent of host/WSL clock corrections.
+        license_test_now: Some(1_800_000_000),
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
@@ -935,10 +937,7 @@ pub(crate) fn session(origin: &str) -> Session {
 
 fn seed_entitlement(session: &Session) {
     std::fs::create_dir_all(&session.profile_dir).unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = session.license_now().unwrap();
     let plain = serde_json::to_vec(&json!({"kind":"license-entitlement-v1", "origin":session.origin, "installation":session.tenant_id, "observedAt":now, "status":{"mode":"active","expiresAt":"2099-01-01T00:00:00Z","readOnlyUntil":"2099-01-31T00:00:00Z"}})).unwrap();
     let encrypted = session
         .core
@@ -2738,4 +2737,38 @@ fn extension_batch_reads_are_local_secret_free_and_preserve_fill_checks() {
             .is_err()
     );
     std::fs::remove_dir_all(&session.profile_dir).unwrap();
+}
+
+#[test]
+fn entitlement_fixture_clock_is_session_local_and_rollback_is_rejected() {
+    let mut first = session("http://127.0.0.1:1");
+    let second = session("http://127.0.0.1:2");
+    let observed = first.license_now().unwrap();
+    first.require_license(true).unwrap();
+    first.require_cached_license(false).unwrap();
+    first.license_test_now = Some(observed - 1);
+    // Updating status while the clock is behind must not lower its high-water mark.
+    let status = first.cached_entitlement().unwrap()["status"].clone();
+    first.cache_license_status(status).unwrap();
+    assert_eq!(first.cached_entitlement().unwrap()["observedAt"], observed);
+    for write in [false, true] {
+        assert!(
+            first
+                .require_license(write)
+                .unwrap_err()
+                .contains("clock moved backward")
+        );
+        assert!(
+            first
+                .require_cached_license(write)
+                .unwrap_err()
+                .contains("clock moved backward")
+        );
+    }
+    second.require_cached_license(true).unwrap();
+    assert_eq!(second.license_now().unwrap(), observed);
+    first.license_test_now = Some(observed);
+    first.require_cached_license(true).unwrap();
+    std::fs::remove_dir_all(&first.profile_dir).unwrap();
+    std::fs::remove_dir_all(&second.profile_dir).unwrap();
 }

@@ -52,6 +52,8 @@ pub struct Session {
     sync_transport: Option<HttpSyncTransport>,
     online: bool,
     background_license_refresh: bool,
+    #[cfg(test)]
+    license_test_now: Option<i64>,
     offline_reason: Option<String>,
     vault_handles: std::collections::HashMap<String, KeyHandle>,
     // Successful TLS receipts advance signing continuity without changing the
@@ -307,6 +309,8 @@ pub fn unlock_offline(
         sync_transport: None,
         online: false,
         background_license_refresh: false,
+        #[cfg(test)]
+        license_test_now: None,
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
@@ -746,6 +750,8 @@ fn unlock_with_rotation_device(
         sync_transport: Some(sync_transport),
         online: true,
         background_license_refresh: false,
+        #[cfg(test)]
+        license_test_now: None,
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
@@ -2724,15 +2730,25 @@ impl Session {
         Ok(value)
     }
 
+    #[cfg_attr(not(test), allow(clippy::unused_self))] // Per-session override exists only in tests.
+    fn license_now(&self) -> Result<i64, String> {
+        // Component fixtures control only their own session clock. Shipping
+        // clients always read the real clock and retain strict rollback refusal.
+        #[cfg(test)]
+        if let Some(now) = self.license_test_now {
+            return Ok(now);
+        }
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs().cast_signed())
+            .map_err(|_| "System clock is invalid".to_owned())
+    }
+
     pub fn require_license(&self, write: bool) -> Result<(), String> {
         // Sample time after reading the shared cache: another client may publish
         // a newer observation while this process is descheduled during disk I/O.
         let cached = self.cached_entitlement().ok();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "System clock is invalid")?
-            .as_secs()
-            .cast_signed();
+        let now = self.license_now()?;
         let observed = cached
             .as_ref()
             .and_then(|value| value["observedAt"].as_i64())
@@ -2761,11 +2777,7 @@ impl Session {
 
     pub fn require_cached_license(&self, write: bool) -> Result<(), String> {
         let cached = self.cached_entitlement()?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "System clock is invalid")?
-            .as_secs()
-            .cast_signed();
+        let now = self.license_now()?;
         crate::entitlement::authorize(
             &cached["status"],
             cached["observedAt"]
@@ -2802,11 +2814,7 @@ impl Session {
     pub fn entitlement_status(&self) -> Result<Value, String> {
         self.require_license(false)?;
         let mut status = self.cached_entitlement()?["status"].clone();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "Invalid clock")?
-            .as_secs()
-            .cast_signed();
+        let now = self.license_now()?;
         if crate::entitlement::authorize(&status, 0, now, true).is_err() {
             status["mode"] = json!("read-only");
         }
@@ -2820,11 +2828,7 @@ impl Session {
 
     /// Stores only a status obtained through this profile's authenticated pinned HTTPS request.
     pub fn cache_license_status(&self, status: Value) -> Result<Value, String> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "System clock is invalid")?
-            .as_secs()
-            .cast_signed();
+        let now = self.license_now()?;
         let previous = self
             .cached_entitlement()
             .ok()
