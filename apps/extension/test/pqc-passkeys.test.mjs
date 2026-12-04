@@ -14,7 +14,7 @@ const fresh = n => encode(randomBytes(n));
 test('Rust/WASM ML-DSA-65 passkey interoperates with maintained WebAuthn verifier', async () => {
   configurePqcPasskeys(async () => core);
   const classicalOnly = { challenge: fresh(32), rp: { id: rpID }, user: { id: fresh(32), name: 'synthetic', displayName: 'Synthetic' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], allowClassical: true };
-  await assert.rejects(createPasskey(classicalOnly, origin, true), /does not offer.*PQ/);
+  await assert.rejects(createPasskey(classicalOnly, origin, true, {allowClassical:false}), /does not offer.*supported/);
   const options = { challenge: fresh(32), rp: { id: rpID, name: 'Synthetic RP' },
     user: { id: fresh(32), name: 'synthetic', displayName: 'Synthetic test' },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -49 }] };

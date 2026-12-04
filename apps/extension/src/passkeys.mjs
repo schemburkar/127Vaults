@@ -1,12 +1,12 @@
 // Software authenticator for synced vault credentials. No key leaves the trusted
 // extension/source boundary. The website receives only WebAuthn response bytes.
-import { PASSKEY_META, PASSKEY_KEY, CLASSICAL_PASSKEYS_ENABLED, encode, decode, readMetadata } from './shared/passkey-metadata.mjs';
+import { PASSKEY_META, PASSKEY_KEY, EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED, encode, decode, readMetadata } from './shared/passkey-metadata.mjs';
 export { PASSKEY_META, PASSKEY_KEY, encode, decode, readMetadata };
 export { CLASSICAL_DEVICE_AUTH_ENABLED } from './shared/passkey-metadata.mjs';
 const enc = new TextEncoder();
 const concat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let pos = 0; for (const p of parts) { out.set(p, pos); pos += p.length; } return out; };
 const digest = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-const defaultPolicy = Object.freeze({ allowClassical: CLASSICAL_PASSKEYS_ENABLED });
+const defaultPolicy = Object.freeze({ allowClassical: EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED });
 let pqcBackend;
 // Configured by the extension service worker using its packaged Rust/WASM core.
 export function configurePqcPasskeys(backend) { pqcBackend = backend; }
@@ -28,7 +28,7 @@ export function validateRequest(kind, options, origin, policy = defaultPolicy) {
   for (const value of descriptors || []) { if (value.type !== 'public-key') throw Error('Invalid credential type.'); decode(value.id, 1, 1024); }
   if (options.extensions && Object.entries(options.extensions).some(([key, value]) => kind !== 'create' || key !== 'credProps' || typeof value !== 'boolean')) throw Error('This WebAuthn extension is not supported by this provider. Use the browser.');
   if (kind === 'create') {
-    if (!Array.isArray(options.pubKeyCredParams) || options.pubKeyCredParams.length > 64 || !options.pubKeyCredParams.some(p => p.type === 'public-key' && (p.alg === -49 || policy.allowClassical === true && p.alg === -7))) throw Error('This website does not offer a supported PQ passkey algorithm (ML-DSA-65).');
+    if (!Array.isArray(options.pubKeyCredParams) || options.pubKeyCredParams.length > 64 || !options.pubKeyCredParams.some(p => p.type === 'public-key' && (p.alg === -49 || policy.allowClassical === true && p.alg === -7))) throw Error('This website does not offer a supported passkey algorithm.');
     if (options.attestation && options.attestation !== 'none') throw Error('Attestation is not supported. Use the browser.');
     decode(options.user?.id, 1, 64);
     for (const name of ['name', 'displayName']) if (typeof options.user?.[name] !== 'string' || options.user[name].length > 256) throw Error('Invalid passkey user.');

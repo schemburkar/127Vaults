@@ -6,8 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = []
-# Explicit customer-specific build only; no runtime/customer toggle.
+default = ["classical-passkeys"]
+# External-site stored credentials only. Device authentication and TLS remain independent.
 classical-passkeys = []
 classical-tls = ["vaults-transport/classical-tls"]
 classical-device-auth = []

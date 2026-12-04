@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicKey, verify, createHash } from 'node:crypto';
 import { createPasskey as createRaw, assertPasskey as assertRaw, decode, encode, passkeyFields as fieldsRaw, readMetadata as metadataRaw, validateRequest as validateRaw, matches } from '../src/passkeys.mjs';
-// Dedicated compatibility fixtures. Production callers never supply this policy.
-const compatibility = Object.freeze({ allowClassical: true });
+// Exercise the production default for external-site ES256 credentials.
+const compatibility = undefined;
 const createPasskey = (...args) => createRaw(...args, compatibility);
 const assertPasskey = (...args) => assertRaw(...args, compatibility);
 const passkeyFields = (...args) => fieldsRaw(...args, compatibility);

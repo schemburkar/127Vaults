@@ -1,10 +1,10 @@
 import { enableAllPasskeys, disableAllPasskeys, restorePasskeyScripts, windowsNativeOnly } from './passkey-settings.mjs';
 import { originOf } from './match.mjs';
-import { CLASSICAL_PASSKEYS_ENABLED } from './shared/passkey-metadata.mjs';
+import { NATIVE_PASSKEY_PICKER_ENABLED } from './shared/passkey-metadata.mjs';
 
 export function setupPasskeyPopup({ getTab, getSource, status, listSavedPasskeys, onSavedPasskeys }) {
   const $ = id => document.getElementById(id);
-  $('passkey-browser').hidden = !CLASSICAL_PASSKEYS_ENABLED;
+  $('passkey-browser').hidden = !NATIVE_PASSKEY_PICKER_ENABLED;
   let request = null, entries = [], processing = false, revision = 0, choicesKey = '', savedContext = '';
   async function send(message) {
     const response = await chrome.runtime.sendMessage(message);

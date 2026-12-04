@@ -38,6 +38,26 @@ fn pq_passkeys_survive_encrypted_offline_storage_and_stay_redacted() {
     session
         .passkey_save_into(&vault, Some(&item), site, &meta, &key)
         .unwrap();
+    #[cfg(feature = "classical-passkeys")]
+    {
+        use p256::pkcs8::EncodePrivateKey;
+        let classical = p256::SecretKey::random(&mut OsRng).to_pkcs8_der().unwrap();
+        let mut replacement = meta.clone();
+        replacement["version"] = json!(1);
+        replacement["algorithm"] = json!(-7);
+        OsRng.try_fill_bytes(&mut id).unwrap();
+        replacement["credentialId"] = json!(URL_SAFE_NO_PAD.encode(id));
+        let error = session
+            .passkey_save_into(
+                &vault,
+                Some(&item),
+                site,
+                &replacement,
+                &URL_SAFE_NO_PAD.encode(classical.as_bytes()),
+            )
+            .unwrap_err();
+        assert!(error.contains("already has a passkey"));
+    }
     assert_eq!(session.passkey_list(site).unwrap()[0]["metadata"], meta);
     let read = session.passkey_get(&vault, &item, site).unwrap();
     assert_eq!(read["privateKey"], key.as_str());

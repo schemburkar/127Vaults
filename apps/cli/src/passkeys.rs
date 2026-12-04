@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use crate::client::Session;
 pub(crate) const META: &str = "__127vaults_passkey";
 pub(crate) const KEY: &str = "__127vaults_passkey_key";
-pub(crate) const CLASSICAL_PASSKEYS_ENABLED: bool = cfg!(feature = "classical-passkeys");
+pub(crate) const EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED: bool =
+    cfg!(feature = "classical-passkeys");
 
 fn bytes(value: &Value, min: usize, max: usize) -> Result<(), String> {
     let text = value.as_str().ok_or("invalid passkey bytes")?;
@@ -28,7 +29,9 @@ pub(crate) fn validate(meta: &Value, site: &str) -> Result<(), String> {
     let url = url::Url::parse(site).map_err(|_| "invalid passkey origin")?;
     if url.scheme() != "https"
         || url.origin().ascii_serialization() != site
-        || !((CLASSICAL_PASSKEYS_ENABLED && meta["version"] == 1 && meta["algorithm"] == -7)
+        || !((EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED
+            && meta["version"] == 1
+            && meta["algorithm"] == -7)
             || (meta["version"] == 2 && meta["algorithm"] == -49))
         || meta["signCount"] != 0
         || meta["origin"] != site
@@ -272,7 +275,7 @@ mod tests {
         let meta = json!({"version":1,"algorithm":-7,"signCount":0,"origin":"https://login.example.test","rpId":"login.example.test","credentialId":URL_SAFE_NO_PAD.encode([1;32]),"userHandle":"AQ","username":"alice","displayName":"Alice"});
         assert_eq!(
             validate(&meta, "https://login.example.test").is_ok(),
-            CLASSICAL_PASSKEYS_ENABLED
+            EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED
         );
         assert!(validate(&meta, "https://evil.test").is_err());
         assert!(validate(&meta, "http://login.example.test").is_err());
@@ -284,7 +287,7 @@ mod tests {
     fn a_login_can_hold_a_passkey_without_changing_its_type_or_url_path() {
         let meta = json!({"version":1,"algorithm":-7,"signCount":0,"origin":"https://example.test","rpId":"example.test","credentialId":URL_SAFE_NO_PAD.encode([1;32]),"userHandle":"AQ","username":"alice","displayName":"Alice"});
         let summary = json!({"itemType":"login","website":"https://example.test/account","customFields":[{"id":META,"type":"metadata","value":meta.to_string()}]});
-        if CLASSICAL_PASSKEYS_ENABLED {
+        if EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED {
             assert_eq!(metadata(&summary, "https://example.test").unwrap(), meta);
         } else {
             assert!(metadata(&summary, "https://example.test").is_err());

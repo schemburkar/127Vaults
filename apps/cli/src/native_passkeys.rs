@@ -1,6 +1,9 @@
 //! Native CTAP2 operations. Private credentials remain inside the vault process.
 /// Native provider rollout is disabled; browser passkeys remain supported.
 pub const WINDOWS_NATIVE_PASSKEYS_ENABLED: bool = false;
+// Native OS provider remains independent of external-site stored-credential policy.
+const NATIVE_PICKER_CLASSICAL_CREATION_ENABLED: bool = false;
+
 use crate::{agent, client::Session};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ciborium::value::Value as Cbor;
@@ -175,7 +178,7 @@ pub(crate) fn dispatch(
             return Err("Credential excluded by website".to_owned());
         }
         let algorithms = field(&request, 4)?.as_array().ok_or("Missing algorithms")?;
-        if !crate::passkeys::CLASSICAL_PASSKEYS_ENABLED {
+        if !NATIVE_PICKER_CLASSICAL_CREATION_ENABLED {
             return Err("Classical native passkeys are disabled by build policy".to_owned());
         }
         if !algorithms.iter().any(|entry| {

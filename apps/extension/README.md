@@ -29,14 +29,12 @@ and let you manage the item; private keys are excluded from ordinary editors.
 Deleting the item does not revoke the website's credential: remove it in that
 website's account settings too.
 
-The standard provider requires ML-DSA-65 and handles top-level HTTPS pages, exact-host RP IDs,
+The external-site provider prefers ML-DSA-65 when offered, otherwise supports ES256, and handles top-level HTTPS pages, exact-host RP IDs,
 none attestation, discoverable credentials and registration credProps. Parent-domain RP IDs, frames,
 conditional mediation, WebAuthn extensions other than registration credProps are unsupported.
-Classical-only sites are unsupported. Unsupported requests fail without an automatic
+Classical-only ES256 sites can use 127Vaults-stored passkeys. Unsupported requests fail without an automatic
 browser fallback, and the other-provider button is unavailable in the standard build.
-The retained ES256 implementation is restricted to explicitly configured compatibility
-builds; `CLASSICAL_PASSKEYS_ENABLED` in the shared metadata module defaults to false.
-Native compatibility additionally requires the `classical-passkeys` Cargo feature.
+`EXTERNAL_SITE_CLASSICAL_PASSKEYS_ENABLED` defaults to true for stored external-site credentials. `NATIVE_PASSKEY_PICKER_ENABLED` remains false and native OS creation has its own disabled policy. The `classical-passkeys` Cargo feature defaults on for stored credentials only. Existing credentials cannot be silently replaced.
 **Disable 127Vaults passkeys** removes provider registrations for all sites;
 reload existing pages to restore the original methods. Disabling preserves the
 shared browser site permission used by the vault connector. You can revoke site

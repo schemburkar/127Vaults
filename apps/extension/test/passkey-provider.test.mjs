@@ -45,8 +45,8 @@ test('approved registration persists before success; assertions never disclose k
   const send = (message, sender = ui) => new Promise(resolve => listener(message, sender, resolve));
   const request = { kind: 'passkey.request', id: 'page-create', operation: 'create', options: { challenge: encode(new Uint8Array(32).fill(8)), rp: { id: 'example.test' }, user: { id: 'AQ', name: 'alice', displayName: 'Alice' }, pubKeyCredParams: [{ type: 'public-key', alg: -49 }] } };
   const tick = () => new Promise(resolve => setImmediate(resolve));
-  const unsupported = await send({ ...request, options: { ...request.options, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], allowClassical: true } }, page);
-  assert.match(unsupported.error, /does not offer.*PQ/);
+  const unsupported = await send({ ...request, options: { ...request.options, pubKeyCredParams: [{ type: 'public-key', alg: -257 }], allowClassical: true } }, page);
+  assert.match(unsupported.error, /does not offer.*supported/);
   assert.notEqual(unsupported.useBrowser, true);
   delaySave = true;
   let replied = false;
