@@ -13,7 +13,7 @@ test('mock checkout requires an access capability and binds one signed license t
   const dir = await mkdtemp(join(tmpdir(), '127v-mock-'));
   const bundle = join(dir, 'bundle.zip');
   await writeFile(bundle, 'test bundle');
-  const issuerPrivateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const issuerPrivateKey = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   let code;
   const server = createServer(createMockSelfHostHandler({ origin: 'https://127vaults.example', key: randomBytes(32),
     dataDir: join(dir, 'orders'), bundleFile: bundle, issuerPrivateKey,
@@ -91,7 +91,7 @@ test('mock order request limits survive a handler restart and old pending record
   const bundle = join(dir, 'bundle.tar');
   await writeFile(bundle, 'bundle');
   const key = randomBytes(32);
-  const issuerPrivateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const issuerPrivateKey = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const options = { origin: 'https://127vaults.example', key, dataDir: join(dir, 'orders'), bundleFile: bundle,
     issuerPrivateKey, mailer: { sendCode: async () => {} }, now: () => new Date('2026-10-07T00:00:00.000Z') };
   const order = { email: 'limit@example.com', organization: '', plan: 'personal', website: '', consent: true };

@@ -13,7 +13,7 @@ import { installLicenseFiles } from '../../../deploy/license-files.mjs';
 test('real request → operator approval → private downloads → durable 10-day bound license → expiry and closure', async () => {
   const dir = await mkdtemp(join(tmpdir(), '127v-trial-'));
   const key = randomBytes(32), operatorToken = randomBytes(32).toString('base64url');
-  const issuerPrivateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const issuerPrivateKey = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const issuerPublicKeys = { trial: createPublicKey(issuerPrivateKey).export({ type: 'spki', format: 'pem' }) };
   const dataFile = join(dir, 'requests.jsonl'), file = join(dir, 'server.tar');
   const bytes = 'synthetic approved archive'; await writeFile(file, bytes);

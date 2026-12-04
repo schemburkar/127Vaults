@@ -5,9 +5,10 @@ import { PASSKEY_META, encode, decode, readMetadata } from '../src/passkey-metad
 const metadata = { version: 2, algorithm: -49, rpId: 'login.example.test', origin: 'https://login.example.test', credentialId: encode(new Uint8Array(32).fill(9)), userHandle: 'AQ', username: 'sample', displayName: 'Sample', signCount: 0 };
 const fields = value => [{ id: PASSKEY_META, type: 'metadata', value: JSON.stringify(value) }];
 
-test('classical metadata is disabled unless trusted compatibility policy explicitly enables it', () => {
+test('external-site classical metadata defaults on and can be disabled by a scoped policy', () => {
   const classical = { ...metadata, version: 1, algorithm: -7 };
-  assert.throws(() => readMetadata(fields(classical)));
+  assert.deepEqual(readMetadata(fields(classical)), classical);
+  assert.throws(() => readMetadata(fields(classical), { allowClassical: false }));
   assert.deepEqual(readMetadata(fields(classical), { allowClassical: true }), classical);
 });
 

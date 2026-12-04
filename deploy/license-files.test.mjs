@@ -24,7 +24,7 @@ test('subscription setup validates private refresh settings and rotates them wit
 test('manual installation and revocation respect the newer automatically renewed license and survive restore', async t => {
   const dir = await mkdtemp(join(tmpdir(), '127v-subscription-high-water-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const runtimeDir = join(dir, 'runtime'), envPath = join(dir, '.env'); await writeFile(envPath, 'PRESERVE=yes\n');
-  const privateKeyPem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const privateKeyPem = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const installationId = randomUUID(), now = new Date('2026-10-28T00:00:00Z');
   const issue = sequence => issueSelfHostedLicense({ privateKeyPem, keyId: 'test', installationId, plan: 'commercial', majorVersion: null,
     maxActiveUsers: 8, sequence, expiresAt: '2027-10-01T00:00:00.000Z', now });
@@ -43,7 +43,7 @@ test('local license installation verifies binding and refuses replay or lower se
   const dir = await mkdtemp(join(tmpdir(), '127v-license-install-'));
   const envPath = join(dir, '.env');
   const installationId = randomUUID();
-  const privateKeyPem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const privateKeyPem = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const now = new Date('2026-10-07T00:00:00.000Z');
   const issue = sequence => issueSelfHostedLicense({ privateKeyPem, keyId: 'test', installationId, plan: 'personal',
     majorVersion: 1, maxActiveUsers: 5, sequence, expiresAt: '2027-10-07T00:00:00.000Z', now });
@@ -73,7 +73,7 @@ test('revocation installation binds to the current signed license and renewal cl
   const dir = await mkdtemp(join(tmpdir(), '127v-license-revoke-'));
   const envPath = join(dir, '.env');
   const installationId = randomUUID();
-  const privateKeyPem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const privateKeyPem = generateKeyPairSync('ml-dsa-65').privateKey.export({ type: 'pkcs8', format: 'pem' });
   const now = new Date('2026-10-07T00:00:00.000Z');
   const issue = sequence => issueSelfHostedLicense({ privateKeyPem, keyId: 'test', installationId,
     plan: 'personal', majorVersion: 1, maxActiveUsers: 5, sequence, expiresAt: '2027-10-07T00:00:00.000Z', now });
@@ -105,7 +105,7 @@ test('operator-provisioned issuer rotation installs a higher ML-DSA licence and 
   await writeFile(envPath,'VAULTS_PROJECT=fixture\n');
   const terms = {installationId,plan:'commercial',majorVersion:null,maxActiveUsers:2,
     expiresAt:new Date(Date.now()+86400000).toISOString()};
-  const issue = (algorithm,keyId,sequence) => issueSelfHostedLicense({...terms,keyId,sequence,
+  const issue = (algorithm,keyId,sequence) => issueSelfHostedLicense({...terms,keyId,sequence,allowClassicalIssuer:algorithm==='ed25519',
     privateKeyPem:generateKeyPairSync(algorithm).privateKey.export({type:'pkcs8',format:'pem'})});
   const install = value => installLicenseFiles({runtimeDir:dir,envPath,installationId,licenseSource:value.license,keySource:value.publicKeys});
   const old = issue('ed25519','legacy',1);
