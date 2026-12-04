@@ -1,5 +1,32 @@
 # Local independent releases
 
+## Explicit issuer replacement for fresh installations
+
+Routine builds preserve the active catalogue's issuer pins. To replace a
+disposable issuer, provision a fresh protected directory with
+`node scripts/ops/prepare-private-trial.mjs init <new-external-directory>`.
+Retain the old directory for rollback and copy the other deployment credentials
+into the new protected directory without overwriting its `issuer.pem`,
+`issuer-keys.json` or `issuer-policy.json`. No database deletion is required.
+
+Set the private deployment configuration's `secretsDirectory` to that directory,
+`issuerAlgorithm` to `ML-DSA-65` and `allowClassicalIssuer` to `false`.
+Set `issuerPublicKeys` in the private release-set configuration to its
+`issuer-keys.json`. The coordinated builder validates this explicit replacement,
+checks the private/public pair and embeds the new pins in the server package.
+Replacement pins are included in the build request identity; changed pins cannot
+resume an old request or reuse a server output with different pins.
+
+When the baseline package pins the previous issuer, set `acceptanceIssuerPrivateKey`
+to its retained private key. Set `acceptanceAllowClassicalIssuer: true` only if
+that old fixture issuer is classical. These settings affect only the isolated
+upgrade/restore test driver, never the released licence service. The publication
+workflow resolves these paths before copying the private release configuration.
+The new catalogue and licence service must use the same new public key.
+Existing licences signed by a replaced issuer are not new-issuer licences;
+issue fresh licences for fresh installations. This procedure does not claim an
+existing licence migration or require deleting Manage records.
+
 ## Required process for every package publication
 
 A request to publish packages authorizes this complete workflow, including the

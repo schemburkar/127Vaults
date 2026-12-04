@@ -1,5 +1,5 @@
 // Coordinated Windows/Linux builds plus verified Mac imports, in one catalogue.
-import { access, copyFile, cp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { access, copyFile, cp, lstat, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import { auditPublication } from '../cloudflare/publication.mjs';
 import { catalogueIdentity, serverMajor } from '../../apps/public-intake/cloudflare/catalogue.mjs';
 import { verifyEmbeddedAgreements, verifyLiveDelivery } from './verify-set.mjs';
 import { experimentalMacAssets } from './github.mjs';
+import { validateIssuerPublicKeys } from '../ops/issuer-key.mjs';
 
 const exists = async path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
@@ -67,7 +68,7 @@ export function retainPreviousMajors(catalogue, baseline, state) {
 export async function settingsFor(request) {
   const file = resolve(request.config || join(repository, '.cloudflare-deploy/release-set.json'));
   const value = await exists(file) ? await json(file) : {};
-  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile', 'macPackages'];
+  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile', 'macPackages', 'issuerPublicKeys', 'acceptanceIssuerPrivateKey', 'acceptanceAllowClassicalIssuer'];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw Error('Unknown release-set configuration field.');
   const path = (name, fallback) => resolve(dirname(file), value[name] || fallback);
   const settings = { deploymentConfig: path('deploymentConfig', 'config.json'),
@@ -80,9 +81,14 @@ export async function settingsFor(request) {
     port: value.port ?? 12935, version: value.version, versions: value.versions || {},
     r2CredentialsFile: value.r2CredentialsFile ? path('r2CredentialsFile') : null,
     macPackages: value.macPackages ? path('macPackages') : null,
+    issuerPublicKeys: value.issuerPublicKeys ? path('issuerPublicKeys') : null,
+    acceptanceIssuerPrivateKey: value.acceptanceIssuerPrivateKey ? path('acceptanceIssuerPrivateKey') : null,
+    acceptanceAllowClassicalIssuer: value.acceptanceAllowClassicalIssuer === true,
     pointer: join(dirname(file), 'latest-release-set.json') };
   outside(repository, settings.outputRoot, 'OutputRoot'); outside(repository, settings.cacheRoot, 'CacheRoot');
   if (!Number.isInteger(settings.port) || settings.port < 1025 || settings.port > 65535) throw Error('Invalid fixture port.');
+  if (value.acceptanceAllowClassicalIssuer !== undefined && typeof value.acceptanceAllowClassicalIssuer !== 'boolean') throw Error('Invalid acceptance issuer compatibility flag.');
+  if (settings.acceptanceAllowClassicalIssuer && !settings.acceptanceIssuerPrivateKey) throw Error('Classical acceptance compatibility requires an explicit fixture issuer key.');
   if (Object.keys(settings.versions).some(p => !products.includes(p))) throw Error('Unknown component version.');
   return settings;
 }
@@ -100,6 +106,15 @@ export async function planSet(request, settings, active, deps = defaults) {
   const revision = await deps.git(repository, ['rev-parse', '--verify', `${request.ref || 'HEAD'}^{commit}`]);
   const label = setLabel(request.label || `release-${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').toLowerCase()}-${revision.slice(0, 7)}`);
   const baseline = await deps.checkLocalCatalogue(active.catalogueFile);
+  let issuerKeys = baseline.issuerPublicKeys;
+  if (settings.issuerPublicKeys) {
+    const info = await lstat(settings.issuerPublicKeys);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 32768) throw Error('Invalid replacement issuer public-key file.');
+    issuerKeys = await json(settings.issuerPublicKeys);
+    // Replacement is an explicit operator action; never introduce a classical fallback.
+    if (validateIssuerPublicKeys(issuerKeys) !== 'ML-DSA-65' || !issuerKeys[active.issuerKeyId]) throw Error('Replacement requires the selected ML-DSA-65 issuer.');
+    if (active.allowClassicalIssuer === true) throw Error('Disable classical issuer compatibility before replacing the issuer.');
+  }
   const current = {};
   for (const product of products) {
     const artifact = baseline.artifacts.find(a => a.product === product && !a.supporting);
@@ -118,7 +133,7 @@ export async function planSet(request, settings, active, deps = defaults) {
       version: versions[product], ref: revision, label, outputRoot: settings.outputRoot, cacheRoot: settings.cacheRoot });
   }
   return { schemaVersion: 1, revision, label, versions, baselineIdentity: await deps.catalogueIdentity(baseline),
-    baseline, directory: join(settings.cacheRoot, 'sets', label),
+    baseline, issuerKeys, directory: join(settings.cacheRoot, 'sets', label),
     releaseDirectories: components.map(([p, platform]) => join(settings.outputRoot, p, versions[p], platform)) };
 }
 
@@ -145,13 +160,13 @@ export async function buildSet(request, settings, active, deps = defaults) {
   try {
     const requestFile = join(plan.directory, 'request.json');
     const identity = { revision: plan.revision, versions: plan.versions, baselineIdentity: plan.baselineIdentity,
-      releaseDirectories: plan.releaseDirectories };
+      releaseDirectories: plan.releaseDirectories, issuerKeys: plan.issuerKeys };
     if (await exists(requestFile)) {
       if (JSON.stringify(await json(requestFile)) !== JSON.stringify(identity)) throw Error('That label belongs to another release request. Choose a new label.');
     } else await saveJson(requestFile, identity);
     const issuer = join(plan.directory, 'issuer-public-keys.json');
-    await saveJson(issuer, plan.baseline.issuerPublicKeys);
-    await deps.loadSecrets(active, plan.baseline); // Preserve the existing issuer; never generate replacement keys.
+    await saveJson(issuer, plan.issuerKeys);
+    await deps.loadSecrets(active, { ...plan.baseline, issuerPublicKeys: plan.issuerKeys }); // Check the explicitly provisioned private/public pair before building.
     const tests = [];
     for (const folder of ['scripts/cloudflare', 'scripts/sites', 'public-website', 'customer-website', 'apps/public-intake/test']) {
       tests.push(...(await readdir(join(repository, folder))).filter(n => n.endsWith('.test.mjs')).map(n => join(repository, folder, n)));
@@ -163,6 +178,7 @@ export async function buildSet(request, settings, active, deps = defaults) {
         const directory = join(settings.outputRoot, p, plan.versions[p], platform);
         if (!await exists(directory)) return false;
         const manifest = await deps.verifyRelease(directory);
+        if (p === 'server' && JSON.stringify(manifest.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys)) throw Error('Existing server output has different issuer pins.');
         if (manifest.product !== p || manifest.platform !== platform || manifest.packageVersion !== plan.versions[p]
           || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision
           || (platform === 'macos-x64' && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
@@ -203,11 +219,14 @@ export async function buildSet(request, settings, active, deps = defaults) {
     const baselineServer = plan.baseline.artifacts.find(a => a.id === 'server');
     const server = catalogue.artifacts.find(a => a.id === 'server');
     const work = join(plan.directory, 'acceptance-' + crypto.randomUUID());
+    // Once the replacement is the baseline, subsequent releases use its current
+    // issuer. A retained old fixture setting must not sign new-baseline licences.
+    const previousFixture = settings.acceptanceIssuerPrivateKey && JSON.stringify(plan.baseline.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys);
     await deps.execute(process.execPath, [join(repository, 'tests/internal/server/server-release-smoke.mjs'),
       '--bundle', server.path, '--upgrade-from', baselineServer.path, '--work', work,
       '--compose-provider', settings.composeProvider, '--port', String(settings.port),
-      '--issuer-private-key', join(active.secretsDirectory, 'issuer.pem'),
-      ...(active.allowClassicalIssuer === true ? ['--allow-classical-issuer','true'] : [])], { env });
+      '--issuer-private-key', previousFixture ? settings.acceptanceIssuerPrivateKey : join(active.secretsDirectory, 'issuer.pem'),
+      ...((previousFixture ? settings.acceptanceAllowClassicalIssuer : active.allowClassicalIssuer) === true ? ['--allow-classical-issuer','true'] : [])], { env });
     const acceptance = await json(join(work, 'evidence.json'));
     if (acceptance.status !== 'passed' || acceptance.archiveSha256 !== server.sha256 || acceptance.checks?.length < 9 || acceptance.checks.some(c => c.status !== 'passed')) throw Error('Server upgrade/restore acceptance is incomplete.');
     const record = { schemaVersion: 1, status: 'tested', revision: plan.revision, label: plan.label, versions: plan.versions,

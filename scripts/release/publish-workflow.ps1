@@ -26,7 +26,7 @@ if (Test-Path -LiteralPath $requestPath) {
     $originalConfig=Join-Path $repository '.cloudflare-deploy/release-set.json'
     $originalDirectory=Split-Path $originalConfig
     $settings=if(Test-Path -LiteralPath $originalConfig){Get-Content -LiteralPath $originalConfig -Raw | ConvertFrom-Json -AsHashtable}else{@{}}
-    foreach($field in @('deploymentConfig','cacheRoot','composeProvider','sevenZip','r2CredentialsFile')) {
+    foreach($field in @('deploymentConfig','cacheRoot','composeProvider','sevenZip','r2CredentialsFile','issuerPublicKeys','acceptanceIssuerPrivateKey')) {
         if($settings[$field] -and -not [IO.Path]::IsPathRooted($settings[$field])){$settings[$field]=[IO.Path]::GetFullPath((Join-Path $originalDirectory $settings[$field]))}
     }
     if(-not $settings.deploymentConfig){$settings.deploymentConfig=Join-Path $originalDirectory 'config.json'}

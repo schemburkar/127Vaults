@@ -23,7 +23,7 @@ async function fixture(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const issuer = { trial: generateKeyPairSync('ml-dsa-65').publicKey.export({ type: 'spki', format: 'pem' }) };
-  async function release(directory, product, platform, version) {
+  async function release(directory, product, platform, version, issuerKeys = issuer) {
     await mkdir(directory, { recursive: true });
     const extension = { server: 'tar.gz', extension: 'zip', cli: 'zip', desktop: 'exe', installer: 'zip' }[product];
     const name = platform === 'macos-x64' ? product === 'desktop'
@@ -38,17 +38,19 @@ async function fixture(t) {
     await save(join(directory, 'release.json'), { schemaVersion: 1, status: 'complete', channel: 'private-test', signed: false,
       product, platform, packageVersion: version, sourceRevision: revision, requestedSourceRevision: revision,
       ...(platform === 'macos-x64' ? { experimentalMac: true } : {}),
-      inputFingerprint: 'b'.repeat(64), files, ...(product === 'server' ? { issuerPublicKeys: issuer } : {}) });
+      inputFingerprint: 'b'.repeat(64), files, ...(product === 'server' ? { issuerPublicKeys: issuerKeys } : {}) });
   }
   async function catalogue({ releaseDirectories }) {
     const artifacts = [];
+    let serverIssuer;
     for (const directory of releaseDirectories) {
       const m = await verifyRelease(directory);
+      if (m.product === 'server') serverIssuer = m.issuerPublicKeys;
       for (const [index, file] of m.files.entries()) artifacts.push({ id: m.product === 'server' && index === 0 ? 'server' : `${m.product}-${m.platform}-${index}`,
         filename: file.name, label: file.name, path: join(directory, file.name), sourceRevision: revision,
         product: m.product, platform: m.platform, supporting: index > 0, sha256: file.sha256, sizeBytes: file.sizeBytes });
     }
-    return { schemaVersion: 1, sourceRevision: revision, issuerPublicKeys: issuer, artifacts };
+    return { schemaVersion: 1, sourceRevision: revision, issuerPublicKeys: serverIssuer, artifacts };
   }
   const baselineDirectories = [];
   for (const [p, platform] of platforms) {
@@ -72,7 +74,7 @@ async function fixture(t) {
     protectedDirectory: directory => mkdir(directory, { recursive: true }),
     loadSecrets: async () => ({ OPERATOR_TOKEN: 'private-token' }), auditPublication: async () => calls.push('audit'),
     prepareTrialCatalogue: catalogue,
-    runRelease: async r => { calls.push(`build:${r.product}/${r.platform}`); await release(join(r.outputRoot, r.product, r.version, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform), r.product, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform, r.version); },
+    runRelease: async r => { calls.push(`build:${r.product}/${r.platform}`); await release(join(r.outputRoot, r.product, r.version, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform), r.product, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform, r.version, r.issuerPublicKeys ? await json(r.issuerPublicKeys) : issuer); },
     verifyEmbeddedAgreements: async dirs => { assert.equal(dirs.length, 10); calls.push('embedded'); },
     execute: async (command, args) => {
       if (command === 'podman' && args[0] === 'machine') return JSON.stringify([{ ConnectionInfo: { PodmanPipe: { Path: '\\\\.\\pipe\\fixture' } } }]);
@@ -254,4 +256,55 @@ test('coordinated releases advance every component and reject reuse or mixed ove
   assert.deepEqual(new Set(Object.values(coordinatedVersions(current, {}, '0.2.0'))), new Set(['0.2.0']));
   assert.throws(() => coordinatedVersions(current, { server: '0.2.0', desktop: '0.2.1' }), /one coordinated/);
   for (const version of ['0.0.7', '0.1.3', 'bad']) assert.throws(() => coordinatedVersions(current, {}, version));
+});
+
+test('explicit ML-DSA issuer replacement binds packages and secrets, with legacy fixture compatibility scoped to acceptance', async t => {
+  const f = await fixture(t);
+  const replacement = {trial:generateKeyPairSync('ml-dsa-65').publicKey.export({type:'spki',format:'pem'})};
+  f.settings.issuerPublicKeys = join(f.root,'replacement.json'); await save(f.settings.issuerPublicKeys,replacement);
+  f.settings.acceptanceIssuerPrivateKey = join(f.root,'old-fixture.pem');
+  f.settings.acceptanceAllowClassicalIssuer = true;
+  let loaded = false, accepted = false;
+  f.deps.loadSecrets = async (active,catalogue) => { assert.deepEqual(catalogue.issuerPublicKeys,replacement); assert.notEqual(active.allowClassicalIssuer,true); loaded = true; };
+  const execute = f.deps.execute;
+  f.deps.execute = async (command,args,options) => {
+    if(args[0]?.endsWith('server-release-smoke.mjs')) {
+      assert.equal(args[args.indexOf('--issuer-private-key')+1],f.settings.acceptanceIssuerPrivateKey);
+      assert.equal(args[args.indexOf('--allow-classical-issuer')+1],'true'); accepted = true;
+    }
+    return execute(command,args,options);
+  };
+  const record = await buildSet(f.request,f.settings,f.active,f.deps);
+  assert.ok(loaded && accepted);
+  assert.deepEqual((await json(record.catalogueFile)).issuerPublicKeys,replacement);
+  assert.notDeepEqual((await json(f.active.catalogueFile)).issuerPublicKeys,replacement);
+  // A changed replacement cannot reuse the same request or stale server outputs.
+  await save(f.settings.issuerPublicKeys,{trial:generateKeyPairSync('ml-dsa-65').publicKey.export({type:'spki',format:'pem'})});
+  await assert.rejects(buildSet(f.request,f.settings,f.active,f.deps),/another release request/);
+});
+
+test('replacement issuer input rejects classical keys, oversized files and a classical deployment policy before building', async t => {
+  const f=await fixture(t); f.settings.issuerPublicKeys=join(f.root,'replacement.json');
+  await save(f.settings.issuerPublicKeys,{trial:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})});
+  await assert.rejects(buildSet({...f.request,plan:true},f.settings,f.active,f.deps),/compatibility is disabled/);
+  await writeFile(f.settings.issuerPublicKeys,' '.repeat(32769));
+  await assert.rejects(buildSet({...f.request,plan:true},f.settings,f.active,f.deps),/Invalid replacement/);
+  await save(f.settings.issuerPublicKeys,{trial:generateKeyPairSync('ml-dsa-65').publicKey.export({type:'spki',format:'pem'})});
+  await assert.rejects(buildSet({...f.request,plan:true},f.settings,{...f.active,allowClassicalIssuer:true},f.deps),/Disable classical/);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('a retained old fixture override is ignored after the new issuer becomes the baseline', async t => {
+ const f=await fixture(t),baseline=await json(f.active.catalogueFile);
+ f.settings.issuerPublicKeys=join(f.root,'same-pins.json');await save(f.settings.issuerPublicKeys,baseline.issuerPublicKeys);
+ f.settings.acceptanceIssuerPrivateKey=join(f.root,'old.pem');f.settings.acceptanceAllowClassicalIssuer=true;
+ const execute=f.deps.execute;let checked=false;
+ f.deps.execute=async(command,args,options)=>{
+  if(args[0]?.endsWith('server-release-smoke.mjs')){
+   assert.equal(args[args.indexOf('--issuer-private-key')+1],join(f.active.secretsDirectory,'issuer.pem'));
+   assert.equal(args.includes('--allow-classical-issuer'),false);checked=true;
+  }
+  return execute(command,args,options);
+ };
+ await buildSet(f.request,f.settings,f.active,f.deps);assert.ok(checked);
 });
