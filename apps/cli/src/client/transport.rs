@@ -63,6 +63,18 @@ pub(super) fn server_connection_error(error: &reqwest::Error) -> String {
         if detail.contains("certificate") || detail.contains("unknownissuer") {
             return "server TLS certificate is not trusted by this device".to_owned();
         }
+        if detail.contains("handshakefailure")
+            || detail.contains("handshake failure")
+            || detail.contains("peerincompatible")
+            || detail.contains("peer is incompatible")
+        {
+            return if cfg!(feature = "classical-tls") {
+                "server TLS negotiation failed".to_owned()
+            } else {
+                "server TLS negotiation failed; required hybrid PQ TLS was not established"
+                    .to_owned()
+            };
+        }
         source = current.source();
     }
     if error.is_timeout() {

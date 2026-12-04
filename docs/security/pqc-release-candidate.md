@@ -1,4 +1,4 @@
-# Scoped fresh-install PQ gate
+# Previous fresh-install PQ gate (outstanding, outside the transport milestone)
 
 The per-wrapper ML-KEM requirement is superseded. The existing symmetric
 wrappers are retained: a fresh 256-bit account root is wrapped by a key derived

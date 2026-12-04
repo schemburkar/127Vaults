@@ -10,6 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
+const operation = process.argv.includes('--operation');
+if(operation && process.argv.slice(2).some(arg=>arg!=='--operation')) throw Error('--operation is a standalone direct-route acceptance');
 const classicalOnly = process.argv.includes('--classical-server');
 const nativeCompatibility = process.argv.includes('--native-compatibility');
 const classicalCertificate = process.argv.includes('--classical-certificate') || process.argv.includes('--firefox') || process.argv.includes('--edge') || nativeCompatibility;
@@ -49,8 +51,8 @@ try {
     VAULTS_DATABASE_HOST:'127.0.0.1', VAULTS_DATABASE_PASSWORD_FILE:file('password'), VAULTS_READINESS_TOKEN_FILE:file('readiness'),
     VAULTS_TOKEN_KEY_FILE:file('token'), VAULTS_CHECKPOINT_KEY_FILE:file('checkpoint'),
     VAULTS_OPAQUE_NODE_MODULE:resolve('apps/server/wasm-auth/vaults_browser_fixture.cjs') };
-  if (process.argv.includes('--authenticate')) {
-    if (!process.argv.includes('--firefox') && !process.argv.includes('--edge')) throw Error('--authenticate requires --firefox or --edge');
+  if (process.argv.includes('--authenticate') || operation) {
+    if (!operation && !process.argv.includes('--firefox') && !process.argv.includes('--edge')) throw Error('--authenticate requires --firefox or --edge');
     const provisioned = await run(process.execPath,['apps/server/src/entry.mjs','provision','initialize'],{env,windowsHide:true});
     const {installationId} = JSON.parse(provisioned.stdout.trim());
     const {issueSelfHostedLicense} = await import('../../../scripts/ops/issue-self-hosted-license.mjs');
@@ -64,8 +66,10 @@ try {
     env.VAULTS_LICENSE_CLOCK_FILE = file('fixture-license-clock.json');
   }
   if (classicalOnly) { env.VAULTS_CLASSICAL_TLS = '1'; env.VAULTS_TLS_GROUPS = 'X25519'; }
-  child = spawn(process.execPath,['--trace-tls','apps/server/src/entry.mjs','serve'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
   let log = '', partial = '', inHello = false, groups = [];
+  async function launch(serverEnv) {
+  log='';partial='';inHello=false;
+  child = spawn(process.execPath,['--trace-tls','apps/server/src/entry.mjs','serve'],{env:serverEnv,windowsHide:true,stdio:['ignore','pipe','pipe']});
   child.stdout.on('data', chunk => { log = (log + chunk).slice(-4096); });
   // Discard all TLS trace data except the server's selected key share.
   child.stderr.on('data', chunk => {
@@ -83,6 +87,8 @@ try {
     if (child.exitCode !== null || attempt === 150) throw Error('Disposable Vault startup failed: ' + log);
     await delay(100);
   }
+  }
+  await launch(env);
   const ca = await readFile(file('installation-ca.pem'));
   await assert.rejects(new Promise((done,reject) => {
     const req = get({hostname:'127.0.0.1',port,path:'/api/v1/vaults',ca:[],agent:false,rejectUnauthorized:true}, done);
@@ -152,6 +158,31 @@ try {
   assert.match(installer.stdout,/1 passed/); await delay(100);
   assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
   console.log(expectNativeReject ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
+  if(operation){
+    groups=[];
+    let positiveGroups,negativeGroups;
+    const {nativeOperation}=await import('./pqc-native-operation.mjs');
+    const result=await nativeOperation({dir,dbPort,password,port,restartClassical:async()=>{
+      positiveGroups=[...new Set(groups)];assert.deepEqual(positiveGroups,[4588]);
+      const exited=new Promise(done=>child.once('exit',done));child.kill();await exited;
+      groups=[];await launch({...env,VAULTS_CLASSICAL_TLS:'1',VAULTS_TLS_GROUPS:'X25519'});
+      await new Promise((done,reject)=>{
+        const request=get({hostname:'127.0.0.1',port,path:'/health/live',ca,agent:false,minVersion:'TLSv1.3',maxVersion:'TLSv1.3',ecdhCurve:'X25519'},response=>{
+          assert.equal(response.socket.authorized,true);assert.equal(response.statusCode,200);response.resume();response.on('end',done);
+        });request.on('error',reject);
+      });
+      await delay(100);assert.deepEqual([...new Set(groups)],[29]);groups=[];
+    }});
+    negativeGroups=[...new Set(groups)];assert.deepEqual(negativeGroups,[]);
+    const {execFileSync}=await import('node:child_process');
+    const sourceRevision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim();
+    const sourceDirty=Boolean(execFileSync('git',['status','--porcelain'],{encoding:'utf8',windowsHide:true}).trim());
+    const receipt={sourceRevision,sourceDirty,checkedAt:new Date().toISOString(),setup:{host:process.env.COMPUTERNAME,os:process.platform,node:process.version,server:'checkout Node HTTPS Vault server, disposable PostgreSQL 17',client:'vaults-cli production Session, default features, locked offline native build',route:'direct 127.0.0.1 HTTPS; no TLS proxy',trust:'fresh ML-DSA-65 installation CA; normal pinned-CA profile; OS-protected synthetic device identity',policy:'TLS 1.3; X25519MLKEM768 only; 256-bit cipher suites; no classical-tls feature'},clientBinarySha256:result.binarySha256,clientBuild:result.build,testNamespace:result.testNamespace,classicalServerControl:{authorized:true,status:200,group:29},checks:result.checks,positiveGroups,negativeGroups,sameProfile:true,sameCertificate:true,hybridServerRejectsClassicalOffer:true,applicationOperationOnRejectedConnection:false,verdict:sourceDirty?'Working-tree rehearsal only':'Ready for the scoped PQ TLS release'};
+    await writeFile(resolve('.tools/pqc-tls-operation-verification.json'),JSON.stringify(receipt,null,2)+'\n');
+    console.log('Authenticated native encrypted item write/read: X25519MLKEM768 (4588).');
+    console.log('Same profile, same trusted certificate/endpoint: classical-only key exchange rejected before authentication.');
+    console.log(result.clientOutput.match(/PQC_CLASSICAL_REJECTED:.*/)?.[0]);
+  }
 } finally {
   if (child && child.exitCode === null) {
     const exit = new Promise(done => child.once('exit',done)); child.kill(); await exit;

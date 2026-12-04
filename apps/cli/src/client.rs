@@ -777,6 +777,9 @@ pub fn unlock_with_offline_fallback(
 ) -> Result<Session, String> {
     match unlock(config_dir, username, secret_hex, password) {
         Ok(session) => Ok(session),
+        // A failed security handshake is not ordinary offline availability.
+        // Keep the explicit TLS rejection visible even when a local replica exists.
+        Err(online_error) if online_error.starts_with("server TLS ") => Err(online_error),
         Err(online_error) => unlock_offline(config_dir, username, secret_hex, password)
             .map(|mut session| {
                 session.offline_reason = Some(online_error.clone());
