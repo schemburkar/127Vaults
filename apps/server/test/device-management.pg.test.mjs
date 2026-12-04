@@ -56,8 +56,13 @@ test('PostgreSQL owner can approve, enroll and revoke a second device without ch
     await assert.rejects(store.completeEnrollmentRequest({ ...started, possessionSignature: signature({ ...binding, purpose: 'device-possession' }, otherKeys) }), { code: 'ENROLLMENT_INVALID' });
     const possession = signature({ ...binding, purpose: 'device-possession' }, proposedKeys);
     assert.deepEqual(await store.completeEnrollmentRequest({ ...started, possessionSignature: possession }), { version: 1, deviceId: proposed, credentialEpoch: 1 });
-    // Lost completion replies are retried with the same possession proof.
-    assert.deepEqual(await store.completeEnrollmentRequest({ ...started, possessionSignature: possession }), { version: 1, deviceId: proposed, credentialEpoch: 1 });
+    // Pairing approvals are strictly one-use, including after a lost reply.
+    await assert.rejects(store.completeEnrollmentRequest({ ...started, possessionSignature: possession }), { code: 'ENROLLMENT_INVALID' });
+    assert.deepEqual(await store.pollEnrollment(started), {status:'pending'});
+    const expired = await store.requestEnrollment({ username: request.username, newDeviceId: proposed, newDevicePublicKey: request.publicKey, requestSignature: signature(request, proposedKeys) });
+    await pool.query("UPDATE vaults.device_enrollment_requests SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.enrollmentId]);
+    await assert.rejects(store.inspectEnrollment(auth,{code:expired.code}),{code:'ENROLLMENT_INVALID'});
+    await assert.rejects(store.approveEnrollmentRequest(auth,{enrollmentId:expired.enrollmentId,approvalSignature:signature(binding,currentKeys)}),{code:'ENROLLMENT_INVALID'});
     assert.equal(Number((await pool.query('SELECT count(*) AS n FROM vaults.devices WHERE tenant_id=$1 AND id=$2', [tenant, proposed])).rows[0].n), 1);
     await assert.rejects(store.completeEnrollmentRequest({ ...started, possessionSignature: signature({ ...binding, purpose: 'device-possession' }, otherKeys) }), { code: 'ENROLLMENT_INVALID' });
     await assert.rejects(store.approveEnrollmentRequest(auth, { enrollmentId: started.enrollmentId, approvalSignature: signature(binding, currentKeys) }), { code: 'ENROLLMENT_INVALID' });
