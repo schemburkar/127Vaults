@@ -545,7 +545,10 @@ fn unlock_with_rotation_device(
     let binding_raw = bytes(&begun, "binding")?;
     let (binding_origin, installation, account, device, epoch, attempt, server_public_key) =
         parse_binding(&binding_raw)?;
-    if binding_origin != crate::http_origin(&origin)? || device != uuid_bytes(&device_id)? {
+    if binding_origin != crate::http_origin(&origin)?
+        || device != uuid_bytes(&device_id)?
+        || uuid::Uuid::from_bytes(installation).to_string() != server_id
+    {
         return Err("authentication binding mismatch".to_owned());
     }
     let trusted_tenant = TenantBinding {
@@ -779,7 +782,12 @@ pub fn unlock_with_offline_fallback(
         Ok(session) => Ok(session),
         // A failed security handshake is not ordinary offline availability.
         // Keep the explicit TLS rejection visible even when a local replica exists.
-        Err(online_error) if online_error.starts_with("server TLS ") => Err(online_error),
+        Err(online_error)
+            if online_error.starts_with("server TLS ")
+                || online_error == "authentication binding mismatch" =>
+        {
+            Err(online_error)
+        }
         Err(online_error) => unlock_offline(config_dir, username, secret_hex, password)
             .map(|mut session| {
                 session.offline_reason = Some(online_error.clone());

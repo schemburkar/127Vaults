@@ -10,8 +10,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const operation = process.argv.includes('--operation');
-if(operation && process.argv.slice(2).some(arg=>arg!=='--operation')) throw Error('--operation is a standalone direct-route acceptance');
+const vaultKeys=process.argv.includes('--vault-keys');
+const operation = process.argv.includes('--operation') || vaultKeys;
+if(operation && process.argv.slice(2).some(arg=>!['--operation','--vault-keys'].includes(arg))) throw Error('--operation is a standalone direct-route acceptance');
 const classicalOnly = process.argv.includes('--classical-server');
 const nativeCompatibility = process.argv.includes('--native-compatibility');
 const classicalCertificate = process.argv.includes('--classical-certificate') || process.argv.includes('--firefox') || process.argv.includes('--edge') || nativeCompatibility;
@@ -162,7 +163,7 @@ try {
     groups=[];
     let positiveGroups,negativeGroups;
     const {nativeOperation}=await import('./pqc-native-operation.mjs');
-    const result=await nativeOperation({dir,dbPort,password,port,restartClassical:async()=>{
+    const result=await nativeOperation({dir,dbPort,password,port,vaultKeys,serverEnv:env,restartClassical:async()=>{
       positiveGroups=[...new Set(groups)];assert.deepEqual(positiveGroups,[4588]);
       const exited=new Promise(done=>child.once('exit',done));child.kill();await exited;
       groups=[];await launch({...env,VAULTS_CLASSICAL_TLS:'1',VAULTS_TLS_GROUPS:'X25519'});
@@ -177,10 +178,11 @@ try {
     const {execFileSync}=await import('node:child_process');
     const sourceRevision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim();
     const sourceDirty=Boolean(execFileSync('git',['status','--porcelain'],{encoding:'utf8',windowsHide:true}).trim());
-    const receipt={sourceRevision,sourceDirty,checkedAt:new Date().toISOString(),setup:{host:process.env.COMPUTERNAME,os:process.platform,node:process.version,server:'checkout Node HTTPS Vault server, disposable PostgreSQL 17',client:'vaults-cli production Session, default features, locked offline native build',route:'direct 127.0.0.1 HTTPS; no TLS proxy',trust:'fresh ML-DSA-65 installation CA; normal pinned-CA profile; OS-protected synthetic device identity',policy:'TLS 1.3; X25519MLKEM768 only; 256-bit cipher suites; no classical-tls feature'},clientBinarySha256:result.binarySha256,clientBuild:result.build,testNamespace:result.testNamespace,classicalServerControl:{authorized:true,status:200,group:29},checks:result.checks,positiveGroups,negativeGroups,sameProfile:true,sameCertificate:true,hybridServerRejectsClassicalOffer:true,applicationOperationOnRejectedConnection:false,verdict:sourceDirty?'Working-tree rehearsal only':'Ready for the scoped PQ TLS release'};
-    await writeFile(resolve('.tools/pqc-tls-operation-verification.json'),JSON.stringify(receipt,null,2)+'\n');
+    const receipt={sourceRevision,sourceDirty,checkedAt:new Date().toISOString(),setup:{host:process.env.COMPUTERNAME,os:process.platform,node:process.version,server:'checkout Node HTTPS Vault server, disposable PostgreSQL 17',client:'vaults-cli production Session, default features, locked offline native build',route:'direct 127.0.0.1 HTTPS; no TLS proxy',trust:'fresh ML-DSA-65 installation CA; normal pinned-CA profile; OS-protected synthetic device identity',policy:'TLS 1.3; X25519MLKEM768 only; 256-bit cipher suites; no classical-tls feature'},clientBinarySha256:result.binarySha256,clientBuild:result.build,testNamespace:result.testNamespace,classicalServerControl:{authorized:true,status:200,group:29},vaultKeyPairingAndRecovery:result.vaultKeyPairingAndRecovery,checks:result.checks,positiveGroups,negativeGroups,sameProfile:true,sameCertificate:true,hybridServerRejectsClassicalOffer:true,applicationOperationOnRejectedConnection:false,applicationRootDelivery:vaultKeys?'symmetric envelope; local unwrap with password and independent 32-byte account secret':undefined,applicationHybridRootExchange:vaultKeys?false:undefined,firstOwnerSetup:vaultKeys?'operator-local bootstrap token and normal HTTPS registration; no account-row inserts':undefined,supportedRecovery:vaultKeys?'surviving trusted PQ device approval plus account password/secret; old device revoked; fresh replacement profile':undefined,allDevicesLostRecoverySupported:vaultKeys?false:undefined,verdict:sourceDirty?'Working-tree rehearsal only':vaultKeys?'Credential-based root protection and surviving-device recovery verified':'Ready for the scoped PQ TLS release'};
+    await writeFile(resolve(vaultKeys?'.tools/pqc-vault-key-verification.json':'.tools/pqc-tls-operation-verification.json'),JSON.stringify(receipt,null,2)+'\n');
     console.log('Authenticated native encrypted item write/read: X25519MLKEM768 (4588).');
     console.log('Same profile, same trusted certificate/endpoint: classical-only key exchange rejected before authentication.');
+    if(vaultKeys) console.log('Fresh owner registration, second-device pairing, sync, revoked-device replacement and recovered item read passed; root envelope unchanged.');
     console.log(result.clientOutput.match(/PQC_CLASSICAL_REJECTED:.*/)?.[0]);
   }
 } finally {

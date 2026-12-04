@@ -3095,3 +3095,6 @@ mod tests {
 
 #[cfg(test)]
 mod tls_operation_test;
+
+#[cfg(test)]
+mod vault_key_pairing_test;

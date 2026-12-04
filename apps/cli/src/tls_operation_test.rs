@@ -128,6 +128,17 @@ fn authenticated_operation_and_same_profile_downgrade() {
         "password",
     ]));
     assert_eq!(read.trim(), field("itemSecret"));
+    if std::env::var("PQC_FIXTURE_VAULT_KEYS").as_deref() == Ok("1") {
+        crate::vault_key_pairing_test::verify(
+            &profile,
+            &binary,
+            &field("username"),
+            &secret,
+            password.as_bytes(),
+            vault_id,
+            &field("itemSecret"),
+        );
+    }
     stop_agent();
     println!("PQC_AUTHENTICATED_OPERATION_SUCCEEDED");
     let started = Instant::now();
