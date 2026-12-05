@@ -1,3 +1,4 @@
+import {privilegedFetch} from '../../server/src/privileged-channel.mjs';
 import {sitePqcState,handleSitePqc} from './site-pqc.mjs';
 import { encryptionKey, hash, equal, token, seal, unseal, limitIdentity } from './crypto.mjs';
 import { rawBody, reject, paidPersonalAccess, personalBuyerAllowed, convertibleInstallation, billingConfig, customerRecheckStatus } from './dodo.mjs';
@@ -27,13 +28,9 @@ async function cloudCustomerTenants(env, email) {
   if (!env.CLOUD_CUSTOMER_DIRECTORY_ORIGIN) return { tenants: [], unavailable: false };
   if (!/^[a-f0-9]{64}$/.test(env.CLOUD_CUSTOMER_DIRECTORY_TOKEN ?? '')) return { tenants: [], unavailable: true };
   try {
-    const response = await fetch(`${env.CLOUD_CUSTOMER_DIRECTORY_ORIGIN}/internal/cloud/v1/customer-tenants`, {
-      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(3000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.CLOUD_CUSTOMER_DIRECTORY_TOKEN}` },
-      body: JSON.stringify({ email })
-    });
-    if (!response.ok) throw Error('cloud_directory_unavailable');
-    const { tenants } = await response.json();
+    const response=await privilegedFetch({origin:env.CLOUD_CUSTOMER_DIRECTORY_ORIGIN,path:'/internal/cloud/v1/customer-tenants',secret:env.CLOUD_CUSTOMER_DIRECTORY_TOKEN,service:'customer-directory',actor:'manage',value:{email}});
+    if(response.status!==200)throw Error('cloud_directory_unavailable');
+    const {tenants}=response.value;
     if (!Array.isArray(tenants)) throw Error('cloud_directory_unavailable');
     return { tenants, unavailable: false };
   } catch {

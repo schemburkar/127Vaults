@@ -1,3 +1,4 @@
+import {adminSessionHeaders} from '../ops/admin-session.mjs';
 // Explicit local CLI. Importing this module never provisions or deploys resources.
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -175,8 +176,9 @@ export async function execute(command, config, { run = runWrangler, createClient
     const waitlist = await check('/api/waitlist', 200);
     if (!(await waitlist.json()).open || waitlist.headers.get('cache-control') !== 'no-store') throw Error('Intake is not open with no-store responses');
     await check('/api/access-admin/requests', 401);
-    await check('/api/access-admin/requests', 200, { Authorization: `Bearer ${secrets.OPERATOR_TOKEN}` });
-    const readiness = await (await check('/api/access-admin/readiness', 200, { Authorization: `Bearer ${secrets.OPERATOR_TOKEN}` })).json();
+    const operatorHeaders=await adminSessionHeaders(config,secrets.OPERATOR_TOKEN,{fetchImpl});
+    await check('/api/access-admin/requests',200,operatorHeaders);
+    const readiness=await (await check('/api/access-admin/readiness',200,operatorHeaders)).json();
     if (!readiness.ready || readiness.sourceRevision !== catalogue.sourceRevision || readiness.artifacts !== catalogue.artifacts.length) throw Error('Deployed release readiness differs from the selected catalogue');
     await check('/', 200);
     for (const path of ['/trial', '/access-admin']) {

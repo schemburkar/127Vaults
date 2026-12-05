@@ -1,3 +1,5 @@
+import {encryptionKey,limiterKey,limitIdentity,seal,unseal} from '../../server/src/shared-aead.mjs';
+export {encryptionKey,limiterKey,limitIdentity,seal,unseal};
 import { issuerJwsInput, readIssuerJws, issuerAlgorithm } from '../../server/src/issuer-jws.mjs';
 export { issuerAlgorithm };
 // Web Crypto only: no filesystem or Node runtime dependencies in the Worker.
@@ -20,26 +22,6 @@ export async function equal(a, b) {
   let different = 0;
   for (let i = 0; i < left.length; i++) different |= left.charCodeAt(i) ^ right.charCodeAt(i);
   return different === 0;
-}
-async function derive(hex, purpose, algorithm, usages) {
-  if (!/^[a-f0-9]{64}$/i.test(hex ?? '')) throw Error('Invalid encryption key');
-  const master = Uint8Array.from(hex.match(/../g), b => parseInt(b, 16));
-  const material = await crypto.subtle.importKey('raw', master, 'HKDF', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: bytes('127Vaults Cloudflare v1'), info: bytes(purpose) },
-    material, algorithm, false, usages);
-}
-export const encryptionKey = (hex, purpose) => derive(hex, purpose, { name: 'AES-GCM', length: 256 }, ['encrypt', 'decrypt']);
-export const limiterKey = hex => derive(hex, 'request-limits', { name: 'HMAC', hash: 'SHA-256', length: 256 }, ['sign']);
-export const limitIdentity = async (key, value) => base64url(await crypto.subtle.sign('HMAC', key, bytes(value)));
-export async function seal(value, key, aad) {
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: bytes(aad) }, key, bytes(JSON.stringify(value)));
-  return JSON.stringify({ version: 1, nonce: base64url(nonce), ciphertext: base64url(ciphertext) });
-}
-export async function unseal(value, key, aad) {
-  const envelope = JSON.parse(value);
-  if (envelope.version !== 1) throw Error('Invalid record');
-  return JSON.parse(decoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: from64(envelope.nonce), additionalData: bytes(aad) }, key, from64(envelope.ciphertext))));
 }
 function pemBytes(pem, label) {
   if (typeof pem !== 'string' || !pem.includes(`-----BEGIN ${label}-----`)) throw Error('Invalid issuer key');

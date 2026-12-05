@@ -1,3 +1,5 @@
+import {receivePrivileged} from '../../server/src/privileged-channel.mjs';
+import {adminDeviceDriver} from '../../../scripts/sites/fixtures/admin-device.mjs';
 import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
 import {protectWorkerTestSession} from './fixtures/pqc-portal.mjs';
 import { verifyLicenseValidationFile as validateLease } from '../../server/src/license-status.mjs';
@@ -213,9 +215,9 @@ test('Cloud-only control owners can use manual Manage sign-in and see only their
   const tenant = { slug: 'family', state: 'active', maxActiveUsers: 3, canonicalUrl: 'https://cloud.127vaults.com/t/family/' };
   const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, env.CLOUD_CUSTOMER_DIRECTORY_ORIGIN + '/internal/cloud/v1/customer-tenants');
-    assert.equal(options.headers.Authorization, 'Bearer ' + env.CLOUD_CUSTOMER_DIRECTORY_TOKEN);
-    assert.deepEqual(JSON.parse(options.body), { email });
-    return Response.json({ tenants: [tenant] });
+    assert.equal(options.headers.Authorization,undefined);
+    const channel=await receivePrivileged({source:options.body,secret:env.CLOUD_CUSTOMER_DIRECTORY_TOKEN,service:'customer-directory',path:'/internal/cloud/v1/customer-tenants',reserve:async()=>true});
+    assert.deepEqual(channel.value,{email});return channel.respond(200,{tenants:[tenant]});
   });
   const request = (path, input, cookie) => handleCustomerPortal(new Request(origin + '/api/customer/' + path, {
     method: input ? 'POST' : 'GET', headers: cookie ? { Cookie: cookie } : {},
@@ -744,7 +746,7 @@ async function fixture(t, options = {}) {
     ...(options.bindings ?? {}) };
   const mfOptions = { modules: true, modulesRoot: root, script: await testWorker(fileURLToPath(new URL('../cloudflare/worker.mjs', import.meta.url))),
     modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
-    ...((pqIssuer||options.pqAuth) ? {compatibilityFlags:['webcrypto_modern_algorithms']} : {}),
+    compatibilityFlags:['webcrypto_modern_algorithms'],
     compatibilityDate: '2026-07-01', bindings, d1Databases: ['DB'], r2Buckets: ['ARTIFACTS'],
     ...(options.assetsDirectory ? { assets: { directory: options.assetsDirectory, binding: 'ASSETS',
       routerConfig: { has_user_worker: true, static_routing: { user_worker: ['/api/*'] } },
@@ -753,7 +755,7 @@ async function fixture(t, options = {}) {
     ...(options.outboundService ? { outboundService: options.outboundService } : {}),
     ...(options.persistDirectory ? { d1Persist: join(options.persistDirectory, 'd1'), r2Persist: join(options.persistDirectory, 'r2') } : {}) };
   let mf;
-  if (options.cliRuntime || pqIssuer) {
+  if (true) { // All portal fixtures require the maintained PQ-capable runtime.
     const require = createRequire(import.meta.url);
     const bundled = createRequire(require.resolve('wrangler/package.json'))('miniflare');
     mf = new bundled.Miniflare({...bundled.convertV4MiniflareOptions({ ...mfOptions, modulesRules: undefined, modulesRoot: undefined }),...(options.persistDirectory ? {resourcePersistencePath:options.persistDirectory} : {})});
@@ -769,12 +771,15 @@ async function fixture(t, options = {}) {
   const object = await bucket.put('releases/test/server.tar', archive, { customMetadata: { sha256 } });
   assert.equal(object.etag, catalogue.artifacts[0].etag);
   await bucket.put(bindings.TRIAL_CATALOGUE_KEY, catalogueSource);
-  const get = (path, token, cookie) => mf.dispatchFetch(origin + path, { headers: {
+  const devices=new Map();
+  const adminDriver=adminDeviceDriver({devices,origin,operatorToken,request:(path,init)=>mf.dispatchFetch(origin+path,init)});
+  const dispatch=(path,init,token)=>path.startsWith('/api/access-admin/')&&!['/api/access-admin/session','/api/access-admin/logout'].includes(path)&&token===operatorToken?adminDriver.fetch(path,init):mf.dispatchFetch(origin+path,init);
+  const get = (path, token, cookie) => dispatch(path, { headers: {
     ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(cookie ? { Cookie: cookie } : {}),
-  } });
-  const post = (path, input, token, from = origin) => mf.dispatchFetch(origin + path, { method: 'POST', headers: {
+  } },token);
+  const post = (path, input, token, from = origin) => dispatch(path, { method: 'POST', headers: {
     Origin: from, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }, body: JSON.stringify(input) });
+  }, body: JSON.stringify(input) },token);
   const requestInput = { email: 'friend@example.com', plan: 'personal', organization: '', website: '', requestedSeats: 3, consent: true };
   const submit = async (email = requestInput.email) => {
     assert.equal((await post('/api/waitlist', { ...requestInput, email })).status, 202);
@@ -786,13 +791,22 @@ async function fixture(t, options = {}) {
     assert.equal(response.status, 200, await response.clone().text());
     const value = await response.json(); return { ...value, token: value.link.split('.').at(-1), base: `/api/trials/${id}` };
   };
-  return { mf, dispose, mfOptions, db, bucket, bindings, operatorToken, intakeKey, publicKeys, catalogue, archive, sha256,
+  const direct=async(request,env,config={})=>{
+    const path=new URL(request.url).pathname;
+    if(path.startsWith('/api/access-admin/')&&request.headers.get('authorization')==='Bearer '+operatorToken){
+      const driver=adminDeviceDriver({devices,origin,operatorToken,request:(path,init)=>handleRequest(new Request(origin+path,init),env,config)});
+      return driver.fetch(path,{method:request.method,headers:request.headers,...(request.body?{body:await request.text()}: {})});
+    }
+    return handleRequest(request,env,config);
+  };
+  const protectCookie=async cookie=>{const driver=adminDeviceDriver({devices,origin,operatorToken,initialCookie:cookie,request:(path,init)=>mf.dispatchFetch(origin+path,init)});await driver.authenticate();return driver.cookie;};
+  return { direct,protectCookie,mf, dispose, mfOptions, db, bucket, bindings, operatorToken, intakeKey, publicKeys, catalogue, archive, sha256,
     get, post, submit, approve, requestInput, env: { ...bindings, DB: db, ARTIFACTS: bucket } };
 }
 
 test('issuer cache cannot retain classical signing after policy or key material changes',async t=>{
   const f=await fixture(t,{pqIssuer:false});
-  const approve=async id=>handleRequest(new Request(origin+`${admin}/${id}/approve`,{
+  const approve=async id=>f.direct(new Request(origin+`${admin}/${id}/approve`,{
     method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:`Bearer ${f.operatorToken}`},
     body:JSON.stringify({maxUsers:5})}),f.env);
   assert.equal((await approve(await f.submit('first@example.com'))).status,200);
@@ -1132,7 +1146,7 @@ test('operator key exchange survives refresh via scoped cookie and refuses cross
   assert.equal(response.status, 200);
   const cookie = response.headers.get('set-cookie').split(';')[0];
   assert.match(response.headers.get('set-cookie'), /HttpOnly; Secure; SameSite=Strict/);
-  assert.equal((await f.get(admin, undefined, cookie)).status, 200);
+  assert.equal((await f.get(admin, undefined, cookie)).status, 403);
   assert.equal((await f.get(admin, undefined, cookie + 'broken')).status, 401);
   assert.equal((await f.post('/api/access-admin/session', {}, f.operatorToken, 'https://other.example')).status, 403);
   const renew = await f.mf.dispatchFetch(origin + '/api/access-admin/session', { method: 'POST',
@@ -1145,14 +1159,15 @@ test('operator key exchange survives refresh via scoped cookie and refuses cross
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   assert.equal((await f.get(admin, undefined, cookie)).status, 401);
-  assert.equal((await f.get(admin, undefined, other.headers.get('set-cookie').split(';')[0])).status, 200);
+  assert.equal((await f.get(admin, undefined, other.headers.get('set-cookie').split(';')[0])).status, 403);
+  assert.equal((await f.get(admin,f.operatorToken)).status,200);
 });
 
 test('fixed-recipient request alerts are durable, contain only a review summary, and fail without losing the request', async t => {
   const f = await fixture(t); let sent = [], fail = false;
   const env = { ...f.env, REQUEST_ALERT_TO: 'ops@example.com', REQUEST_ALERT_FROM: 'requests@trial.example.com',
     REQUEST_ALERTS: { send: async message => { sent.push(message); if (fail) throw Error('private-provider-error'); return { messageId: 'synthetic-accepted' }; } } };
-  const submit = input => handleRequest(new Request(origin + '/api/waitlist', { method: 'POST', headers: {
+  const submit = input => f.direct(new Request(origin + '/api/waitlist', { method: 'POST', headers: {
     Origin: origin, 'Content-Type': 'application/json', 'cf-connecting-ip': '192.0.2.10' }, body: JSON.stringify(input) }), env);
   const response = await submit(f.requestInput); assert.equal(response.status, 202);
   assert.equal(sent.length, 1); assert.equal(sent[0].to, 'ops@example.com');
@@ -1175,7 +1190,7 @@ test('a request alert cannot overwrite a concurrent approval or resend an ambigu
   const f=await fixture(t);let announce,finish,sends=0;
   const reached=new Promise(resolve=>{announce=resolve}),gate=new Promise(resolve=>{finish=resolve});
   const env={...f.env,REQUEST_ALERT_TO:'ops@example.com',REQUEST_ALERT_FROM:'requests@trial.example.com',REQUEST_ALERTS:{send:async()=>{sends++;announce();await gate;return{messageId:'synthetic'}}}};
-  const pending=handleRequest(new Request(origin+'/api/waitlist',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(f.requestInput)}),env);
+  const pending=f.direct(new Request(origin+'/api/waitlist',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(f.requestInput)}),env);
   await reached;
   const row=(await(await f.get(admin,f.operatorToken)).json()).requests[0];
   await f.approve(row.id);finish();assert.equal((await pending).status,202);
@@ -1197,7 +1212,7 @@ test('existing links follow latest entitled major, retain license, and never cro
     await f.bucket.put(f.bindings.TRIAL_CATALOGUE_KEY, source);
     f.env.TRIAL_CATALOGUE_SHA256 = createHash('sha256').update(source).digest('hex');
   };
-  const get = path => handleRequest(new Request(origin + path, { headers: { Authorization: `Bearer ${a.token}` } }), f.env);
+  const get = path => f.direct(new Request(origin + path, { headers: { Authorization: `Bearer ${a.token}` } }), f.env);
   const patch = { ...f.catalogue, sourceRevision: 'c'.repeat(40), serverMajorVersion: 0 };
   await swap(patch);
   assert.equal((await (await get(a.base)).json()).sourceRevision, patch.sourceRevision);
@@ -1233,7 +1248,7 @@ test('new major-1 approvals pin major 1 and rotation cannot upgrade entitlement'
     const source = JSON.stringify(catalogue); await f.bucket.put(f.bindings.TRIAL_CATALOGUE_KEY, source);
     f.env.TRIAL_CATALOGUE_SHA256 = createHash('sha256').update(source).digest('hex');
   };
-  const post = (path, input) => handleRequest(new Request(origin + path, { method: 'POST', headers: {
+  const post = (path, input) => f.direct(new Request(origin + path, { method: 'POST', headers: {
     Authorization: `Bearer ${f.operatorToken}`, Origin: origin, 'Content-Type': 'application/json'
   }, body: JSON.stringify(input) }), f.env);
   const v1 = { ...f.catalogue, serverMajorVersion: 1 };
@@ -1258,12 +1273,12 @@ test('operator session opens release review and downloads without creating or ac
   assert.equal((await f.get('/api/access-admin/releases', retiredKey)).status, 401);
   assert.equal((await f.post('/api/access-admin/session', {}, retiredKey)).status, 401);
   const login = await f.post('/api/access-admin/session', {}, f.operatorToken);
-  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const cookie = await f.protectCookie(login.headers.get('set-cookie').split(';')[0]);
   const metadata = await (await f.get('/api/access-admin/releases', null, cookie)).json();
   assert.equal(metadata.canDownload, true); assert.equal(metadata.artifacts[0].objectKey, undefined);
   assert.equal(await (await f.get('/api/access-admin/releases/artifacts/server', null, cookie)).text(), f.archive);
   assert.equal((await f.get('/api/access-admin/releases/artifacts/server')).status, 401);
-  const expired = await handleRequest(new Request(origin + '/api/access-admin/releases', { headers: { Cookie: cookie } }), f.env,
+  const expired = await f.direct(new Request(origin + '/api/access-admin/releases', { headers: { Cookie: cookie } }), f.env,
     { now: () => Date.now() + 3601000 });
   assert.equal(expired.status, 401);
   assert.equal((await (await f.get(admin, f.operatorToken)).json()).requests.length, 0);
@@ -1354,7 +1369,7 @@ test('Manage retirement can supersede a legacy pending request and never restart
   assert.equal((await f.post(a.base + '/replacement-request', { installationId: randomUUID(), retired: true, reason: 'Lost host' }, a.token)).status, 202);
   assert.equal((await f.retire()).status, 200);
   const future = Date.parse(original.expiresAt) + 1000;
-  const expired = await handleRequest(new Request(origin + a.base + '/activate', { method: 'POST',
+  const expired = await f.direct(new Request(origin + a.base + '/activate', { method: 'POST',
     headers: { Authorization: 'Bearer ' + a.token, Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ installationId: randomUUID() }) }), f.env, { now: () => future });
   assert.equal(expired.status, 409); assert.equal((await expired.json()).error, 'license_expired');
@@ -1428,7 +1443,7 @@ test('self-service replacement request revokes old license; owner issues a new b
   f.env.REQUEST_ALERT_TO = 'operator@example.com'; f.env.REQUEST_ALERT_FROM = 'requests@trial.example.com';
   f.env.REQUEST_ALERTS = { send: async message => { alerts++; assert.equal(message.to, 'operator@example.com');
     assert.match(message.subject, /replacement license requested/); assert.ok(!message.text.includes(a.token)); return { messageId: 'replacement-test' }; } };
-  const requested = await handleRequest(new Request(origin + a.base + '/replacement-request', { method: 'POST',
+  const requested = await f.direct(new Request(origin + a.base + '/replacement-request', { method: 'POST',
     headers: { Authorization: `Bearer ${a.token}`, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(request) }), f.env);
   assert.equal(alerts, 1);
   assert.equal(requested.status, 202);
@@ -1440,7 +1455,7 @@ test('self-service replacement request revokes old license; owner issues a new b
   verifyLicenseRevocationFile(revocation, f.publicKeys, oldId, original.licenseId);
   assert.equal((await f.post(`${admin}/${id}/replace-installation`, { installationId: newId, retired: true }, reviewer)).status, 401);
   assert.equal((await f.post(`${admin}/${id}/replace-installation`, { installationId: randomUUID(), retired: true }, f.operatorToken)).status, 400);
-  const expiredApproval = await handleRequest(new Request(origin + admin + '/' + id + '/replace-installation', { method: 'POST',
+  const expiredApproval = await f.direct(new Request(origin + admin + '/' + id + '/replace-installation', { method: 'POST',
     headers: { Authorization: `Bearer ${f.operatorToken}`, Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ installationId: newId, retired: true }) }), f.env, { now: () => Date.parse(original.expiresAt) + 1000 });
   assert.equal(expiredApproval.status, 409); assert.equal((await expiredApproval.json()).error, 'license_expired');
@@ -1463,7 +1478,7 @@ test('self-service replacement request revokes old license; owner issues a new b
   const invitation = await (await f.get(`${admin}/${id}/invitation`, f.operatorToken)).json();
   assert.match(invitation.message, /replacement license/i); assert.ok(invitation.message.includes(a.token));
   const future = Date.parse(original.expiresAt) + 1000;
-  const expiredRequest = await handleRequest(new Request(origin + a.base + '/replacement-request', { method: 'POST',
+  const expiredRequest = await f.direct(new Request(origin + a.base + '/replacement-request', { method: 'POST',
     headers: { Authorization: `Bearer ${a.token}`, Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...request, installationId: randomUUID() }) }), f.env, { now: () => future });
   assert.equal(expiredRequest.status, 409); assert.equal((await expiredRequest.json()).error, 'license_expired');
@@ -1489,12 +1504,12 @@ test('operator extends active and expired trials with signed monotonic licenses 
   assert.equal((await f.get(a.base, a.token)).status, 401);
   assert.equal((await f.post(admin + '/' + id + '/extend', input, f.operatorToken)).status, 409);
   const at = Date.parse(next.expiresAt) + 86400000;
-  const expired = await handleRequest(new Request(origin + admin + '/' + id + '/extend', {method:'POST', headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer ' + f.operatorToken}, body:JSON.stringify({days:5,expectedExpiresAt:next.expiresAt})}), f.env, {now:()=>at});
+  const expired = await f.direct(new Request(origin + admin + '/' + id + '/extend', {method:'POST', headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer ' + f.operatorToken}, body:JSON.stringify({days:5,expectedExpiresAt:next.expiresAt})}), f.env, {now:()=>at});
   assert.equal(expired.status, 200, await expired.clone().text());
   const renewed = await expired.json(); assert.equal(Date.parse(renewed.expiresAt), at + 5 * 86400000);
   await f.db.prepare('UPDATE access_requests SET received_at = ? WHERE id = ?').bind(at - 100 * 86400000, id).run();
   await prune(f.env, {now:()=>at});
-  const inbox = await handleRequest(new Request(origin + admin, {headers:{Authorization:'Bearer ' + f.operatorToken}}), f.env, {now:()=>at});
+  const inbox = await f.direct(new Request(origin + admin, {headers:{Authorization:'Bearer ' + f.operatorToken}}), f.env, {now:()=>at});
   assert.equal((await inbox.json()).requests.length, 1);
   await prune(f.env, {now:()=>Date.parse(renewed.expiresAt) + 1});
   assert.equal((await f.db.prepare('SELECT contact FROM access_requests WHERE id = ?').bind(id).first()).contact, null);

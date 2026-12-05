@@ -11,9 +11,9 @@ test('operator can copy an encrypted sign-in message; customer/public cannot rea
   const directory = await mkdtemp(join(tmpdir(), '127v-manual-mail-'));
   const local = await createLocalSites({ directory, manualMail: true });
   t.after(async () => { await local.close(); await rm(directory, { recursive: true, force: true }); });
-  const post = (surface, path, value, token) => local.request(surface, path, { method: 'POST',
+  const post = (surface, path, value, token) => local.testRequest(surface, path, { method: 'POST',
     headers: { Origin: local.origins[surface], 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(value) });
-  const get = (surface, path, token) => local.request(surface, path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const get = (surface, path, token) => local.testRequest(surface, path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   const email = 'manual@example.com';
   assert.equal((await post('public', '/api/waitlist', { email, plan: 'personal', requestedSeats: 2, consent: true, organization: '', website: '' })).status, 202);
   const requests = await (await get('admin', '/api/access-admin/requests', local.operatorToken)).json();
@@ -38,7 +38,7 @@ test('operator can copy an encrypted sign-in message; customer/public cannot rea
   assert.equal(signedIn.status, 200, await signedIn.clone().text());
   const protectedSession=await protectFixtureSession(local,signedIn);
   const cookie = protectedSession.headers.get('set-cookie'); assert.ok(!cookie.includes('Domain='));
-  const account = await local.request('customer', '/api/customer/me', { headers: { Cookie: cookie } });
+  const account = await local.testRequest('customer', '/api/customer/me', { headers: { Cookie: cookie } });
   assert.equal(account.status, 200); assert.equal((await account.json()).requests[0].installationId, installationId);
   assert.equal((await (await get('admin', '/api/access-admin/customer-mail', local.operatorToken)).json()).messages.length, 0);
   assert.notEqual((await post('customer', '/api/customer/complete', { challengeId: started.challengeId, code })).status, 200);

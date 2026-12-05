@@ -26,7 +26,8 @@ test('real request → operator approval → private downloads → durable 10-da
   const sent = [];
   let emailFailure = false;
   const origin = 'https://127vaults.example';
-  const options = { origin, key, dataFile, dataDir: join(dir, 'trials'), operatorToken, issuerPrivateKey,
+  // Explicit compatibility fixture for the retained Node-only operator API.
+  const options = { allowClassicalAdmin:true, origin, key, dataFile, dataDir: join(dir, 'trials'), operatorToken, issuerPrivateKey,
     issuerKeyId: 'trial', catalogue, now: () => at, mailer: { sendInvitation: async message => {
       sent.push(message); if (emailFailure) throw Error('lost reply'); return { state: 'queued' };
     } } };
@@ -165,4 +166,15 @@ test('legacy waitlist retention preserves current encrypted records and stable r
     assert.equal((await readAccessRequests(dataFile, key))[0].id, before[1].id);
     assert.equal(await readFile(dataFile, 'utf8'), current);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('retained Node Admin is unavailable without explicit classical compatibility', async t => {
+ const directory=await mkdtemp(join(tmpdir(),'127v-legacy-admin-policy-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+ const keyPair=generateKeyPairSync('ml-dsa-65'),operatorToken=randomBytes(32).toString('base64url');
+ const options={origin:'https://legacy.example.invalid',key:randomBytes(32),operatorToken,issuerPrivateKey:keyPair.privateKey.export({type:'pkcs8',format:'pem'}),issuerKeyId:'trial',dataFile:join(directory,'requests.jsonl'),dataDir:join(directory,'records'),catalogue:{sourceRevision:'a'.repeat(40),issuerPublicKeys:{trial:keyPair.publicKey.export({type:'spki',format:'pem'})},artifacts:[]}};
+ for(const allowClassicalAdmin of [false,true]){
+  const server=createServer(createTrialHandler({...options,allowClassicalAdmin}));await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  try{const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/access-admin/requests',{headers:{Authorization:'Bearer '+operatorToken}});assert.equal(response.status,allowClassicalAdmin?200:403);if(!allowClassicalAdmin)assert.equal((await response.json()).error,'pqc_admin_runtime_required');}
+  finally{await new Promise(done=>server.close(done));}
+ }
 });

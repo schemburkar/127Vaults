@@ -35,8 +35,8 @@ async function input(request,allowed){
  let value;try{value=JSON.parse(await rawBody(request,12288));}catch{reject(400,'invalid_pqc');}
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))reject(400,'invalid_pqc');return value;
 }
-export async function handleSitePqc(request,env,store,now,{realm,origin,principal,key,createSession,json,sessionToken}){
- const path=new URL(request.url).pathname,base=realm==='manage'?'/api/customer/pqc':'/cloud-tenants/api/pqc';
+export async function handleSitePqc(request,env,store,now,{realm,origin,principal,key,createSession,json,sessionToken,base:customBase}){
+ const path=new URL(request.url).pathname,base=customBase||(realm==='manage'?'/api/customer/pqc':'/cloud-tenants/api/pqc');
  if(!path.startsWith(base))return null;
  if(!principal)reject(401,'access_required');
  const state=await sitePqcState(env,store,realm,origin,principal,key),account=state.account;
@@ -46,13 +46,13 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
  if(!state.required)return json(200,{required:false});
  if(path===base+'/start'){
   const value=await input(request,['mode','keyId','publicKey','recoveryCode']);
-  if(!['login','enroll','recover','renew-recovery'].includes(value.mode))reject(400,'invalid_pqc');
+  if(!['login','enroll','recover','renew-recovery','revoke'].includes(value.mode))reject(400,'invalid_pqc');
   pqcBytes(value.keyId,32);pqcBytes(value.publicKey,1952);
   if(!Number.isSafeInteger(principal.authenticatedAt)||principal.authenticatedAt>now||now-principal.authenticatedAt>600000)reject(403,'recent_sign_in_required');
   if(!await store.allow('site-pqc-start',account,20,3600000))reject(429,'rate_limited');
   const id=await hash(`${account}:${value.keyId}`);
-  if(value.mode==='login'||value.mode==='renew-recovery'){
-   if(value.mode==='renew-recovery'&&!state.authenticated)reject(403,'pqc_device_required');
+  if(value.mode==='login'||value.mode==='renew-recovery'||value.mode==='revoke'){
+   if(['renew-recovery','revoke'].includes(value.mode)&&!state.authenticated)reject(403,'pqc_device_required');
    const row=await store.db.prepare('SELECT payload FROM site_pqc_keys WHERE id = ? AND account = ? AND revoked_at IS NULL').bind(id,account).first();
    if(!row)reject(403,'pqc_device_required');
    const saved=await unseal(row.payload,key,`site-pqc-key:${id}`);
@@ -84,7 +84,12 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
    ||saved.session!==await hash(sessionToken||'')||saved.browser!==await hash(readCookie(request,cookieName(realm))||''))reject(403,'invalid_pqc');
   if(!await verifySitePqc(b.publicKey,saved.mode==='login'?1:8,canonical(b),value.signature))reject(403,'invalid_pqc');
   let recoveryCode;
-  if(saved.mode==='renew-recovery'){
+  if(saved.mode==='revoke'){
+   if(!state.authenticated||principal.pqcId!==saved.id||!state.devices.includes(saved.id))reject(403,'pqc_device_required');
+   const changed=await store.db.prepare('UPDATE site_pqc_keys SET revoked_at = ? WHERE id = ? AND account = ? AND revoked_at IS NULL RETURNING id').bind(now,saved.id,account).first();
+   if(!changed)reject(409,'pqc_state_changed');
+   return json(200,{authenticated:false,revoked:true});
+  }else if(saved.mode==='renew-recovery'){
    if(!state.authenticated||principal.pqcId!==saved.id||!state.devices.includes(saved.id))reject(403,'pqc_device_required');
    recoveryCode='127V-R1-'+token();const digest=await limitIdentity(store.limiterKey,`site-pqc-recovery:${account}:${recoveryCode}`);
    const updated=await store.db.prepare('UPDATE site_pqc_recovery SET digest = ?,version = version + 1 WHERE account = ? AND version = ? AND EXISTS (SELECT 1 FROM site_pqc_keys WHERE id = ? AND account = ? AND revoked_at IS NULL) RETURNING account').bind(digest,account,saved.recoveryVersion,saved.id,account).first();

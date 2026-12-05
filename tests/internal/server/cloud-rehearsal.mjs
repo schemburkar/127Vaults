@@ -1,3 +1,4 @@
+import {privilegedFetch} from '../../../apps/server/src/privileged-channel.mjs';
 // Disposable PostgreSQL acceptance for the internal Cloud database boundary.
 // Run explicitly with VAULTS_INTERNAL_CLOUD_LIVE_TEST=1; never targets a named
 // installation or an existing volume.
@@ -403,15 +404,19 @@ try {
     const manage = await createCloudManagementHandler({ pool: managementPool, serviceToken, tokenKey: ownerKey,
       createOpaqueSetup: () => Buffer.alloc(96) });
     const directory = createCloudCustomerDirectoryHandler({ pool: managementPool, customerDirectoryToken });
-    const invoke = async (command, input, authorization = `Bearer ${serviceToken}`, expectedStatus = 200, handler = manage) => {
-      const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(input))]), {
-        url: `/internal/cloud/v1/${command}`, method: 'POST', socket: { encrypted: true },
-        headers: { authorization, 'x-127v-operator': 'pilot-operator', 'content-type': 'application/json' }
-      });
-      let status, body;
-      await handler(req, { writeHead(code) { status = code; }, end(value) { body = JSON.parse(value); } });
-      assert.equal(status, expectedStatus, JSON.stringify(body));
-      return body;
+    const invoke = async (command,input,authorization='Bearer '+serviceToken,expectedStatus=200,handler=manage)=>{
+      let status,body,headers;
+      const service=authorization==='Bearer '+customerDirectoryToken?'customer-directory':'management';
+      const secret=authorization==='Bearer invalid'?randomBytes(32).toString('hex'):authorization.slice(7);
+      const fetchImpl=async(_url,options)=>{
+        const req=Object.assign(Readable.from([Buffer.from(options.body)]),{url:'/internal/cloud/v1/'+command,method:'POST',socket:{encrypted:true},headers:Object.fromEntries(new Headers(options.headers))});
+        await handler(req,{writeHead(code,fields){status=code;headers=fields;},end(value){body=value;}});
+        return new Response(body,{status,headers});
+      };
+      let response;
+      try{response=await privilegedFetch({origin:'https://management.fixture',path:'/internal/cloud/v1/'+command,secret,service,actor:service==='management'?'pilot-operator':'manage',value:input,fetchImpl});}
+      catch(error){if(expectedStatus===200)throw error;assert.equal(status,expectedStatus);return JSON.parse(body);}
+      assert.equal(response.status,expectedStatus);return response.value;
     };
     await invoke('list', {}, 'Bearer invalid', 401);
     const slug = 'eve';
@@ -524,11 +529,13 @@ try {
       const portal = await browser.newPage(pageOptions);
       const portalUrl = `${operatorFixture.origin}/cloud-tenants`;
       await portal.goto(portalUrl);
-      await portal.getByRole('status').filter({ hasText: 'authorized Cloud operator' }).waitFor();
       await portal.route('**/cloud-tenants/api/**', route => route.continue({ headers: { ...route.request().headers(),
         'cf-access-jwt-assertion': operatorFixture.assertion } }));
       portal.on('dialog', dialog => dialog.accept());
-      await portal.reload();
+      await portal.locator('#admin-key').fill(operatorFixture.operatorToken);
+      await portal.locator('form.admin-login button[type=submit]').click();
+      for(let scope=0;scope<2;scope++){const dialog=portal.locator('dialog').filter({has:portal.getByRole('heading',{name:'Save your recovery code'})});await dialog.waitFor();await dialog.getByRole('button',{name:'I have saved it'}).click();}
+      await portal.locator('#cloud-directory').waitFor({state:'visible'});
       const password = 'Local synthetic master password only';
       const form = async (page, url, username, email) => {
         const setupResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/v1/setup'));

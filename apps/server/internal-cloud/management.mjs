@@ -1,10 +1,11 @@
-import { timingSafeEqual } from 'node:crypto';
+import {pqTlsOptions} from '../src/transport.mjs';
+import {receivePrivileged,privilegedContentType} from '../src/privileged-channel.mjs';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
-import { containRequestErrors, HttpBoundaryError, parseJsonObject, readRequestBody, writeError, writeJson } from '../src/http-boundary.mjs';
+import { containRequestErrors, HttpBoundaryError, parseJsonObject, readRequestBody, writeError } from '../src/http-boundary.mjs';
 import { readSecretFile } from '../src/runtime-config.mjs';
 import { cloudDatabaseConfig } from './database-config.mjs';
 import { cloudPublicOrigin, cloudTenantUrl, validCloudSlug } from './tenant-url.mjs';
@@ -18,7 +19,7 @@ export async function createCloudManagementHandler({ pool, serviceToken, tokenKe
   }
   await verifyCloudManagementLogin(pool);
   await verifyCloudDatabase(pool, 'global');
-  const authorization = Buffer.from(`Bearer ${serviceToken}`);
+
   const commands = new Map([
     ['list', [[], (client, input) => readCloudTenants(client, input)]],
     ['provision', [['slug', 'maxActiveUsers', 'ownerIdentityId', 'ownerEmail'], (client, input) => provisionCloudTenant(client, { ...input, createOpaqueSetup })]],
@@ -35,24 +36,22 @@ export async function createCloudManagementHandler({ pool, serviceToken, tokenKe
     const command = commands.get(/^\/internal\/cloud\/v1\/([a-z-]+)$/.exec(req.url)?.[1]);
     if (!command) return writeError(res, 404, 'not_found');
     if (req.method !== 'POST') return writeError(res, 405, 'method_not_allowed');
-    const supplied = Buffer.from(req.headers.authorization ?? '');
-    const actor = req.headers['x-127v-operator'];
-    if (!req.socket?.encrypted || req.headers.origin !== undefined || supplied.length !== authorization.length ||
-        !timingSafeEqual(supplied, authorization) || typeof actor !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_:@.-]{0,127}$/.test(actor)) {
-      return writeError(res, 401, 'authentication_required');
-    }
+    let channel;
+    try{channel=await protectedRequest(req,pool,serviceToken,'management');}catch{return writeError(res,401,'protected_channel_required');}
+    const actor=channel.actor;
+    if(!/^[A-Za-z0-9][A-Za-z0-9_:@.-]{0,127}$/.test(actor))return protectedReply(res,channel,400,{error:'invalid_operator'});
     const [fields, execute] = command;
     try {
-      const input = parseJsonObject(req, await readRequestBody(req, 2048), fields);
+      const input = protectedInput(channel.value,fields);
       if (fields.includes('slug') && !validCloudSlug(input.slug)) {
-        return writeError(res, 400, 'invalid_tenant_slug');
+        return protectedReply(res,channel,400,{error:'invalid_tenant_slug'});
       }
       const client = await pool.connect();
-      try { writeJson(res, 200, await execute(client, { ...input, region: 'global', actor, publicOrigin })); }
+      try { await protectedReply(res,channel,200,await execute(client,{...input,region:'global',actor,publicOrigin})); }
       finally { client.release(); }
     } catch (error) {
-      if (error instanceof HttpBoundaryError) return writeError(res, error.status, error.code);
-      if (error instanceof CloudOperatorError) return writeJson(res, 409, { error: 'operation_rejected', detail: error.message });
+      if (error instanceof HttpBoundaryError) return protectedReply(res,channel,error.status,{error:error.code});
+      if (error instanceof CloudOperatorError) return protectedReply(res,channel,409,{error:'operation_rejected',detail:error.message});
       throw error;
     }
   };
@@ -64,23 +63,23 @@ export async function createCloudManagementHttpsServer({ tls, onError, ...option
 
 export function createCloudCustomerDirectoryHandler({ pool, customerDirectoryToken, publicOrigin = cloudPublicOrigin }) {
   if (!/^[a-f0-9]{64}$/.test(customerDirectoryToken ?? '')) throw new Error('Customer directory service token is required.');
-  const authorization = Buffer.from(`Bearer ${customerDirectoryToken}`);
+
   return async (req, res) => {
     if (req.url !== '/internal/cloud/v1/customer-tenants') return writeError(res, 404, 'not_found');
     if (req.method !== 'POST') return writeError(res, 405, 'method_not_allowed');
-    const supplied = Buffer.from(req.headers.authorization ?? '');
-    if (!req.socket?.encrypted || req.headers.origin !== undefined || supplied.length !== authorization.length ||
-        !timingSafeEqual(supplied, authorization)) return writeError(res, 401, 'authentication_required');
+    let channel;
+    try{channel=await protectedRequest(req,pool,customerDirectoryToken,'customer-directory');}catch{return writeError(res,401,'protected_channel_required');}
+    if(channel.actor!=='manage')return protectedReply(res,channel,400,{error:'invalid_operator'});
     try {
-      const { email } = parseJsonObject(req, await readRequestBody(req, 2048), ['email']);
+      const { email } = protectedInput(channel.value,['email']);
       if (typeof email !== 'string' || email !== email.toLowerCase() || !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}$/.test(email) || email.length > 254) {
-        return writeError(res, 400, 'invalid_email');
+        return protectedReply(res,channel,400,{error:'invalid_email'});
       }
       const { rows } = await pool.query(`SELECT slug, state, max_active_users AS "maxActiveUsers" FROM cloud.tenants
         WHERE region = 'global' AND control_owner_email = $1 ORDER BY slug`, [email]);
-      return writeJson(res, 200, { tenants: rows.map(row => ({ ...row, canonicalUrl: cloudTenantUrl(row.slug, publicOrigin) })) });
+      return protectedReply(res,channel,200,{tenants:rows.map(row=>({...row,canonicalUrl:cloudTenantUrl(row.slug,publicOrigin)}))});
     } catch (error) {
-      if (error instanceof HttpBoundaryError) return writeError(res, error.status, error.code);
+      if (error instanceof HttpBoundaryError) return protectedReply(res,channel,error.status,{error:error.code});
       throw error;
     }
   };
@@ -91,7 +90,7 @@ export function createCloudCustomerDirectoryHttpsServer({ tls, onError, ...optio
 }
 
 function createPrivateHttpsServer(tls, handler, onError) {
-  const server = createServer({ ...tls, minVersion: 'TLSv1.2', maxHeaderSize: 8192 }, containRequestErrors(handler, onError));
+  const server = createServer({ ...tls, ...pqTlsOptions(), maxHeaderSize: 8192 }, containRequestErrors(handler, onError));
   server.requestTimeout = 5000;
   server.headersTimeout = 5000;
   server.on('upgrade', (_req, socket) => socket.destroy());
@@ -150,3 +149,27 @@ async function serve(env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await serve(process.env);
+
+function protectedInput(value,fields){return parseJsonObject({headers:{'content-type':'application/json'}},Buffer.from(JSON.stringify(value)),fields);}
+async function protectedReply(res,channel,status,value){const response=await channel.respond(status,value);res.writeHead(response.status,Object.fromEntries(response.headers));res.end(await response.text());}
+async function protectedRequest(req,pool,secret,service){
+ if(!req.socket?.encrypted||req.headers.origin!==undefined||req.headers.authorization!==undefined||req.headers['content-type']!==privilegedContentType)throw Error('Protected channel required');
+ const source=new TextDecoder('utf-8',{fatal:true}).decode(await readRequestBody(req,32768));
+ return receivePrivileged({source,secret,service,path:req.url,reserve:(purpose,id,expiresAt,issuedAt)=>reservePrivilegedRequest(pool,purpose,id,expiresAt,issuedAt)});
+}
+
+// The database clock is authoritative for replay retention. Serialize its
+// high-water mark so host/VM clock skew or rollback cannot reopen old requests.
+async function reservePrivilegedRequest(pool,service,id,expiresAt,issuedAt){
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const clock=await client.query('SELECT observed_ms FROM cloud.portal_channel_clock WHERE service=$1 FOR UPDATE',[service]);
+  const at=Number((await client.query('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS now')).rows[0].now);
+  if(!clock.rows.length||!Number.isSafeInteger(at)||at<Number(clock.rows[0].observed_ms)||expiresAt<=at||issuedAt>at+5000)throw Error('Protected backend clock or expiry is invalid');
+  await client.query('UPDATE cloud.portal_channel_clock SET observed_ms=$2 WHERE service=$1',[service,at]);
+  await client.query('DELETE FROM cloud.portal_channel_nonces WHERE service=$1 AND expires_at <= $2',[service,new Date(at)]);
+  const result=await client.query('INSERT INTO cloud.portal_channel_nonces (service,request_id,expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING request_id',[service,id,new Date(expiresAt)]);
+  await client.query('COMMIT');return result.rowCount===1;
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+}

@@ -67,22 +67,23 @@ async function request(base,path,input){
  if(!response.ok){const error=Error(result.error==='recent_sign_in_required'?'Sign in again to finish device protection.':result.error==='invalid_recovery_code'?'The recovery code is invalid or has already been used.':'Device protection could not be completed.');error.code=result.error;error.status=response.status;throw error;}
  return result;
 }
-function recoveryPrompt(){return new Promise((resolve,reject)=>{
+function recoveryPrompt(realm,label){return new Promise((resolve,reject)=>{
  const dialog=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('h2'),help=document.createElement('p'),input=document.createElement('input'),submit=document.createElement('button'),cancel=document.createElement('button');
- title.textContent='Recover device access';help.textContent='This account requires a registered browser. Enter your recovery code to replace lost devices. Your email or passkey sign-in is also required.';input.type='password';input.setAttribute('aria-label','Recovery code');input.autocomplete='off';input.placeholder='127V-R1-…';input.required=true;input.maxLength=51;
+ title.textContent='Recover device access';help.textContent=label+' requires a registered browser. Enter its recovery code to replace lost devices. '+(realm==='admin'?'Your operator sign-in is also required.':'Your email or passkey sign-in is also required.');input.type='password';input.setAttribute('aria-label','Recovery code');input.autocomplete='off';input.placeholder='127V-R1-…';input.required=true;input.maxLength=51;
  submit.textContent='Recover access';submit.type='submit';cancel.textContent='Cancel';cancel.type='button';form.append(title,help,input,submit,cancel);dialog.append(form);document.body.append(dialog);
  const close=()=>{dialog.close();dialog.remove();};cancel.onclick=()=>{close();reject(Error('Use a registered browser or your recovery code to continue.'));};dialog.oncancel=event=>{event.preventDefault();cancel.click();};form.onsubmit=event=>{event.preventDefault();const value=input.value.trim();input.value='';close();resolve(value);};dialog.showModal();
 });}
-function showRecoveryCode(code){
+function showRecoveryCode(code,label){
  const dialog=document.createElement('dialog'),title=document.createElement('h2'),help=document.createElement('p'),value=document.createElement('textarea'),save=document.createElement('button'),done=document.createElement('button');
- title.textContent='Save your recovery code';help.textContent='Keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';value.value=code;value.readOnly=true;value.rows=3;value.setAttribute('aria-label','Recovery code');dialog.oncancel=event=>event.preventDefault();
- save.textContent='Download recovery code';save.onclick=()=>{const blob=new Blob([`127Vaults device recovery\n${location.origin}\n${code}\n`],{type:'text/plain'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='127vaults-recovery.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};done.textContent='I have saved it';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};dialog.append(title,help,value,save,done);document.body.append(dialog);dialog.showModal();
+ title.textContent='Save your recovery code';help.textContent=label+': Keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';value.value=code;value.readOnly=true;value.rows=3;value.setAttribute('aria-label','Recovery code');dialog.oncancel=event=>event.preventDefault();
+ save.textContent='Download recovery code';save.onclick=()=>{const blob=new Blob([`127Vaults device recovery\n${label}\n${location.origin}\n${code}\n`],{type:'text/plain'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='127vaults-'+label.toLowerCase().replaceAll(' ','-')+'-recovery.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};done.textContent='I have saved it';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};dialog.append(title,help,value,save,done);document.body.append(dialog);dialog.showModal();
 }
 const pending=new Map();
-export function ensureSitePqc(realm='manage'){
- if(pending.has(realm))return pending.get(realm);
+export function ensureSitePqc(realm='manage',options={}){
+ const pendingId=realm+':'+(options.base||'');
+ if(pending.has(pendingId))return pending.get(pendingId);
  const work=(async()=>{
-  const base=realm==='manage'?'/api/customer/pqc':'/cloud-tenants/api/pqc',state=await request(base,'/status');
+  const base=options.base||(realm==='manage'?'/api/customer/pqc':'/api/access-admin/pqc'),state=await request(base,'/status');
   if(!state.required)return;
   if(state.authenticated){
     if(typeof state.account==='string'&&Array.isArray(state.devices)){
@@ -97,7 +98,8 @@ export function ensureSitePqc(realm='manage'){
   const previous=await readRecord(storageId+':previous');
   if(previous&&state.devices.includes(await recordId(state.account,previous))&&!state.devices.includes(await recordId(state.account,record))){record=previous;await replaceRecord(storageId,record);}
   const mode=state.devices.includes(await recordId(state.account,record))?'login':state.registered||state.devices.length?'recover':'enroll';
-  const recoveryCode=mode==='recover'?await recoveryPrompt():undefined;
+  const label=realm==='manage'?'Manage account':options.base?'Cloud tenant administration':'Admin workspace';
+  const recoveryCode=mode==='recover'?await recoveryPrompt(realm,label):undefined;
   if(mode==='recover')record=await createSitePqcRecord(realm,state.account);
   const binding=await request(base,'/start',{mode,keyId:record.keyId,publicKey:record.publicKey,...(recoveryCode?{recoveryCode}:{})});
   if(binding.version!==1||binding.origin!==location.origin||binding.account!==state.account||binding.keyId!==record.keyId||binding.publicKey!==record.publicKey||binding.purpose!==`${realm}-pqc-${mode}`||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=Date.now()||binding.expiresAt>Date.now()+300000||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||Object.keys(binding).length!==8)throw Error('Invalid device protection binding.');
@@ -107,18 +109,25 @@ export function ensureSitePqc(realm='manage'){
   if(result.authenticated!==true)throw Error('Device protection was not confirmed.');
   if(result.recoveryCode!==undefined&&!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(result.recoveryCode))throw Error('Invalid recovery response.');
   await clearPreviousRecord(storageId);
-  if(result.recoveryCode)showRecoveryCode(result.recoveryCode);
- })().finally(()=>pending.delete(realm));pending.set(realm,work);return work;
+  if(result.recoveryCode)showRecoveryCode(result.recoveryCode,label);
+ })().finally(()=>pending.delete(pendingId));pending.set(pendingId,work);return work;
 }
 
-export async function renewSiteRecovery(realm='manage'){
- const base=realm==='manage'?'/api/customer/pqc':'/cloud-tenants/api/pqc',state=await request(base,'/status');
+async function siteDeviceAction(realm,mode,options={}){
+ const base=options.base||(realm==='manage'?'/api/customer/pqc':'/api/access-admin/pqc'),state=await request(base,'/status');
  if(!state.required||!state.authenticated||typeof state.account!=='string')throw Error('Sign in with your registered browser first.');
  const record=await readRecord(`${realm}:${location.origin}:${state.account}`);
  if(!record)throw Error('Use the registered browser that holds this device key.');
- const mode='renew-recovery',binding=await request(base,'/start',{mode,keyId:record.keyId,publicKey:record.publicKey});
+ const binding=await request(base,'/start',{mode,keyId:record.keyId,publicKey:record.publicKey});
  if(binding.version!==1||binding.origin!==location.origin||binding.account!==state.account||binding.keyId!==record.keyId||binding.publicKey!==record.publicKey||binding.purpose!==`${realm}-pqc-${mode}`||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=Date.now()||binding.expiresAt>Date.now()+300000||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||Object.keys(binding).length!==8)throw Error('Invalid recovery binding.');
  const signature=await sitePqcSign(realm,state.account,record,8,binding),result=await request(base,'/complete',{challengeId:binding.challengeId,signature});
+ if(mode==='revoke'){
+  if(result.authenticated!==false||result.revoked!==true)throw Error('Browser revocation was not confirmed.');
+  return;
+ }
  if(!result.authenticated||!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(result.recoveryCode||''))throw Error('Recovery code replacement was not confirmed.');
- showRecoveryCode(result.recoveryCode);
+ showRecoveryCode(result.recoveryCode,realm==='manage'?'Manage account':options.base?'Cloud tenant administration':'Admin workspace');
 }
+
+export const renewSiteRecovery=(realm='manage',options={})=>siteDeviceAction(realm,'renew-recovery',options);
+export const revokeSiteDevice=(realm='manage',options={})=>siteDeviceAction(realm,'revoke',options);

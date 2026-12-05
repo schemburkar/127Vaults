@@ -14,12 +14,12 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), '127v-portal-')); let local;
   t.after(async () => { await local?.close(); await rm(directory, { recursive: true, force: true }); });
   local = await createLocalSites({ directory });
-  const post = (surface, path, body, headers = {}) => local.request(surface, path, { method: 'POST',
+  const post = (surface, path, body, headers = {}) => local.testRequest(surface, path, { method: 'POST',
     headers: { Origin: local.origins[surface], 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
-  const get = (path, cookie) => local.request('customer', path, { headers: cookie ? { Cookie: cookie } : {} });
+  const get = (path, cookie) => local.testRequest('customer', path, { headers: cookie ? { Cookie: cookie } : {} });
   const submit = async email => {
     const response = await post('public', '/api/waitlist', { email, plan: 'personal', requestedSeats: 3, consent: true, organization: '', website: '' }); assert.equal(response.status, 202);
-    const inbox = await local.request('admin', '/api/access-admin/requests', { headers: { Authorization: `Bearer ${local.operatorToken}` } });
+    const inbox = await local.testRequest('admin', '/api/access-admin/requests', { headers: { Authorization: `Bearer ${local.operatorToken}` } });
     return (await inbox.json()).requests.filter(row => row.email === email).at(-1).id;
   };
   const approve = async id => {
@@ -55,7 +55,7 @@ test('customer email sign-in lists only owned requests, recovers expired invitat
   assert.equal((await f.get(`/api/trials/${other}`, cookie)).status, 401);
   const installerResponse = await f.post('customer', '/api/customer/installer-link', { requestId: id }, { Cookie: cookie }); assert.equal(installerResponse.status, 200);
   const installer = await installerResponse.json(); const grant = installer.link.split('.').at(-1);
-  const fresh = await f.local.request('customer', `/api/trials/${id}`, { headers: { Authorization: `Bearer ${grant}` } }); assert.equal(fresh.status, 200);
+  const fresh = await f.local.testRequest('customer', `/api/trials/${id}`, { headers: { Authorization: `Bearer ${grant}` } }); assert.equal(fresh.status, 200);
   const installerSession = await f.post('customer', '/api/customer/invitation', { requestId: id, token: grant });
   assert.equal((await (await f.get('/api/customer/me', installerSession.headers.get('set-cookie'))).json()).scope, 'installer');
   assert.equal((await f.post('customer', '/api/customer/installer-link', { requestId: other }, { Cookie: cookie })).status, 404);
@@ -63,7 +63,7 @@ test('customer email sign-in lists only owned requests, recovers expired invitat
   assert.equal((await unseal(unchanged.trial, key, `trial:${id}`)).activatedAt, record.activatedAt);
   assert.equal((await f.complete(challenge)).status, 403);
   const resumed = await f.restart();
-  assert.equal((await resumed.request('customer', '/api/customer/me', { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await resumed.testRequest('customer', '/api/customer/me', { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await f.post('customer', '/api/customer/logout', {}, { Cookie: cookie })).status, 200);
   assert.equal((await f.get('/api/customer/me', cookie)).status, 401);
   const ledger = await resumed.database.prepare('SELECT payload FROM customer_challenges LIMIT 1').first(); assert.equal(ledger, null);
@@ -77,8 +77,8 @@ test('invitation sessions are request-scoped, rotate with invitations, and never
   const me = await (await f.get('/api/customer/me', cookie)).json(); assert.equal(me.scope, 'invitation'); assert.deepEqual(me.requests.map(v => v.id), [id]);
   assert.equal((await f.get(`/api/trials/${next}`, cookie)).status, 401);
   assert.equal((await f.get('/api/access-admin/requests', cookie)).status, 404);
-  assert.equal((await f.local.request('admin', '/api/access-admin/requests', { headers: { Cookie: cookie } })).status, 401);
-  assert.equal((await f.local.request('public', '/api/customer/me', { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await f.local.testRequest('admin', '/api/access-admin/requests', { headers: { Cookie: cookie } })).status, 401);
+  assert.equal((await f.local.testRequest('public', '/api/customer/me', { headers: { Cookie: cookie } })).status, 404);
   const rotated = await f.post('admin', `/api/access-admin/requests/${id}/rotate`, {}, { Authorization: `Bearer ${f.local.operatorToken}` }); assert.equal(rotated.status, 200);
   assert.equal((await f.get(`/api/trials/${id}`, cookie)).status, 401);
   assert.deepEqual((await (await f.get('/api/customer/me', cookie)).json()).requests, []);
@@ -94,7 +94,7 @@ test('customer verification uses generic responses, bounded guesses, expiry and 
   await f.local.database.prepare('UPDATE customer_challenges SET expires_at = 1 WHERE id = ?').bind(fresh.challengeId).run();
   assert.equal((await f.complete(fresh)).status, 403);
   const denied = await f.post('customer', '/api/customer/start', { email: 'known@example.com' }, { Origin: f.local.origins.public }); assert.equal(denied.status, 403);
-  assert.equal((await f.local.request('public', '/api/customer/start', { method: 'POST', body: '{}' })).status, 404);
+  assert.equal((await f.local.testRequest('public', '/api/customer/start', { method: 'POST', body: '{}' })).status, 404);
   const concurrent = await f.start('known@example.com');
   const responses = await Promise.all([f.complete(concurrent), f.complete(concurrent)]); assert.deepEqual(responses.map(v => v.status).sort(), [200, 403]);
   const cookie = responses.find(v => v.status === 200).headers.get('set-cookie');

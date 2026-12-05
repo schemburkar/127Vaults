@@ -1,3 +1,4 @@
+import {requireAdminPqc} from './admin-auth.mjs';
 import { clientGrant, clientArtifact, personalTrialAccess } from './client-downloads.mjs';
 import { handleLicenseValidation, signedValidation } from './license-validation.mjs';
 import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
@@ -240,6 +241,10 @@ async function dispatch(request, env, now, schedule) {
   if (admin && !operatorAuthorized) {
     if (!await store.allow('admin-auth', ip, 20, 3600000)) fail(429, 'rate_limited');
     fail(401, 'access_required');
+  }
+  if(admin&&!['/api/access-admin/session','/api/access-admin/logout'].includes(path)){
+    const protection=await requireAdminPqc(request,env,store,at,{json});
+    if(protection instanceof Response)return protection;
   }
   if (path === '/api/access-admin/customer-mail' && request.method === 'GET') return json(200, await manualCustomerMail(env, store, at));
   if (path === '/api/access-admin/email-status' && request.method === 'GET') return json(200, {

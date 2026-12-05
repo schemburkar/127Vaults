@@ -1,3 +1,7 @@
+import {readRequestBody} from '../../apps/server/src/http-boundary.mjs';
+import {pqTlsOptions} from '../../apps/server/src/transport.mjs';
+import {createServer as createHttpsServer} from 'node:https';
+import {adminSessionHeaders} from '../ops/admin-session.mjs';
 import { testWorker } from '../cloudflare/test-worker.mjs';
 import { generateIssuerMaterial, readIssuerPrivateKey } from '../ops/issuer-key.mjs';
 import {createRequire} from 'node:module';
@@ -16,10 +20,10 @@ import { validIntakeOrigin, isLoopbackHostname } from '../../apps/public-intake/
 import { encryptionKey, seal } from '../../apps/public-intake/cloudflare/crypto.mjs';
 
 export const defaultOrigins = { public: 'http://localhost:12951', admin: 'http://admin.localhost:12952', customer: 'http://manage.localhost:12953' };
-export function validateOrigins(origins) {
+export function validateOrigins(origins,{https=false}={}) {
   if (Object.keys(origins).sort().join(',') !== 'admin,customer,public'
     || Object.values(origins).some(origin => !validIntakeOrigin(origin, true)
-      || new URL(origin).protocol !== 'http:' || !isLoopbackHostname(new URL(origin).hostname))
+      || new URL(origin).protocol !== (https?'https:':'http:') || !isLoopbackHostname(new URL(origin).hostname))
     || new Set(Object.values(origins)).size !== 3
     || new Set(Object.values(origins).map(origin => new URL(origin).port)).size !== 3
     || new Set(Object.values(origins).map(origin => new URL(origin).hostname)).size !== 3) throw Error('Use three distinct loopback origins and three separate hostnames.');
@@ -63,8 +67,8 @@ async function localAssetService(site) {
     return new Response(request.method === 'HEAD' ? null : files.get(file), { headers: { ...headers, 'Content-Type': types[file.split('.').at(-1)] ?? 'application/octet-stream' } });
   };
 }
-export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false, allowClassicalIssuer = false } = {}) {
-  origins = validateOrigins(origins); directory = validatePreviewDirectory(directory);
+export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false, allowClassicalIssuer = false, tls, portalBindings = {}, outboundService, proxyHeaders = {}, onProxyError } = {}) {
+  origins = validateOrigins(origins,{https:Boolean(tls)}); directory = validatePreviewDirectory(directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   directory = validatePreviewDirectory(await realpath(directory));
   await protectedDirectory(directory);
@@ -96,7 +100,7 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
         objectKey: 'releases/local/server.tar', etag: createHash('md5').update(archive).digest('hex'), sha256, sizeBytes: Buffer.byteLength(archive) }] };
     const catalogueSource = JSON.stringify(catalogue);
     const base = { modules: true,
-      compatibilityDate: '2026-07-01', compatibilityFlags:['webcrypto_modern_algorithms'], outboundService: () => new Response('External services are disabled in local preview.', { status: 503 }) };
+      compatibilityDate: '2026-07-01', compatibilityFlags:['webcrypto_modern_algorithms'], outboundService: outboundService || (() => new Response('External services are disabled in local preview.', { status: 503 })) };
     const assetServices = {};
     for (const surface of ['public', 'admin', 'customer']) assetServices[surface] = await localAssetService(sites[surface]);
     const control = { LOCAL_SITE_PREVIEW: '1', INTAKE_KEY: intakeKey, OPERATOR_TOKEN: operatorToken,
@@ -125,7 +129,7 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
           serviceBindings: { ALERTS: { name: 'admin', entrypoint: 'AccessRequestAlerts' } } },
         ...await Promise.all(['admin', 'customer'].map(async surface => ({ ...base, name: surface, routes: [`${new URL(origins[surface]).hostname}/*`],
           script: await testWorker(join(repository, `apps/public-intake/cloudflare/${surface === 'admin' ? 'admin-worker' : 'worker'}.mjs`)),
-          bindings: { ...Object.fromEntries(Object.entries(control).filter(([key]) => surface === 'admin' || key !== 'OPERATOR_TOKEN')), SITE_SURFACE: surface, PUBLIC_INTAKE_ORIGIN: origins[surface] },
+          bindings: { ...Object.fromEntries(Object.entries(control).filter(([key]) => surface === 'admin' || key !== 'OPERATOR_TOKEN')), SITE_SURFACE: surface, PUBLIC_INTAKE_ORIGIN: origins[surface],...portalBindings[surface] },
           d1Databases: db, r2Buckets: r2, serviceBindings: { ASSETS: assetServices[surface], ...(surface === 'customer' ? { CUSTOMER_MAIL: mailService } : {}) } }))),
       ] }));
     const database = await mf.getD1Database('DB', 'admin');
@@ -142,27 +146,42 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
     const workers = {};
     for (const surface of ['public', 'admin', 'customer']) workers[surface] = await mf.getWorker(surface);
     const request = (surface, path, init) => workers[surface].fetch(new URL(path, origins[surface]), init);
+    let operatorHeaders;
+    const operatorFetch=async(path,init)=>{operatorHeaders??=adminSessionHeaders({origin:origins.admin,secretsDirectory:directory},operatorToken,{fetchImpl:(url,options)=>request('admin',new URL(url).pathname,options)});return request('admin',path,{...init,headers:{...Object.fromEntries(new Headers(init.headers)),...await operatorHeaders}});};
+    const testRequest=(surface,path,init={})=>{
+      const bearer=new Headers(init.headers).get('authorization');
+      return surface==='admin'&&path.startsWith('/api/access-admin/')&&!['/api/access-admin/session','/api/access-admin/logout'].includes(path)&&bearer==='Bearer '+operatorToken?operatorFetch(path,init):request(surface,path,init);
+    };
     async function listen() {
       for (const surface of ['public', 'admin', 'customer']) {
         const expected = new URL(origins[surface]);
-        if (expected.protocol !== 'http:') throw Error('The local listener requires loopback HTTP.');
-        const server = createServer(async (req, res) => {
+        if (expected.protocol !== (tls?'https:':'http:')) throw Error('The local listener requires its configured loopback protocol.');
+        const server = (tls?handler=>createHttpsServer({...tls,...pqTlsOptions()},handler):createServer)(async (req, res) => {
           try {
             if (req.headers.host !== expected.host) { res.writeHead(403); res.end(); return; }
             if (!req.url?.startsWith('/') || req.url.startsWith('//')) { res.writeHead(400); res.end(); return; }
             const headers = new Headers(req.headers);
+            for(const[k,v]of Object.entries(proxyHeaders[surface]||{}))headers.set(k,v);
             headers.delete('host'); headers.set('cf-connecting-ip', req.socket.remoteAddress ?? '127.0.0.1');
-            const response = await workers[surface].fetch(new URL(req.url, expected).href, { method: req.method, headers: Object.fromEntries(headers),
-              ...(['GET', 'HEAD'].includes(req.method) ? {} : { body: Readable.toWeb(req), duplex: 'half' }) });
+            const input={method:req.method,headers:Object.fromEntries(headers),...(['GET','HEAD'].includes(req.method)?{}:{body:await readRequestBody(req,32768)})};
+            let response;
+            for(let attempt=0;;attempt++){
+              try{response=await workers[surface].fetch(new URL(req.url,expected).href,input);break;}
+              catch(error){
+                // workerd can retire its local HTTP connection after an early
+                // authorization denial. Retry reads only; never replay a write.
+                if(attempt>=2||!['GET','HEAD'].includes(req.method)||!['ECONNRESET','UND_ERR_SOCKET'].includes(error.cause?.code))throw error;
+              }
+            }
             res.writeHead(response.status, Object.fromEntries(response.headers));
             if (response.body && req.method !== 'HEAD') await pipeline(Readable.fromWeb(response.body), res); else res.end();
-          } catch { if (!res.headersSent) res.writeHead(503); res.end(); }
+          } catch(error) { onProxyError?.(error);if (!res.headersSent) res.writeHead(503); res.end(); }
         });
         servers.push(server);
         await new Promise((done, reject) => { server.once('error', reject); server.listen(Number(expected.port), '127.0.0.1', done); });
       }
     }
-    return { origins, directory, request, listen, close, operatorToken, database, sites };
+    return { origins, directory, request, testRequest, listen, close, operatorToken, database, sites };
   } catch (error) { await close(); throw error; }
 }
 

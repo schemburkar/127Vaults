@@ -11,12 +11,13 @@ let busy = false, selectedSlug = null, grid;
 const drawer=createDrawer();drawer.dialog.addEventListener('drawer-dismiss',clearLink);
 pageActions()?.append(actionButton('Create tenant',button=>{selectedSlug=null;clearLink();drawer.actions.replaceChildren();drawer.footer.replaceChildren();drawer.setTitle('Create Cloud tenant','Tenant address, capacity and verified control owner.','CLOUD TENANTS');create.hidden=false;drawer.body.replaceChildren(create);drawer.open(button);},true));
 get('cloud-refresh').hidden=true;
+pageActions()?.append(actionButton('Replace Cloud recovery code',()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('admin',{base:'/cloud-tenants/api/pqc'});})),actionButton('Revoke Cloud browser',()=>run(async()=>{if(!confirm('Revoke this Cloud administration device? You will need its recovery code to continue.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('admin',{base:'/cloud-tenants/api/pqc'});location.reload();})));
 
 
-pageActions()?.append(actionButton('Replace recovery code',()=>run(async()=>{const{ensureSitePqc,renewSiteRecovery}=await import('./site-pqc-client.mjs');await ensureSitePqc('admin');await renewSiteRecovery('admin');})));
+
 
 async function command(action, input = {}) {
-  const {ensureSitePqc}=await import('./site-pqc-client.mjs');await ensureSitePqc('admin');
+  const {ensureSitePqc}=await import('./site-pqc-client.mjs');await ensureSitePqc('admin',{base:'/cloud-tenants/api/pqc'});
   const response = await fetch(`/cloud-tenants/api/${action}`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)

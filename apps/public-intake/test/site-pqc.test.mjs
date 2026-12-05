@@ -148,3 +148,21 @@ test('another primary session or browser cannot consume a victim challenge befor
  assert.equal((await f.complete(device,binding,{cookie})).status,403);
  f.primary=original;assert.equal((await f.complete(device,binding,{cookie})).status,200);
 });
+
+for(const realm of ['manage','admin'])test(`${realm}: explicit revocation needs a fresh proof, expires, and cannot be bypassed by primary sign-in`,async t=>{
+ const f=await fixture(t,realm),device=makeKey();
+ const enrolled=await f.complete(device,await f.start(device));assert.equal(enrolled.status,200);
+ const expiry=await f.start(device,'revoke');
+ await f.db.prepare('UPDATE site_pqc_challenges SET expires_at = ? WHERE id = ?').bind(f.now,expiry.challengeId).run();
+ assert.equal((await f.complete(device,expiry)).status,403);
+ assert.equal((await f.call('/status')).value.authenticated,true);
+ const revoke=await f.start(device,'revoke'),done=await f.complete(device,revoke);
+ assert.equal(done.status,200);assert.equal(done.value.revoked,true);
+ assert.equal((await f.call('/status')).value.authenticated,false);
+ assert.equal((await f.complete(device,revoke)).status,403);
+ const primary={...f.principal};delete primary.pqcId;f.primary=primary;
+ const replacement=makeKey();assert.equal((await f.call('/start',{mode:'enroll',keyId:replacement.keyId,publicKey:replacement.publicKey})).status,403);
+ const recovered=await f.complete(replacement,await f.start(replacement,'recover',{recoveryCode:enrolled.value.recoveryCode}));
+ assert.equal(recovered.status,200);assert.equal((await f.call('/status')).value.authenticated,true);
+ assert.equal((await f.call('/start',{mode:'recover',keyId:device.keyId,publicKey:device.publicKey,recoveryCode:enrolled.value.recoveryCode})).status,403);
+});

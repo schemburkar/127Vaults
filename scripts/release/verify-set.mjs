@@ -1,3 +1,4 @@
+import {adminSessionHeaders} from '../ops/admin-session.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -38,7 +39,7 @@ export async function verifyEmbeddedAgreements(directories, settings, run = exec
 
 export async function verifyLiveDelivery(config, catalogue, token, { fetchImpl = fetch, partSize = 4 * 1024 * 1024 } = {}) {
   const automation = config.sites ? await (await import('../cloudflare/access.mjs')).accessHeaders(config) : {};
-  const auth = { ...automation, Authorization: `Bearer ${token}` };
+  const auth = await adminSessionHeaders(config,token,{fetchImpl,headers:automation});
   const unauthenticatedDenialStatuses = new Set();
   const request = async (path, options = {}, read = response => response, authenticated = true) => {
     for (let attempt = 0; ; attempt++) {

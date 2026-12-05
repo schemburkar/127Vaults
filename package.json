@@ -65,7 +65,8 @@
     "sites:local": "node scripts/build-fixture.mjs && node scripts/sites/local.mjs",
     "test:sites": "node scripts/sites/check.mjs",
     "sites:mail": "node scripts/sites/mail.mjs",
-    "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs"
+    "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs",
+    "test:pqc-portals": "node scripts/sites/portal-qualification.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "3.1152.0",

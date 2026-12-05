@@ -1,3 +1,4 @@
+import {ensureSitePqc,renewSiteRecovery,revokeSiteDevice} from './site-pqc-client.mjs';
 const pages = [
   ['access-admin', 'Access requests', 'Review and invite', '01'],
   ['licenses', 'Licenses', 'Installation access', '02'],
@@ -54,6 +55,13 @@ export function requireSignIn(message = 'Your session has ended. Sign in to cont
 }
 export async function adminFetch(path, options = {}) {
   const response = await fetch(path, { ...options, credentials: 'same-origin', cache: 'no-store' });
+  if(response.status===403&&path!=='/api/access-admin/session'){
+    const error=await response.clone().json().catch(()=>({}));
+    if(error.error==='pqc_device_required'){
+      await ensureSitePqc('admin');
+      return fetch(path,{...options,credentials:'same-origin',cache:'no-store'});
+    }
+  }
   if (response.status === 401) requireSignIn();
   return response;
 }
@@ -74,10 +82,15 @@ document.getElementById('admin-logout').addEventListener('click', async () => {
     location.reload();
   } catch (error) { requireSignIn(error.message); }
 });
+for(const [label,action] of [
+ ['Replace recovery code',()=>renewSiteRecovery('admin')],
+ ['Revoke this browser',async()=>{if(!confirm('Revoke this browser? You will need your recovery code to register again.'))return;await revokeSiteDevice('admin');location.reload();}]
+]){const button=document.createElement('button');button.className='desk-button';button.textContent=label;button.type='button';button.onclick=()=>action().catch(error=>requireSignIn(error.message));top.querySelector('.topbar-tools').append(button);}
 export const adminReady = (async () => {
   try {
+    await ensureSitePqc('admin');
     const response = await adminFetch('/api/access-admin/requests');
     if (!response.ok) { requireSignIn(response.status === 401 ? '' : 'The workspace could not be loaded. Try signing in again.'); return false; }
     content.hidden = false; document.getElementById('admin-logout').hidden = false; return true;
-  } catch { requireSignIn('The workspace is unavailable. Try again.'); return false; }
+  } catch(error) { requireSignIn(error?.status===401?'':error.message||'The workspace is unavailable. Try again.'); return false; }
 })();

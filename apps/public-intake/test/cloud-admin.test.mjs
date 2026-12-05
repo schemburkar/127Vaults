@@ -1,3 +1,4 @@
+import {receivePrivileged} from '../../server/src/privileged-channel.mjs';
 import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
 import {LocalD1} from './fixtures/local-d1.mjs';
 import {readFile} from 'node:fs/promises';
@@ -22,6 +23,9 @@ const env = { DB:db,INTAKE_KEY:randomBytes(32).toString('hex'),OPERATOR_TOKEN:ra
 const store=new TrialStore(db,null,null,()=>Date.now(),await limiterKey(env.INTAKE_KEY));
 const operator=(await createOperatorSession(env.OPERATOR_TOKEN,Date.now(),store.operatorSessions())).split(';')[0];
 const sessionKey=await encryptionKey(env.INTAKE_KEY,'admin-site-pqc-session');
+const workspaceId=randomBytes(32).toString('hex'),workspaceAccount=await sitePqcAccount(store,'admin',env.ADMIN_ORIGIN,'operator');
+await db.prepare('INSERT INTO site_pqc_keys (id,account,payload,created_at) VALUES (?,?,?,?)').bind(workspaceId,workspaceAccount,'dedicated-authenticated-cookie-fixture',Date.now()).run();
+const workspaceCookie='__Host-127v-admin-pqc='+encodeURIComponent(await seal({subject:'operator',pqcId:workspaceId,session:await hash(operator.split('=').slice(1).join('=')),expiresAt:Date.now()+60000},sessionKey,'admin-workspace-pqc-session:'+env.ADMIN_ORIGIN));
 const pqcId=randomBytes(32).toString('hex'),account=await sitePqcAccount(store,'admin',env.ADMIN_ORIGIN,'named-operator');
 await db.prepare('INSERT INTO site_pqc_keys (id,account,payload,created_at) VALUES (?,?,?,?)').bind(pqcId,account,'fixture-public-pin',Date.now()).run();
 const pqCookie='__Host-127v-cloud-pqc='+encodeURIComponent(await seal({subject:'named-operator',pqcId,session:await hash(operator.split('=').slice(1).join('=')),expiresAt:Date.now()+60000},sessionKey,'admin-pqc-session:'+env.ADMIN_ORIGIN));
@@ -37,7 +41,7 @@ function assertion(claims = {}) {
 function request(token, origin = env.ADMIN_ORIGIN) {
   return new Request(`${env.ADMIN_ORIGIN}/cloud-tenants/api/list`, {
     method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Origin: origin,
-      Cookie:operator+'; '+pqCookie, Authorization: 'Bearer legacy-operator-key', 'X-127V-Operator': 'spoofed',
+      Cookie:operator+'; '+workspaceCookie+'; '+pqCookie, Authorization: 'Bearer legacy-operator-key', 'X-127V-Operator': 'spoofed',
       ...(token ? { 'Cf-Access-Jwt-Assertion': token } : {}) }
   });
 }
@@ -47,12 +51,13 @@ test('Cloud admin uses the signed named identity and keeps its service credentia
     if (url.endsWith('/certs')) return Response.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'test' }] });
     assert.equal(url, `${env.CLOUD_MANAGEMENT_ORIGIN}/internal/cloud/v1/list`);
     assert.equal(options.redirect, 'manual');
-    assert.equal(options.headers['X-127V-Operator'], 'named-operator');
-    assert.equal(options.headers.Authorization, `Bearer ${env.CLOUD_MANAGEMENT_TOKEN}`);
+    assert.equal(options.headers['X-127V-Operator'], undefined);
+    assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.headers['CF-Access-Client-Id'], env.CLOUD_MANAGEMENT_ACCESS_ID);
     assert.equal(options.headers.Origin, undefined);
-    assert.equal(await new Response(options.body).text(), '{}');
-    return Response.json([]);
+    const channel=await receivePrivileged({source:options.body,secret:env.CLOUD_MANAGEMENT_TOKEN,service:'management',path:'/internal/cloud/v1/list',reserve:async()=>true});
+    assert.equal(channel.actor,'named-operator');assert.deepEqual(channel.value,{});
+    return channel.respond(200,[]);
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -99,8 +104,8 @@ test('actual Cloud Admin PQ endpoints issue an operator-session-bound credential
  const publicKeyObject=publicKey;
  const token=assertion({sub:'fresh-fixture-operator'}),device=generateKeyPairSync('ml-dsa-65');
  const devicePublicKey=pqcPublicKey(device.privateKey).toString('base64url'),keyId=randomBytes(32).toString('base64url');
- let cookie=operator;const calls=[];
- const fetchImpl=async(url)=>{if(url.endsWith('/certs'))return Response.json({keys:[{...publicKeyFixture(),kid:'test'}]});calls.push(url);return Response.json([])};
+ let cookie=operator+'; '+workspaceCookie;const calls=[];
+ const fetchImpl=async(url,options)=>{if(url.endsWith('/certs'))return Response.json({keys:[{...publicKeyFixture(),kid:'test'}]});calls.push(url);const channel=await receivePrivileged({source:options.body,secret:env.CLOUD_MANAGEMENT_TOKEN,service:'management',path:'/internal/cloud/v1/list',reserve:async()=>true});return channel.respond(200,[])};
  function publicKeyFixture(){return publicKeyObject.export({format:'jwk'});}
  const invoke=(path,input)=>handleCloudAdmin(new Request(env.ADMIN_ORIGIN+'/cloud-tenants/api/'+path,{method:input===undefined?'GET':'POST',headers:{Origin:env.ADMIN_ORIGIN,'Content-Type':'application/json',Cookie:cookie,'Cf-Access-Jwt-Assertion':token},...(input===undefined?{}:{body:JSON.stringify(input)})}),env,fetchImpl);
  const status=await invoke('pqc/status');assert.equal((await status.json()).authenticated,false);
@@ -109,6 +114,6 @@ test('actual Cloud Admin PQ endpoints issue an operator-session-bound credential
  cookie+='; '+start.headers.get('set-cookie').split(';')[0];
  const message=Buffer.from(JSON.stringify(binding,Object.keys(binding).sort()));
  const complete=await invoke('pqc/complete',{challengeId:binding.challengeId,signature:signPqcSignature(device.privateKey,8,message).toString('base64url')});
- assert.equal(complete.status,200,await complete.clone().text());cookie=operator+'; '+complete.headers.get('set-cookie').split(';')[0];
+ assert.equal(complete.status,200,await complete.clone().text());cookie=operator+'; '+workspaceCookie+'; '+complete.headers.get('set-cookie').split(';')[0];
  assert.equal((await invoke('list',{})).status,200);assert.equal(calls.length,1);
 });

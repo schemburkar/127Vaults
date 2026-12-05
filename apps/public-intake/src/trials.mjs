@@ -106,7 +106,8 @@ export async function loadTrialArtifacts(catalogueFile) {
 }
 
 export function createTrialHandler({ origin, key, dataFile, dataDir, operatorToken,
-  issuerPrivateKey, issuerKeyId, catalogue, mailer = null, now = () => new Date(), allowLoopbackHttp = false, minimumInstallerVersion = '0.1.0' }) {
+  issuerPrivateKey, issuerKeyId, catalogue, mailer = null, now = () => new Date(), allowLoopbackHttp = false, minimumInstallerVersion = '0.1.0', allowClassicalAdmin = false }) {
+  if (typeof allowClassicalAdmin!=='boolean')throw Error('Invalid classical Admin compatibility policy');
   if (!validIntakeOrigin(origin, allowLoopbackHttp) || key?.length !== 32
     || !dataFile || !dataDir || !/^[A-Za-z0-9_-]{43,128}$/.test(operatorToken ?? '')
     || !/^[A-Za-z0-9_-]{1,40}$/.test(issuerKeyId ?? '')) throw Error('Invalid trial configuration.');
@@ -142,6 +143,7 @@ export function createTrialHandler({ origin, key, dataFile, dataDir, operatorTok
       const path = new URL(req.url, origin).pathname;
       if (!path.startsWith('/api/access-admin/') && !path.startsWith('/api/trials/')) return json(res, 404, { error: 'not_found' });
       const admin = path.startsWith('/api/access-admin/');
+      if(admin&&!allowClassicalAdmin)return json(res,403,{error:'pqc_admin_runtime_required'});
       const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(req.headers.authorization ?? '')?.[1];
       if (admin && !equal(bearer, operatorToken) && !await validOperatorSession(req.headers.cookie, operatorToken, Date.now(), operatorSessions)) {
         if (!await allow('admin-auth', req.socket.remoteAddress ?? 'unknown', 20, 3600000)) return json(res, 429, { error: 'rate_limited' });

@@ -1,3 +1,4 @@
+import {adminVerificationFixture} from '../../apps/public-intake/test/fixtures/admin-verification.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createPublicKey, createHash, randomBytes } from 'node:crypto';
@@ -248,14 +249,16 @@ test('full deployment orchestration orders provisioning, migrations, verified up
     steps.push('upload-verified'); assert.equal(options.bucket, config.bucketName);
     return { catalogue, catalogueKey: 'releases/test/catalogue.json', catalogueSha256: 'c'.repeat(64) };
   };
-  const fetchImpl = async (url, options) => {
+  const serve = async (url, options) => {
     steps.push('verify'); const path = new URL(url).pathname;
     if (path === '/api/waitlist') return Response.json({ open: true }, { headers: { 'Cache-Control': 'no-store' } });
-    if (path === '/api/access-admin/requests') return Response.json({}, { status: options.headers.Authorization ? 200 : 401 });
+    if (path === '/api/access-admin/requests') return Response.json({}, { status: options.headers.Cookie ? 200 : 401 });
     if (path === '/api/access-admin/readiness') return Response.json({ ready: true, sourceRevision: catalogue.sourceRevision, artifacts: catalogue.artifacts.length });
     return new Response('', { status: ['/', '/trial', '/access-admin'].includes(path) ? 200 : 404,
       headers: { 'Cache-Control': 'no-store' } });
   };
+  const token=(await readFile(join(config.secretsDirectory,'operator-token'),'utf8')).trim();
+  const fetchImpl=await adminVerificationFixture(t,config.origin,token,serve);
   await execute('all', config, { run, upload, fetchImpl, createClient: () => ({ destroy() { steps.push('close-client'); } }) });
   assert.deepEqual(steps.slice(0, 5), ['provision', 'migrate', 'upload-verified', 'close-client', 'deploy']);
   assert.ok(steps.indexOf('verify') > steps.indexOf('deploy'));

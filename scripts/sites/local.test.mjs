@@ -1,3 +1,4 @@
+import {adminDeviceDriver} from './fixtures/admin-device.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
@@ -13,13 +14,13 @@ test('purchase preview links to local signup and keeps checkout disabled', async
   const directory = await mkdtemp(join(tmpdir(), '127v-signup-preview-'));
   const local = await createLocalSites({ directory, purchasePreview: true });
   t.after(async () => { await local.close(); await rm(directory, { recursive: true, force: true }); });
-  const pricing = await (await local.request('public', '/pricing')).text();
+  const pricing = await (await local.testRequest('public', '/pricing')).text();
   assert.ok(pricing.includes(`${local.origins.customer}/portal?subscribe=personal`));
-  const portal = await (await local.request('customer', '/portal?subscribe=personal')).text();
+  const portal = await (await local.testRequest('customer', '/portal?subscribe=personal')).text();
   assert.ok(portal.indexOf('id="portal-signup"') < portal.indexOf('id="portal-existing-title"'));
   assert.ok(portal.indexOf('id="portal-existing-title"') < portal.indexOf('id="portal-login"'));
   assert.match(portal, /Sign up with email/);
-  const checkout = await local.request('customer', '/api/billing/personal-order', {
+  const checkout = await local.testRequest('customer', '/api/billing/personal-order', {
     method: 'POST', headers: { Origin: local.origins.customer, 'Content-Type': 'application/json' }, body: JSON.stringify({ acceptTerms: true }),
   });
   assert.equal(checkout.status, 404);
@@ -66,7 +67,7 @@ test('separate site builds contain only their own executable pages and modules',
     for (const file of siteAssets[surface]) assert.ok(files.includes(file));
     for (const file of files.filter(v => /\.(?:html|mjs)$/.test(v))) {
       const source = await readFile(join(built.directory, file), 'utf8');
-      if (surface !== 'admin') assert.ok(!source.includes('/api/access-admin/'), `${surface}/${file} includes operator code`);
+      if (surface !== 'admin') assert.ok(file==='site-pqc-client.mjs'||!source.includes('/api/access-admin/'), `${surface}/${file} includes operator code`);
       if (surface !== 'public' && file.endsWith('.html')) for (const [, href] of source.matchAll(/href="([^"]+)"/g)) {
         if (href.startsWith('#') || /^https?:/.test(href)) continue;
         const path = href.split(/[?#]/)[0].replace(/^\//, '');
@@ -128,16 +129,18 @@ test('local HTTP listeners bind only loopback and enforce their own Host, pages 
   const input = { email: 'http@example.com', plan: 'personal', requestedSeats: 2, consent: true, organization: '', website: '' };
   const submitted = await request('public', '/api/waitlist', { method: 'POST', headers: { Origin: origins.public, 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
   assert.equal(submitted.status, 202, submitted.body);
-  const inbox = await request('admin', '/api/access-admin/requests', { headers: { Authorization: `Bearer ${local.operatorToken}` } });
+  assert.equal((await request('admin','/api/access-admin/requests',{headers:{Authorization:`Bearer ${local.operatorToken}`}})).status,401);
+  const driver=adminDeviceDriver({origin:origins.admin,operatorToken:local.operatorToken,request:(path,init)=>local.request('admin',path,init)});await driver.authenticate();
+  const inbox = await request('admin', '/api/access-admin/requests', { headers: { Cookie:driver.cookie } });
   assert.equal(inbox.status, 200); assert.equal(JSON.parse(inbox.body).requests[0].email, input.email);
 });
 test('local public request reaches the private admin; public and customer routes reject all operator capabilities', async t => {
   const dir = await mkdtemp(join(tmpdir(), '127v-local-sites-')); let resumed;
   const local = await createLocalSites({ directory: dir });
   t.after(async () => { await resumed?.close(); await local.close(); await rm(dir, { recursive: true, force: true }); });
-  const post = (surface, path, value, token, origin = local.origins[surface]) => local.request(surface, path, { method: 'POST',
+  const post = (surface, path, value, token, origin = local.origins[surface]) => local.testRequest(surface, path, { method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(value) });
-  const get = (surface, path, token, cookie) => local.request(surface, path, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(cookie ? { Cookie: cookie } : {}) } });
+  const get = (surface, path, token, cookie) => local.testRequest(surface, path, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(cookie ? { Cookie: cookie } : {}) } });
   for (const path of ['/', '/get-started', '/access.mjs']) assert.equal((await get('public', path)).status, 200, path);
   for (const path of ['/access-admin', '/access-admin.html', '/access-admin.mjs', '/billing-admin.mjs', '/releases', '/trial', '/billing', '/api/access-admin/session', '/api/access-admin/requests', '/api/access-admin/billing/plans']) {
     assert.equal((await get('public', path, local.operatorToken)).status, 404, path);
@@ -158,7 +161,8 @@ test('local public request reaches the private admin; public and customer routes
   const submitted = await post('public', '/api/waitlist', submission); assert.equal(submitted.status, 202, await submitted.clone().text());
   const login = await post('admin', '/api/access-admin/session', {}, local.operatorToken);
   assert.equal(login.status, 200, await login.clone().text()); const cookie = login.headers.get('set-cookie'); assert.ok(cookie.includes('HttpOnly')); assert.ok(!cookie.includes('Domain='));
-  const inbox = await get('admin', '/api/access-admin/requests', null, cookie); assert.equal(inbox.status, 200, await inbox.clone().text());
+  assert.equal((await get('admin','/api/access-admin/requests',null,cookie)).status,403);
+  const inbox = await get('admin', '/api/access-admin/requests', local.operatorToken); assert.equal(inbox.status, 200, await inbox.clone().text());
   const requests = (await inbox.json()).requests; assert.equal(requests.length, 1); assert.equal(requests[0].email, submission.email);
   assert.equal((await post('admin', '/api/access-admin/session', {}, local.operatorToken, local.origins.public)).status, 403);
   assert.equal((await get('public', '/api/access-admin/requests', null, cookie)).status, 404);
@@ -174,11 +178,11 @@ test('local public request reaches the private admin; public and customer routes
   const source = await (await get('customer', `${base}/license`, token)).text();
   const keys = JSON.parse(await (await get('customer', `${base}/public-keys`, token)).text());
   assert.equal(verifyLicenseFile(source, keys, installationId).maxActiveUsers, 3);
-  const packages = await get('admin', '/api/access-admin/releases', null, cookie); assert.equal(packages.status, 200);
-  const download = await get('admin', '/api/access-admin/releases/artifacts/server', null, cookie); assert.equal(download.status, 200);
+  const packages = await get('admin', '/api/access-admin/releases', local.operatorToken); assert.equal(packages.status, 200);
+  const download = await get('admin', '/api/access-admin/releases/artifacts/server', local.operatorToken); assert.equal(download.status, 200);
   assert.ok((await download.text()).includes('not an installable server package'));
   await local.close();
   resumed = await createLocalSites({ directory: dir });
-  const restored = await resumed.request('admin', '/api/access-admin/requests', { headers: { Authorization: `Bearer ${local.operatorToken}` } });
+  const restored = await resumed.testRequest('admin', '/api/access-admin/requests', { headers: { Authorization: `Bearer ${local.operatorToken}` } });
   assert.equal(restored.status, 200); assert.equal((await restored.json()).requests[0].installationId, installationId);
 });

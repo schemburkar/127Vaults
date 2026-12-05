@@ -1,9 +1,10 @@
+import {adminVerificationFixture} from '../../apps/public-intake/test/fixtures/admin-verification.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, access, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { buildSet, publishSet, nextPatch, coordinatedVersions, retainPreviousMajors } from './set.mjs';
 import { verifyRelease } from './verify-release.mjs';
 import { verifyEmbeddedAgreements, verifyLiveDelivery } from './verify-set.mjs';
@@ -217,26 +218,29 @@ test('release catalogues preserve older-major download routes across updates', (
   assert.throws(() => retainPreviousMajors(major(2), old, {}), /Previous major/);
 });
 
-test('live verification hashes all download ranges and refuses public access or altered bytes', async () => {
+test('live verification hashes all download ranges and refuses public access or altered bytes', async t => {
+  const root=await mkdtemp(join(tmpdir(),'127v-live-operator-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const config={origin:'https://vaults.example.com',secretsDirectory:root},privateToken='private-token'+randomBytes(32).toString('base64url');
   const bytes = Buffer.from('complete-server-download'), asset = { id: 'server', sha256: sha(bytes), sizeBytes: bytes.length, supporting: false };
   const catalogue = { sourceRevision: revision, artifacts: [asset] }; let corrupt = false, publicAccess = false, rateLimited = false;
-  const fetchImpl = async (url, options = {}) => {
+  const serve = async (url, options = {}) => {
     assert.ok(!url.includes('private-token'));
     if (url.endsWith('/releases')) return Response.json(catalogue);
-    if (!options.headers?.Authorization) return new Response(null, { status: publicAccess ? 200 : rateLimited ? 429 : 401 });
+    if (!options.headers?.Cookie) return new Response(null, { status: publicAccess ? 200 : rateLimited ? 429 : 401 });
     if (options.method === 'HEAD') return new Response(null, { headers: { 'content-length': String(bytes.length) } });
     const [, start, end] = /bytes=(\d+)-(\d+)/.exec(options.headers.Range);
     const body = Buffer.from(bytes.subarray(Number(start), Number(end) + 1)); if (corrupt) body[0] ^= 1;
     return new Response(body, { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${bytes.length}` } });
   };
-  const verify = () => verifyLiveDelivery({ origin: 'https://vaults.example.com' }, catalogue, 'private-token', { fetchImpl, partSize: 5 });
+  const fetchImpl=await adminVerificationFixture(t,config.origin,privateToken,serve);
+  const verify = () => verifyLiveDelivery(config, catalogue, privateToken, { fetchImpl, partSize: 5 });
   assert.equal((await verify()).status, 'passed'); corrupt = true; await assert.rejects(verify(), /checksum/);
   corrupt = false; publicAccess = true; await assert.rejects(verify(), /unauthenticated/);
   publicAccess = false;
   rateLimited = true;
   assert.deepEqual((await verify()).unauthenticatedDenialStatuses, [429]);
   let transient = true;
-  assert.equal((await verifyLiveDelivery({ origin: 'https://vaults.example.com' }, catalogue, 'private-token', {
+  assert.equal((await verifyLiveDelivery(config, catalogue, privateToken, {
     partSize: 5,
     fetchImpl: async (...args) => {
       if (transient) { transient = false; throw new TypeError('fetch failed'); }
@@ -244,7 +248,7 @@ test('live verification hashes all download ranges and refuses public access or 
     },
   })).status, 'passed');
   let attempts = 0;
-  await assert.rejects(verifyLiveDelivery({ origin: 'https://vaults.example.com' }, catalogue, 'private-token', {
+  await assert.rejects(verifyLiveDelivery(config, catalogue, privateToken, {
     fetchImpl: async () => { attempts++; throw new TypeError('persistent fetch failure'); },
   }), /persistent fetch failure/);
   assert.equal(attempts, 3);

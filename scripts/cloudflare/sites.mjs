@@ -1,3 +1,4 @@
+import {adminSessionHeaders} from '../ops/admin-session.mjs';
 import { join } from 'node:path';
 import { mkdtemp, writeFile, unlink } from 'node:fs/promises';
 import { stageSite } from '../sites/assets.mjs';
@@ -137,7 +138,7 @@ export async function verifySites(config, state, catalogue, secrets, { fetchImpl
   const gate = await check(config.sites.adminOrigin, '/', config.sites.adminAccess === false ? 200 : [302, 401, 403]);
   if (gate.status === 302 && !new URL(gate.headers.get('location')).hostname.endsWith('.cloudflareaccess.com')) throw Error('Admin did not redirect to Access');
   await check(config.sites.adminOrigin, '/api/access-admin/requests', 401, automation);
-  const admin = { ...automation, Authorization: `Bearer ${secrets.OPERATOR_TOKEN}` };
+  const admin = await adminSessionHeaders(config,secrets.OPERATOR_TOKEN,{fetchImpl,headers:automation});
   const ready = await (await check(config.sites.adminOrigin, '/api/access-admin/readiness', 200, admin)).json();
   if (!ready.ready || ready.sourceRevision !== catalogue.sourceRevision || ready.artifacts !== catalogue.artifacts.length) throw Error('Separated catalogue readiness differs');
   for (const path of ['/api/customer/me', '/api/waitlist', '/portal', '/portal.mjs']) await check(config.sites.adminOrigin, path, 404, automation);

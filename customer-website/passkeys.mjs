@@ -38,7 +38,9 @@ export async function renderPasskeys(emailSession) {
     heading.textContent='Registered browser protection';help.textContent='Keep your recovery code outside this browser. Replacing it invalidates the previous code.';
     button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace recovery code';button.dataset.passkeyControl='';
     button.onclick=()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('manage');});
-    protection.append(heading,help,button);$('passkey-settings').append(protection);
+    const revoke=document.createElement('button');revoke.id='pqc-device-revoke';revoke.type='button';revoke.className='button secondary';revoke.textContent='Revoke this browser';revoke.dataset.passkeyControl='';
+    revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this browser? You will need your recovery code to register again.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('manage');location.reload();});
+    protection.append(heading,help,button,revoke);$('passkey-settings').append(protection);
   }
   $('pqc-recovery-rotate').disabled=!result.recentSignIn;
   $('passkey-recent').hidden = result.recentSignIn;

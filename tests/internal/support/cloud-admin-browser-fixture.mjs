@@ -1,10 +1,12 @@
+import {adminDeviceDriver} from '../../../scripts/sites/fixtures/admin-device.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request as httpsRequest } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Miniflare } from 'miniflare';
+import {createRequire} from 'node:module';
+const {Miniflare}=createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'))('miniflare');
 import { handleRequest } from '../../../apps/public-intake/cloudflare/worker.mjs';
 import { createCloudCustomerDirectoryHttpsServer, createCloudManagementHttpsServer } from '../../../apps/server/internal-cloud/management.mjs';
 import { containRequestErrors, readRequestBody } from '../../../apps/server/src/http-boundary.mjs';
@@ -27,7 +29,7 @@ async function upstreamFetch(server, tls, request, host) {
       try {
         const chunks = [];
         for await (const chunk of response) chunks.push(chunk);
-        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode }));
+        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode,headers:response.headers }));
       } catch (error) { reject(error); }
     });
     outgoing.once('error', reject);
@@ -37,14 +39,14 @@ async function upstreamFetch(server, tls, request, host) {
 
 const workerOptions = {
   modules: true, modulesRoot: repository, modulesRules: [{ type: 'ESModule', include: ['**/*.mjs'], fallthrough: true }],
-  compatibilityDate: '2026-07-01'
+  compatibilityDate: '2026-07-01',compatibilityFlags:['webcrypto_modern_algorithms']
 };
 function siteAssets(surface, allowed, home, file) {
   return async request => {
     const path = new URL(request.url).pathname;
     const name = path === home ? file : path.slice(1);
     if (!allowed.includes(name)) return new Response(null, { status: 404 });
-    const type = { html: 'text/html', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }[name.split('.').at(-1)];
+    const type = { html: 'text/html', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml',js:'text/javascript',wasm:'application/wasm' }[name.split('.').at(-1)];
     return new Response(await readSiteAsset(surface, name), { headers: { 'Content-Type': type ?? 'application/octet-stream' } });
   };
 }
@@ -52,7 +54,7 @@ function browserProxy(tls, mf, origin) {
   return createServer(tls, containRequestErrors(async (req, res) => {
     const response = await mf.dispatchFetch(new URL(req.url, origin), {
       method: req.method, headers: req.headers,
-      body: req.method === 'POST' ? await readRequestBody(req, 2048) : undefined
+      body: req.method === 'POST' ? await readRequestBody(req, 16384) : undefined
     });
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
@@ -95,18 +97,13 @@ export async function localCloudManage({ tls, pool }) {
     directory.listen(0, '127.0.0.1');
     await once(directory, 'listening');
     const db = await mf.getD1Database('DB'), artifacts = await mf.getR2Bucket('ARTIFACTS');
-    for (const name of ['0001_trials.sql', '0003_customer_portal.sql', '0004_manual_customer_mail.sql']) {
+    for (const name of ['0001_trials.sql','0003_customer_portal.sql','0004_manual_customer_mail.sql','0008_operator_sessions.sql','0009_site_pqc.sql']) {
       const sql = await readFile(join(repository, 'apps/public-intake/cloudflare/migrations', name), 'utf8');
       await db.batch(sql.split(';').map(statement => statement.trim()).filter(Boolean).map(statement => db.prepare(statement)));
     }
-    const manualMail = async email => {
-      const response = await handleRequest(new Request(`${adminOrigin}/api/access-admin/customer-mail`, {
-        headers: { Authorization: `Bearer ${operatorToken}` }
-      }), { ...bindings, PUBLIC_INTAKE_ORIGIN: adminOrigin, SITE_SURFACE: 'admin',
-        OPERATOR_TOKEN: operatorToken, DB: db, ARTIFACTS: artifacts });
-      assert.equal(response.status, 200);
-      return (await response.json()).messages.find(message => message.to === email);
-    };
+    const operatorEnv={...bindings,PUBLIC_INTAKE_ORIGIN:adminOrigin,SITE_SURFACE:'admin',OPERATOR_TOKEN:operatorToken,DB:db,ARTIFACTS:artifacts};
+    const operatorDriver=adminDeviceDriver({origin:adminOrigin,operatorToken,request:(path,init)=>handleRequest(new Request(adminOrigin+path,init),operatorEnv)});
+    const manualMail=async email=>{const response=await operatorDriver.fetch('/api/access-admin/customer-mail');assert.equal(response.status,200);return(await response.json()).messages.find(message=>message.to===email);};
     portal.listen(0, '127.0.0.1');
     await once(portal, 'listening');
     const start = email => mf.dispatchFetch(`${origin}/api/customer/start`, {
@@ -118,7 +115,8 @@ export async function localCloudManage({ tls, pool }) {
 
 export async function localCloudAdmin({ tls, pool, tokenKey, bridge }) {
   const serviceToken = randomBytes(32).toString('hex');
-  const env = {
+  const operatorToken=randomBytes(32).toString('base64url');
+  const env = { INTAKE_KEY:randomBytes(32).toString('hex'),OPERATOR_TOKEN:operatorToken,TRIAL_ISSUER_KEY_ID:'trial',
     ADMIN_ORIGIN: `https://${adminHost}`, CLOUD_ADMIN_ACCESS_ISSUER: 'https://local-fixture.cloudflareaccess.com',
     PUBLIC_INTAKE_ORIGIN: `https://${adminHost}`, CUSTOMER_ORIGIN: `https://${customerHost}`, SITE_SURFACE: 'admin',
     CLOUD_ADMIN_ACCESS_AUDIENCE: randomBytes(32).toString('hex'), CLOUD_ADMIN_OPERATORS: 'operator@example.com',
@@ -140,7 +138,7 @@ export async function localCloudAdmin({ tls, pool, tokenKey, bridge }) {
     return upstreamFetch(management, tls, request, managementHost);
   };
   const mf = new Miniflare({ ...workerOptions, scriptPath: join(repository, 'apps/public-intake/cloudflare/admin-worker.mjs'),
-    bindings: env, outboundService: localFetch,
+    bindings: env,d1Databases:['DB'],r2Buckets:['ARTIFACTS'], outboundService: localFetch,
     serviceBindings: { ASSETS: siteAssets('admin', adminAssets, '/cloud-tenants', 'cloud-tenants.html') } });
   const portal = browserProxy(tls, mf, env.ADMIN_ORIGIN);
   const close = async () => {
@@ -148,10 +146,12 @@ export async function localCloudAdmin({ tls, pool, tokenKey, bridge }) {
     await mf.dispose();
   };
   try {
+    const db=await mf.getD1Database('DB');
+    for(const name of ['0001_trials.sql','0008_operator_sessions.sql','0009_site_pqc.sql']){const sql=await readFile(join(repository,'apps/public-intake/cloudflare/migrations',name),'utf8');await db.batch(sql.split(';').map(v=>v.trim()).filter(Boolean).map(v=>db.prepare(v)));}
     management.listen(0, '127.0.0.1');
     await once(management, 'listening');
     portal.listen(0, '127.0.0.1');
     await once(portal, 'listening');
-    return { assertion, close, origin: env.ADMIN_ORIGIN, port: portal.address().port };
+    return { operatorToken,assertion, close, origin: env.ADMIN_ORIGIN, port: portal.address().port };
   } catch (error) { await close(); throw error; }
 }

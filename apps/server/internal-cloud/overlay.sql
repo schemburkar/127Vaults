@@ -226,3 +226,20 @@ CREATE POLICY cloud_management_credentials ON vaults.authentication_credentials 
 CREATE POLICY cloud_management_devices ON vaults.devices FOR SELECT TO vaults_cloud_management USING (true);
 CREATE POLICY cloud_management_invitations ON vaults.invitation_records FOR SELECT TO vaults_cloud_management USING (true);
 CREATE POLICY cloud_management_invitation_emails ON vaults.invitation_emails FOR SELECT TO vaults_cloud_management USING (true);
+
+-- Encrypted portal/backend requests are one-use across processes and restarts.
+CREATE TABLE cloud.portal_channel_nonces (
+ service text NOT NULL CHECK(service IN ('management','customer-directory')),
+ request_id text COLLATE "C" NOT NULL CHECK(request_id ~ '^[A-Za-z0-9_-]{43}$'),
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY(service,request_id)
+);
+CREATE INDEX portal_channel_expiry ON cloud.portal_channel_nonces(expires_at);
+GRANT SELECT,INSERT,DELETE ON cloud.portal_channel_nonces TO vaults_cloud_management;
+
+CREATE TABLE cloud.portal_channel_clock (
+ service text PRIMARY KEY CHECK(service IN ('management','customer-directory')),
+ observed_ms bigint NOT NULL CHECK(observed_ms >= 0)
+);
+INSERT INTO cloud.portal_channel_clock VALUES ('management',0),('customer-directory',0);
+GRANT SELECT,UPDATE(observed_ms) ON cloud.portal_channel_clock TO vaults_cloud_management;
