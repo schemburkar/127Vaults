@@ -120,7 +120,7 @@ It is a consistency check, not an independent security review or runtime test.
 | Sharing | Private vault keys and explicitly anchored peer operations | No complete cross-account recipient-key sharing claim |
 | Recovery | Surviving approved device plus encryption credentials; separate portal recovery | No all-devices-lost/offline-kit or admin-derived root recovery |
 | Exports | Explicit local plaintext export | Exported secrets have no PQ or other cryptographic protection |
-| Backups | Symmetric encrypted data/identity backups and encrypted replicas | Backup-key custody and operator trust; a replica is not full disaster recovery |
+| Backups | Symmetric encrypted server data/identity backups and encrypted replicas | Backup-key custody and operator trust; a replica is not full disaster recovery; D1 SQL exports retain readable metadata and have no whole-file backup envelope or qualified portal disaster-recovery claim |
 | Software updates | Source/checksum provenance and separate ML-DSA licence signatures | No end-to-end PQ executable-update signature chain; provider/OS signing trust remains |
 
 Update the inventory when a route, crypto format, recovery authority, sharing

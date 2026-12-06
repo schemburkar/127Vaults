@@ -190,6 +190,23 @@
         "deploy/upgrade.test.mjs"
       ],
       "claim": "Verified package checksums and source provenance; no fully PQ update claim."
+    },
+    {
+      "id": "portal-data-backup",
+      "area": "backups",
+      "status": "not-qualified-pq",
+      "protection": "D1 SQL exports retain application-encrypted records, but no whole-file backup envelope is added. SQL metadata, public keys and digests remain readable. Private R2 stores distribution artifacts, not private vault roots.",
+      "trust": "The operator must protect the export and separately preserve matching encryption secrets. Cloudflare export transport, provider storage and full portal restore/revocation rollback are not qualified by the local portal lifecycle test.",
+      "source": [
+        "scripts/cloudflare/deploy.mjs",
+        "scripts/cloudflare/site-backup.mjs",
+        "scripts/cloudflare/site-records.mjs"
+      ],
+      "evidence": [
+        "scripts/cloudflare/site-backup.test.mjs",
+        "docs/security/pqc-portals.md"
+      ],
+      "claim": "Application ciphertext is retained; no fully encrypted SQL archive or qualified PQ portal disaster-recovery claim."
     }
   ]
 }

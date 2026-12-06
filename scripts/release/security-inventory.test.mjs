@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkSecurityInventory} from '../security-inventory.mjs';
-test('lifecycle inventory covers every required area and source/evidence references exist',async()=>{assert.equal((await checkSecurityInventory()).paths,12);});
+test('lifecycle inventory covers every required area and source/evidence references exist',async()=>{assert.equal((await checkSecurityInventory()).paths,13);});
 test('inventory consistency rejects omitted categories, missing evidence and duplicate paths',async t=>{
  const root=await mkdtemp(join(tmpdir(),'127v-inventory-'));t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(join(root,'docs/security'),{recursive:true});
  const area=['sharing','recovery','exports','backups','software-updates'];const rows=area.map((value,i)=>({id:'path-'+String.fromCharCode(97+i),area:value,status:'excluded',protection:'Fixture',trust:'Fixture',claim:'No claim',source:['docs/security/reference.md'],evidence:['docs/security/reference.md']}));
