@@ -91,6 +91,9 @@ report SHA-256, and resolve the findings before setting status to approved.
 The gate loads both record and report from the release commit, not an untracked
 local file. Changing reviewed source invalidates the digest. A later documentation
 commit may retain approval only when those reviewed bytes have not changed.
+Tracked changes or untracked authentication helpers in the publication checkout
+also fail the gate, preventing a historical approval from covering locally
+modified code that a publication stages.
 This record is an owner-maintained attestation and relies on repository review
 and source control; it is not a new reviewer PKI or audit certification.
 
