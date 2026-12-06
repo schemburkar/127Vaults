@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "profile": "Fresh private vaults, explicit peer anchors, PQ device factors and owned portal channels",
+  "paths": [
+    {
+      "id": "private-vault-keys",
+      "area": "sharing",
+      "status": "implemented",
+      "protection": "Random 256-bit root and vault keys; Argon2id plus independent account secret; HKDF and XChaCha20-Poly1305 wrappers.",
+      "trust": "Both encryption credentials and unlocked client are trusted. No application ML-KEM exchange is claimed.",
+      "source": [
+        "crates/crypto/src/ecf1.rs"
+      ],
+      "evidence": [
+        "docs/security/pqc-vault-key-profile.md"
+      ],
+      "claim": "Symmetric vault-key protection; distinct from hybrid TLS."
+    },
+    {
+      "id": "peer-first-contact",
+      "area": "sharing",
+      "status": "implemented",
+      "protection": "Separately obtained SHA-256 fingerprint binds origin, installation, device and both public keys. ML-DSA possession and predecessor signatures verify subsequent transitions.",
+      "trust": "User compares the entire fingerprint through an independent trusted channel. A file and fingerprint from the same untrusted source are insufficient. Pins do not grant vault membership.",
+      "source": [
+        "apps/web/src/peer-trust.mjs",
+        "apps/web/src/pqc-trust.mjs",
+        "apps/cli/src/client/peer_trust.rs",
+        "crates/protocol/src/lib.rs"
+      ],
+      "evidence": [
+        "apps/web/test/peer-trust.test.mjs",
+        "apps/web/test/pqc-trust.test.mjs",
+        "crates/protocol/src/pqc_trust_tests.rs"
+      ],
+      "claim": "Explicitly anchored peer-key verification; no first-observation trust."
+    },
+    {
+      "id": "cross-account-sharing",
+      "area": "sharing",
+      "status": "excluded",
+      "protection": "Private-vault key and operation proofs do not establish a production shared-vault recipient-key distribution protocol.",
+      "trust": "Model APIs and server roles are not end-to-end recipient approval.",
+      "source": [
+        "packages/domain/src/index.mjs",
+        "apps/server/src/private-vault.mjs"
+      ],
+      "evidence": [
+        "docs/security/pqc-vault-key-profile.md"
+      ],
+      "claim": "No complete PQ cross-account sharing claim."
+    },
+    {
+      "id": "surviving-device-recovery",
+      "area": "recovery",
+      "status": "implemented",
+      "protection": "Surviving PQ device approves a bound replacement enrollment; password and independent account secret unwrap the unchanged encrypted root locally. Peer anchors must be reacquired on a clean profile.",
+      "trust": "Trusted surviving device, encryption credentials and independently verified installation.",
+      "source": [
+        "apps/cli/src/credentials.rs",
+        "apps/cli/src/client.rs",
+        "apps/server/src/device-lifecycle-service.mjs"
+      ],
+      "evidence": [
+        "docs/security/pqc-vault-key-profile.md"
+      ],
+      "claim": "Recovery with a surviving approved device and encryption credentials."
+    },
+    {
+      "id": "all-devices-lost-recovery",
+      "area": "recovery",
+      "status": "excluded",
+      "protection": "No production all-devices-lost or selected-admin/offline-kit root recovery is admitted to this profile.",
+      "trust": "An operator reset or new invitation cannot decrypt an old vault root.",
+      "source": [
+        "apps/cli/src/credentials.rs"
+      ],
+      "evidence": [
+        "docs/security/pqc-vault-key-profile.md"
+      ],
+      "claim": "No all-devices-lost recovery claim."
+    },
+    {
+      "id": "portal-recovery",
+      "area": "recovery",
+      "status": "qualified-local",
+      "protection": "Recent primary authentication, independent random 256-bit one-use recovery code and fresh ML-DSA identity; old devices are revoked.",
+      "trust": "Restores Manage/Admin authority, not a private vault root. Primary email/Access providers and delivered browser code are separate boundaries.",
+      "source": [
+        "apps/public-intake/cloudflare/site-pqc.mjs",
+        "apps/public-intake/cloudflare/admin-auth.mjs"
+      ],
+      "evidence": [
+        "docs/security/pqc-portals.md",
+        "scripts/sites/portal-qualification.mjs"
+      ],
+      "claim": "PQ device proof and recovery on the named local portal setup; no PQ email or Access provider claim."
+    },
+    {
+      "id": "plaintext-user-export",
+      "area": "exports",
+      "status": "excluded",
+      "protection": "Explicit plaintext export writes decrypted secrets to a newly selected local file.",
+      "trust": "The output has no cryptographic protection. User-selected storage, OS permissions and any subsequent encryption are outside vault encryption.",
+      "source": [
+        "apps/cli/src/migration.rs",
+        "apps/cli/src/lib.rs"
+      ],
+      "evidence": [
+        "apps/cli/src/migration.rs"
+      ],
+      "claim": "Never describe plaintext exports as PQ-protected."
+    },
+    {
+      "id": "encrypted-client-replica",
+      "area": "backups",
+      "status": "implemented",
+      "protection": "Local replica contains encrypted protocol records; root remains password/account-secret wrapped. Remembered credentials use the OS store.",
+      "trust": "Local cache and OS state are not an independent disaster-recovery package. Rollback/fork detection relies on retained authenticated continuity.",
+      "source": [
+        "apps/cli/src/replica.rs",
+        "apps/cli/src/remembered_secret.rs",
+        "apps/web/src/pwa-replica.mjs"
+      ],
+      "evidence": [
+        "apps/web/test/pwa-replica.test.mjs"
+      ],
+      "claim": "Encrypted offline replica; no all-devices-lost restore claim."
+    },
+    {
+      "id": "server-data-backup",
+      "area": "backups",
+      "status": "implemented",
+      "protection": "Backup envelope uses AES-256-GCM with a separately provisioned random 32-byte backup key, authenticated header and fresh nonce. The database still contains client ciphertext.",
+      "trust": "Backup key and operator are trusted; the archive may contain authentication/server secrets and metadata. Possession does not supply the client account secret.",
+      "source": [
+        "scripts/ops/backup-envelope.mjs",
+        "scripts/ops/cloud-backup.mjs",
+        "deploy/recovery.mjs"
+      ],
+      "evidence": [
+        "scripts/ops/backup-envelope.test.mjs",
+        "deploy/recovery.test.mjs"
+      ],
+      "claim": "Symmetric encrypted backups; no application ML-KEM wrapping claim."
+    },
+    {
+      "id": "server-identity-backup",
+      "area": "backups",
+      "status": "implemented",
+      "protection": "Installation identity and server credentials are backed up separately in an encrypted envelope; restoration creates a new directory.",
+      "trust": "Restoring an identity requires the backup key and trusted operator. It is not a signed software update and cannot unwrap client root keys.",
+      "source": [
+        "scripts/ops/identity-backup.mjs"
+      ],
+      "evidence": [
+        "scripts/ops/identity-backup.test.mjs"
+      ],
+      "claim": "Encrypted identity backup with a separate recovery key."
+    },
+    {
+      "id": "licence-signatures",
+      "area": "software-updates",
+      "status": "implemented",
+      "protection": "ML-DSA-65 licence, validation and revocation verification uses provisioned issuer pins and authenticated key transitions.",
+      "trust": "A licence authorizes use; it does not authenticate arbitrary executable bytes or replace package-source trust.",
+      "source": [
+        "scripts/ops/issuer-key.mjs",
+        "apps/server/src/license-status.mjs"
+      ],
+      "evidence": [
+        "tests/internal/licensing/pqc-issuer.mjs"
+      ],
+      "claim": "ML-DSA licence signing; not PQ software-update signing."
+    },
+    {
+      "id": "package-and-update-source",
+      "area": "software-updates",
+      "status": "not-qualified-pq",
+      "protection": "Coordinated packages bind source revision and SHA-256 checksums; release, installer and upgrade scripts verify provenance and compatibility.",
+      "trust": "Checksums require an authenticated expected value. GitHub, Cloudflare/R2, downloads, OS package signing and the operator remain source-authentication boundaries. No independent end-to-end ML-DSA executable-update trust chain is established.",
+      "source": [
+        "scripts/release/verify-release.mjs",
+        "scripts/release/verify-set.mjs",
+        "deploy/upgrade.mjs",
+        "apps/installer/src/transport.rs"
+      ],
+      "evidence": [
+        "scripts/release/set.test.mjs",
+        "deploy/upgrade.test.mjs"
+      ],
+      "claim": "Verified package checksums and source provenance; no fully PQ update claim."
+    }
+  ]
+}

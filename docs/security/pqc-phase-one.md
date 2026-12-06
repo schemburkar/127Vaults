@@ -1,5 +1,11 @@
 # Post-quantum readiness evidence (internal)
 
+Current peer-bootstrap policy and the independent authentication admission gate
+are recorded in [peer trust and review](peer-trust-and-authentication-review.md).
+The [path inventory](pqc-path-inventory.json) separates implemented paths from
+exclusions. Historical first-observation peer acceptance below is superseded;
+historical test results do not certify the new peer-anchor workflow.
+
 | Boundary | Current evidence | Acceptance gate |
 | --- | --- | --- |
 | Vault content and recovery | crates/crypto/src/ecf1.rs and private_vault.rs implement Argon2id and XChaCha20-Poly1305. ADR 0014 describes the password and per-user account secret unlocking the wrapped random root, which protects vault keys. ADR 0003 covers enrollment and recovery. scripts/ops/backup-envelope.mjs protects database backup envelopes with AES-256-GCM. | Retain symmetric encryption. Exercise old root unwrap, vault-key unwrap, recovery kit and identity/backup restore before a format change. |

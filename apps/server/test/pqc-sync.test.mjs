@@ -23,7 +23,8 @@ test('hybrid sync and checkpoints interoperate with Rust/WASM and reject key, pu
   const certificate={binding,signature:sign(null,message,ed.privateKey).toString('base64url'),pqSignature:signPqcSignature(pq.privateKey,8,message).toString('base64url')};
   const history={devicePqcCertificates:{[deviceId]:[{generation:1,publicKey:operation.pqPublicKey,certificate}]},cursor:1,hasMore:false,devicePublicKeys:{[deviceId]:publicKey},operations:[{cursor:1,operation}]};
   try{
-    await verifySyncHistory(history,{tenantId,vaultId,verifyPq});
+    await assert.rejects(verifySyncHistory(history,{tenantId,vaultId,verifyPq}),/ANCHOR_REQUIRED/);
+    await verifySyncHistory(history,{tenantId,vaultId,verifyPq,knownPqKeys:{[`${deviceId}:1`]:operation.pqPublicKey},requirePq:true});
     await assert.rejects(verifySyncHistory(history,{tenantId,vaultId,verifyPq,knownPqKeys:{[`${deviceId}:1`]:pqcPublicKey(generateKeyPairSync('ml-dsa-65').privateKey).toString('base64url')}}));
     const cp=createSignedCheckpoint({tenantId,vaultId,epoch:1,cursor:1,previousCheckpointHash:GENESIS_HASH,operationHeadHash:nextOperationHead(GENESIS_HASH,operation)},ed.privateKey,pq.privateKey);
     verifyCheckpoint(cp,{...expected,previousCheckpoint:null});

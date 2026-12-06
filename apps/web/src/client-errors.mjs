@@ -32,6 +32,8 @@ export const safeError = (e) => e.name === 'QuotaExceededError' ? 'Device storag
     SYNC_FORK: "The server sync history differs from this device’s verified copy. Your local changes are preserved.",
     INVALID_SYNC_HISTORY: "Sync signatures or the operation chain could not be verified. Your encrypted local copy and changes are preserved.",
     SYNC_DEVICE_KEY_CHANGED: "A registered device’s signing key changed unexpectedly. Sync stopped; your local changes are preserved.",
+    PQ_TRUST_ANCHOR_REQUIRED: "Verify the other device’s public anchor and independent fingerprint in Settings → Devices, then sync again. Your local changes are preserved.",
+    PQ_OPERATION_REQUIRED: "PQ mode rejected a classical operation. Sync stopped; your local changes are preserved.",
     SYNC_PAYLOAD_MISMATCH: "Downloaded vault records do not match their signed operation. Sync stopped; your local copy is preserved.",
     INVALID_SYNC_CHECKPOINT: "The server’s signed checkpoint could not be verified. Your local copy and changes are preserved.",
     SYNC_CHECKPOINT_KEY_CHANGED: "The server checkpoint signing key changed. Sync stopped; verify the server before proceeding.",

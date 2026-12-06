@@ -10,6 +10,22 @@ use sha2::{Digest, Sha256};
 
 #[derive(Debug, Subcommand)]
 pub enum DeviceCommand {
+    /// Export this device's public peer anchor; compare its fingerprint independently.
+    TrustExport {
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_os_t = crate::namespace::default_cli_directory())]
+        config_dir: PathBuf,
+    },
+    /// Trust a peer only after independently comparing its full fingerprint.
+    TrustImport {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        fingerprint: String,
+        #[arg(long, default_value_os_t = crate::namespace::default_cli_directory())]
+        config_dir: PathBuf,
+    },
     /// Request enrollment from an already trusted web, desktop, or CLI device.
     Enroll {
         #[arg(long)]
@@ -195,12 +211,70 @@ fn confirm(review: &Value) -> Result<bool, String> {
     Ok(answer.trim() == "yes")
 }
 
+fn export_peer(
+    output: &Path,
+    profile: &Path,
+    call: &mut impl FnMut(&Path, &str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    use std::io::Write as _;
+    let value = call(profile, "peer.export", json!({}))?;
+    let bytes =
+        serde_json::to_vec_pretty(&value["anchor"]).map_err(|_| "Peer export encoding failed")?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .map_err(|_| "Choose a new peer-anchor output file")?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|_| "Peer export failed")?;
+    Ok(
+        json!({"fingerprint":value["fingerprint"],"guidance":"Compare this fingerprint on the source device through an independent trusted channel before importing. The file is public; it does not grant vault access."}),
+    )
+}
+fn import_peer(
+    file: &Path,
+    expected: &str,
+    profile: &Path,
+    call: &mut impl FnMut(&Path, &str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .map_err(|_| "Peer anchor unavailable")?
+        .take(6001)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Peer anchor read failed")?;
+    if bytes.len() > 6000 {
+        return Err("Peer anchor too large".into());
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid peer anchor")?;
+    call(
+        profile,
+        "peer.import",
+        json!({"peer_anchor":value,"fingerprint":fingerprint(expected)?}),
+    )
+}
+
 fn execute(
     command: DeviceCommand,
     call: &mut impl FnMut(&Path, &str, Value) -> Result<Value, String>,
     confirm_change: &mut impl FnMut(&Value) -> Result<bool, String>,
 ) -> Result<String, String> {
     let result = match command {
+        DeviceCommand::TrustExport { output, config_dir } => {
+            export_peer(&output, &crate::effective_config_dir(&config_dir)?, call)?
+        }
+        DeviceCommand::TrustImport {
+            file,
+            fingerprint,
+            config_dir,
+        } => import_peer(
+            &file,
+            &fingerprint,
+            &crate::effective_config_dir(&config_dir)?,
+            call,
+        )?,
         DeviceCommand::Enroll {
             username,
             config_dir,

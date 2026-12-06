@@ -19,6 +19,13 @@ const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const save = (path, value) => writeFile(path, JSON.stringify(value));
 const platforms = [['extension','chromium'],['desktop','windows'],['desktop','linux'],['cli','windows'],['cli','linux'],['server','linux-amd64']];
 
+test('pending authentication review stops direct publication before secrets, uploads or deployment',async t=>{
+ const f=await fixture(t);await buildSet(f.request,f.settings,f.active,f.deps);f.calls.length=0;
+ f.deps.verifyAuthenticationReview=async()=>{throw Error('Independent authentication security review is pending');};
+ await assert.rejects(publishSet({},f.settings,f.active,f.deps),/review is pending/);
+ assert.deepEqual(f.calls,[]);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), '127vaults-release-set-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -71,6 +78,7 @@ async function fixture(t) {
     await release(join(settings.macPackages, product, '0.1.3', 'macos-x64'), product, 'macos-x64', '0.1.3');
   }
   const deps = { hostPlatform: 'win32', git: async (_repo, args) => args[0] === 'rev-parse' ? revision : '',
+    verifyAuthenticationReview:async()=>({status:'approved',sourceRevision:revision,fixture:true}),
     createPlan: async () => ({ packageVersion: '0.1.0' }), checkLocalCatalogue, verifyRelease, catalogueIdentity, experimentalMacAssets,
     protectedDirectory: directory => mkdir(directory, { recursive: true }),
     loadSecrets: async () => ({ OPERATOR_TOKEN: 'private-token' }), auditPublication: async () => calls.push('audit'),

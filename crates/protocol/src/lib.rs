@@ -220,6 +220,9 @@ pub mod signed_sync {
             )
             .map_err(|_| "invalid PQ certificate signature")?;
             if generation == 1 {
+                if !known.contains_key(&index) {
+                    return Err("PQ trust anchor required");
+                }
                 if !binding["currentPublicKey"].is_null()
                     || certificate.get("previousPqSignature").is_some()
                 {

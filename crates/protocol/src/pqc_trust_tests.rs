@@ -65,17 +65,23 @@ fn native_peer_certificates_require_both_successor_and_predecessor_proofs() {
         entries.push(json!({"generation":index+1,"publicKey":public,"certificate":certificate}));
     }
     let public = ed.verifying_key().to_bytes();
-    let known = HashMap::new();
+    assert!(verify_pqc_trust_chain(&entries, &public, tenant, device_id, &HashMap::new()).is_err());
+    let known = HashMap::from([(
+        (device_id.to_owned(), 1),
+        entries[0]["publicKey"].as_str().unwrap().to_owned(),
+    )]);
     let pins = verify_pqc_trust_chain(&entries, &public, tenant, device_id, &known).unwrap();
     assert_eq!(pins.len(), 2);
     let mut changed = entries.clone();
     changed[1]["certificate"]["previousPqSignature"] =
         entries[0]["certificate"]["pqSignature"].clone();
     assert!(verify_pqc_trust_chain(&changed, &public, tenant, device_id, &known).is_err());
-    assert!(verify_pqc_trust_chain(&entries[1..], &public, tenant, device_id, &known).is_err());
+    assert!(
+        verify_pqc_trust_chain(&entries[1..], &public, tenant, device_id, &HashMap::new()).is_err()
+    );
     changed = entries.clone();
     changed[0]["certificate"] = Value::Null;
-    assert!(verify_pqc_trust_chain(&changed, &public, tenant, device_id, &known).is_err());
+    assert!(verify_pqc_trust_chain(&changed, &public, tenant, device_id, &HashMap::new()).is_err());
     let anchor = HashMap::from([(
         (device_id.to_owned(), 1),
         entries[0]["publicKey"].as_str().unwrap().to_owned(),

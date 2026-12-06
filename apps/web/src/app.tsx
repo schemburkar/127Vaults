@@ -999,6 +999,16 @@ function Settings() {
             <Button id="reload-devices" variant="secondary">
               Refresh devices
             </Button>
+            <section className="mt-5 grid gap-3 rounded-xl border border-white/10 p-3">
+              <h3>Verify peer signing keys</h3>
+              <p className={muted}>Before syncing another device’s writes, exchange its public anchor and compare the full fingerprint through an independent trusted channel. A fingerprint from the same downloaded file is insufficient.</p>
+              <Button id="peer-export" variant="secondary">Export this device’s public anchor</Button>
+              <output id="peer-own-fingerprint" className="break-all text-sm" />
+              <Field label="Peer public anchor"><Input id="peer-file" type="file" accept="application/json,.json" /></Field>
+              <Field label="Fingerprint obtained independently from the peer"><Input id="peer-fingerprint" maxLength={64} spellCheck={false} /></Field>
+              <Button id="peer-import" variant="secondary">Verify and trust peer</Button>
+              <div id="peer-status" role="status" className={`inline-status ${inlineStatus}`} />
+            </section>
           </div>
           <div id="device-registration-page" hidden>
             <Button

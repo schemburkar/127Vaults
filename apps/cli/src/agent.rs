@@ -143,6 +143,8 @@ struct Request {
     enrollment_id: Option<String>,
     #[serde(default)]
     fingerprint: Option<String>,
+    #[serde(default)]
+    peer_anchor: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -359,6 +361,17 @@ fn dispatch(
         "replica.status" => session.replica_status(),
         "license.status" => session.license_status(),
         "device.list" => session.device_list(),
+        "peer.export" => session.peer_export(),
+        "peer.import" => session.peer_import(
+            request
+                .peer_anchor
+                .clone()
+                .ok_or("peer anchor is required")?,
+            request
+                .fingerprint
+                .as_deref()
+                .ok_or("independent fingerprint is required")?,
+        ),
         "device.inspect" => session.inspect_device_code(
             request
                 .code

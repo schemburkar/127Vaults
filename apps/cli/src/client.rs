@@ -1,5 +1,6 @@
 #![allow(clippy::missing_errors_doc, clippy::must_use_candidate)]
 mod credential_rotation;
+mod peer_trust;
 mod pqc;
 mod removal;
 pub use credential_rotation::{abort_rotation, resume_rotation, rotation_status};
@@ -31,6 +32,12 @@ use vaults_crypto::{
     opaque::{self, Binding},
 };
 
+#[derive(PartialEq, Eq)]
+enum PeerTrustState {
+    Ready,
+    Required,
+}
+
 pub struct Session {
     client: Client,
     origin: String,
@@ -60,6 +67,7 @@ pub struct Session {
     // encrypted item baseline that the editor reviewed. Verified hydration
     // replaces these in-memory hints with the actual server device heads.
     accepted_device_heads: std::collections::HashMap<String, String>,
+    peer_trust_state: PeerTrustState,
 }
 
 fn verified_cached_item_body(
@@ -314,6 +322,7 @@ pub fn unlock_offline(
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
+        peer_trust_state: PeerTrustState::Ready,
     };
     session.require_license(false)?;
     Ok(session)
@@ -755,9 +764,16 @@ fn unlock_with_rotation_device(
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
+        peer_trust_state: PeerTrustState::Ready,
     };
     session.require_license(false)?;
-    session.hydrate_replicas()?;
+    if let Err(error) = session.hydrate_replicas() {
+        // Authentication succeeded, but no unanchored peer history is admitted.
+        // Keep the agent available for the explicit trust-import ceremony.
+        if session.peer_trust_state != PeerTrustState::Required {
+            return Err(error);
+        }
+    }
     session.sync_vault_settings()?;
     save_offline_record(
         config_dir,
@@ -2305,7 +2321,16 @@ impl Session {
     }
 
     fn hydrate_replicas(&mut self) -> Result<(), String> {
-        self.hydrate_replicas_verified_vaults().map(|_| ())
+        let result = self.hydrate_replicas_verified_vaults().map(|_| ());
+        self.peer_trust_state = if result
+            .as_ref()
+            .is_err_and(|error| error == "PQ trust anchor required")
+        {
+            PeerTrustState::Required
+        } else {
+            PeerTrustState::Ready
+        };
+        result
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2423,19 +2448,11 @@ impl Session {
             let mut operation_heads = vec![operation_head.clone()];
             let mut device_heads = std::collections::HashMap::<String, String>::new();
             let mut pq_seen = std::collections::HashSet::<String>::new();
-            let mut pq_pins = std::collections::HashMap::<(String, u64), String>::new();
-            if let Some(cached) = &self.replica_store.load(&vault_id)? {
-                for row in &cached.operations {
-                    let op = &row["operation"];
-                    if let (Some(actor), Some(generation), Some(key)) = (
-                        op["deviceId"].as_str(),
-                        op["pqGeneration"].as_u64(),
-                        op["pqPublicKey"].as_str(),
-                    ) {
-                        pq_pins.insert((actor.to_owned(), generation), key.to_owned());
-                    }
-                }
-            }
+            // Cached observations are not a separately verified introduction.
+            let peer_anchors = peer_trust::load(&self.profile_dir, &self.origin, &self.tenant_id)?;
+            let mut pq_pins = peer_trust::pins(&peer_anchors);
+            let require_pq = pqc::load(&self.profile_dir, &self.device_id)?
+                .is_some_and(|record| pqc::confirmed(&record));
             if let Some(record) = pqc::load(&self.profile_dir, &self.device_id)? {
                 pq_pins.insert(
                     (self.device_id.clone(), 1),
@@ -2445,6 +2462,14 @@ impl Session {
 
             if let Some(chains) = sync["devicePqcCertificates"].as_object() {
                 for (actor, entries) in chains {
+                    peer_trust::verify_ed(
+                        &peer_anchors,
+                        actor,
+                        device_keys
+                            .get(actor)
+                            .and_then(Value::as_str)
+                            .ok_or("missing trust anchor")?,
+                    )?;
                     let key: [u8; 32] = URL_SAFE_NO_PAD
                         .decode(
                             device_keys
@@ -2473,6 +2498,9 @@ impl Session {
                     );
                 }
                 let operation = &row["operation"];
+                if require_pq && operation["protocolVersion"] != 2 {
+                    return Err("PQ operation required; local replica was preserved".into());
+                }
                 let actor = operation["deviceId"]
                     .as_str()
                     .ok_or("invalid signed operation")?;
@@ -2480,6 +2508,7 @@ impl Session {
                     .get(actor)
                     .and_then(Value::as_str)
                     .ok_or("operation verification key is missing")?;
+                peer_trust::verify_ed(&peer_anchors, actor, key)?;
                 let key: [u8; 32] = URL_SAFE_NO_PAD
                     .decode(key)
                     .map_err(|_| "operation verification key is invalid")?
@@ -3018,6 +3047,7 @@ impl Session {
             "lastVerifiedSyncAt": last_verified_sync_at,
             "online": self.is_online(),
             "offlineReason": self.offline_reason,
+            "peerTrustRequired": self.peer_trust_state == PeerTrustState::Required,
         }))
     }
     pub fn is_online(&self) -> bool {

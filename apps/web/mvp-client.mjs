@@ -15,6 +15,7 @@ import { requestBrowserEnrollment, finishBrowserEnrollment } from '/app/browser-
 import { enrollPqcDevice, pqcDeviceProof, pqcDeviceSignature } from '/app/pqc-device.mjs';
 import { VaultLifecycleClient } from '/app/vault-lifecycle.mjs';
 import { verifySyncHistory, verifyLatestPayload, verifyCheckpoints, checkpointHash, verifyQueuedOperation } from '/app/signed-sync.mjs';
+import { importPeerAnchor, peerPins, peerFingerprint, validatePeerAnchor } from '/app/peer-trust.mjs';
 const installedApp = isInstalledApp();
 const tenantPath = /^\/t\/[a-z0-9-]+\/$/.test(location.pathname) ? location.pathname : '';
 const tenantUrl = tenantPath ? `${location.origin}${tenantPath}` : '';
@@ -1039,11 +1040,12 @@ async function login() {
       replica.local = true; serverAuthenticated = false;
       lastSynced = new Date(replica.state.snapshotAt);
     }
-    if (replica?.state.snapshotAt) await verifyOfflineHistory();
+    let peerTrustRequired=false;
+    if (replica?.state.snapshotAt)try{await verifyOfflineHistory();}catch(error){if(error.message!=='PQ_TRUST_ANCHOR_REQUIRED')throw error;peerTrustRequired=true;}
     secret.fill(0); password.fill(0);
     const verificationSalt = crypto.getRandomValues(new Uint8Array(32));
     passkeyVerifier = { salt: verificationSalt, value: await passwordCheckBytes($("master").value, verificationSalt) };
-    await reload();
+    try{await reload();}catch(error){if(error.message!=='PQ_TRUST_ANCHOR_REQUIRED')throw error;peerTrustRequired=true;}
     if (installedApp || !identity.secretExpiresAt || !reusableSecret(identity) || identity.accountSecret) {
       try {
         const nextIdentity = { ...identity, secretEnvelope: await protectAccountSecret($("secret").value || identity.accountSecret, $("master").value), secretExpiresAt: installedApp ? undefined : Date.now() + 30 * 24 * 60 * 60 * 1000 };
@@ -1060,10 +1062,11 @@ async function login() {
     monitorLicenseStatus();
     arm();
     applyDefaultView = true;
-    if (vaultSettings.default_view?.kind === 'all') await selectBrowseView({ kind: 'all' });
-    else if (vaultSettings.default_view?.kind === 'collection') await selectBrowseView({ kind: 'collection', id: vaultSettings.default_view.id });
-    else if (vaultSettings.default_view?.kind === 'vault') await selectVault(vaultSettings.default_view.id);
+    if (!peerTrustRequired&&vaultSettings.default_view?.kind === 'all') await selectBrowseView({ kind: 'all' });
+    else if (!peerTrustRequired&&vaultSettings.default_view?.kind === 'collection') await selectBrowseView({ kind: 'collection', id: vaultSettings.default_view.id });
+    else if (!peerTrustRequired&&vaultSettings.default_view?.kind === 'vault') await selectVault(vaultSettings.default_view.id);
     applyDefaultView = false;
+    if(peerTrustRequired){showSettingsView('devices');if(!$("settings").open)$("settings").showModal();status('peer-status','Authentication succeeded. Verify the peer anchor and its independently obtained fingerprint before syncing vault history.');}
     if (!replica?.local) { await reloadDevices(); await reloadOwnershipRequests(); }
     if (cloudTenantId && new URLSearchParams(location.search).get('settings') === 'family') {
       if (serverAuthenticated && licenseEntitlement?.status.role === 'owner') {
@@ -1105,9 +1108,10 @@ async function operationHistory(targetVault, send = remoteCall) {
       // Version-one local queues omitted projected cursors. Full history makes
       // their positions unambiguous; never repair cursors received remotely.
       if (send === call && replica?.state.snapshotAt) operations = operations.map((row, index) => ({ ...row, cursor: row.cursor ?? index + 1 }));
-      const knownKeys = Object.assign({}, ...Object.entries(replica?.state.records || {}).filter(([path]) => path.endsWith('/operations')).map(([, history]) => history.devicePublicKeys || {}));
+      const anchors=peerPins(identity.peerAnchors||{},{origin:location.origin,tenantId:context.tenantId});
+      const knownKeys = {...anchors.ed};
       if (identity.publicKey) knownKeys[identity.deviceId] = identity.publicKey;
-      const knownPqKeys=Object.fromEntries(Object.values(replica?.state.records||{}).flatMap(history=>(history.operations||[]).filter(row=>row.operation?.pqPublicKey).map(row=>[row.operation.deviceId+':'+row.operation.pqGeneration,row.operation.pqPublicKey])));
+      const knownPqKeys={...anchors.pq};
       if(identity.pqc)knownPqKeys[identity.deviceId+':'+(identity.pqc.generation||1)]=identity.pqc.publicKey;
       const devicePqcCertificates={};let trustBytes=0;
       const actors=[...new Set(operations.filter(r=>r.operation?.protocolVersion===2).map(r=>r.operation.deviceId))];
@@ -1126,7 +1130,7 @@ async function operationHistory(targetVault, send = remoteCall) {
         devicePqcCertificates[actor]=entries;
       }
       const result = await verifySyncHistory({ cursor: page.cursor, operations, devicePublicKeys, devicePqcCertificates, hasMore: false }, {
-        tenantId: context.tenantId, vaultId: targetVault, knownKeys, knownPqKeys, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true}, ownDeviceId: identity.deviceId, ownPrivateKey: identity.privateKey,
+        tenantId: context.tenantId, vaultId: targetVault, knownKeys, knownPqKeys, requirePq:!CLASSICAL_DEVICE_AUTH_ENABLED, verifyPq:(key,purpose,message,signature)=>{core.verify_device(key,purpose,message,signature);return true}, ownDeviceId: identity.deviceId, ownPrivateKey: identity.privateKey,
       });
       if (generation !== sessionGeneration) throw Error('LOCKED');
       return result;
@@ -2941,6 +2945,24 @@ $("footer-use-server").onclick = async () => {
   catch (error) { toast("Server version unavailable", safeError(error), "error"); }
 };
 $("reload-devices").onclick = async () => { await reloadDevices(); await reloadOwnershipRequests(); };
+if($("peer-export"))$("peer-export").onclick=async()=>{
+ try{
+  if(!root||!identity?.pqc?.confirmed||!context||(identity.pqc.generation||1)!==1)throw Error('A confirmed first-generation PQ identity is required.');
+  const anchor=validatePeerAnchor({version:1,purpose:'127Vaults-peer-anchor',origin:location.origin,tenantId:context.tenantId,deviceId:identity.deviceId,publicKey:identity.publicKey,pqPublicKey:identity.pqc.publicKey,generation:1},{origin:location.origin,tenantId:context.tenantId});
+  const generation=sessionGeneration,fingerprint=await peerFingerprint(anchor);if(generation!==sessionGeneration||!root)throw Error('LOCKED');
+  const url=URL.createObjectURL(new Blob([JSON.stringify(anchor,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='127vaults-peer-'+anchor.deviceId+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $("peer-own-fingerprint").textContent=fingerprint;status('peer-status','Public anchor exported. Compare this full fingerprint on the receiving device through a trusted channel.');
+ }catch(error){status('peer-status',error.message);}
+};
+if($("peer-import"))$("peer-import").onclick=async()=>{
+ try{
+  if(!root||!context||!identity)throw Error('Unlock this device first.');const file=$("peer-file").files?.[0];if(!file||file.size>6000)throw Error('Choose a public peer anchor of at most 6 KB.');
+  const generation=sessionGeneration,source=await file.text();if(generation!==sessionGeneration||!root)throw Error('LOCKED');
+  const anchors=await importPeerAnchor(source,$("peer-fingerprint").value.trim().toLowerCase(),{origin:location.origin,tenantId:context.tenantId},identity.peerAnchors||{});
+  if(generation!==sessionGeneration||!root)throw Error('LOCKED');const next={...identity,peerAnchors:anchors};await saveIdentity(next);if(generation!==sessionGeneration)throw Error('LOCKED');identity=next;
+  $("peer-file").value='';$("peer-fingerprint").value='';status('peer-status','Peer anchor verified and saved. Sync again to verify its signed history.');
+ }catch(error){status('peer-status',error.message);}
+};
 $("begin-enrollment").onclick = beginEnrollment;
 $("complete-enrollment").onclick = completeEnrollment;
 $("settings-toggle").onclick = () => {

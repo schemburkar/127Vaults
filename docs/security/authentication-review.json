@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "status": "pending",
+  "reviewType": "independent-cryptographic-and-application",
+  "sourceDigest": null,
+  "reviewer": null,
+  "organization": null,
+  "reportPath": null,
+  "reportSha256": null,
+  "unresolvedFindings": [],
+  "reason": "No independent review approval of the current authentication composition is present. Repository tests, this implementation review and CodeQL are separate evidence."
+}

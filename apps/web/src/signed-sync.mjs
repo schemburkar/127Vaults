@@ -11,16 +11,18 @@ const invalid = () => { throw Error('INVALID_SYNC_HISTORY'); };
 
 // Server history is used as the causal base of the next signed write. Verify
 // it before trusting that base, including histories read from the local replica.
-export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys = {}, knownPqKeys = {}, verifyPq, ownDeviceId, ownPrivateKey, epoch }) {
+export async function verifySyncHistory(history, { tenantId, vaultId, knownKeys = {}, knownPqKeys = {}, verifyPq, ownDeviceId, ownPrivateKey, epoch, requirePq = false }) {
   if (!history || !Array.isArray(history.operations) || !cursor(history.cursor) || history.hasMore === true
     || history.cursor !== history.operations.length) invalid();
   const heads = new Map(), keys = new Map(), seen = new Set(), pqSeen=new Set(), pqPins={...knownPqKeys};
   if(Object.keys(history.devicePqcCertificates||{}).length>500)invalid();
   for(const [deviceId,entries] of Object.entries(history.devicePqcCertificates||{})){
+    if(knownKeys[deviceId]&&history.devicePublicKeys?.[deviceId]&&knownKeys[deviceId]!==history.devicePublicKeys[deviceId])throw Error('SYNC_DEVICE_KEY_CHANGED');
     Object.assign(pqPins,await verifyPqcTrustChain(entries,{tenantId,deviceId,publicKey:history.devicePublicKeys?.[deviceId]||knownKeys[deviceId],knownKeys:knownPqKeys,verifyPq}));
   }
   for (const [index, row] of history.operations.entries()) {
     const operation = row.operation;
+    if(requirePq&&operation?.protocolVersion!==2)throw Error('PQ_OPERATION_REQUIRED');
     if (row.cursor !== index + 1 || !operation || ![1,2].includes(operation.protocolVersion)
       || operation.tenantId !== tenantId || operation.vaultId !== vaultId || !uuid(operation.deviceId)
       || !Number.isSafeInteger(operation.epoch) || operation.epoch < 1 || (epoch && operation.epoch > epoch)

@@ -180,6 +180,7 @@ const webFiles=new Map([
   ['/app/browser-enrollment.mjs',['../../web/src/browser-enrollment.mjs','text/javascript; charset=utf-8']],
   ['/app/pqc-device.mjs',['../../web/src/pqc-device.mjs','text/javascript; charset=utf-8']],
   ['/app/pqc-trust.mjs',['../../web/src/pqc-trust.mjs','text/javascript; charset=utf-8']],
+  ['/app/peer-trust.mjs',['../../web/src/peer-trust.mjs','text/javascript; charset=utf-8']],
   ['/app/vault-lifecycle.mjs',['../../web/src/vault-lifecycle.mjs','text/javascript; charset=utf-8']],
   ['/app/signed-sync.mjs',['../../web/src/signed-sync.mjs','text/javascript; charset=utf-8']],
   ['/app/passkeys.mjs',['../../extension/src/passkeys.mjs','text/javascript; charset=utf-8']],

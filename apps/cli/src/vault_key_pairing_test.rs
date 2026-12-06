@@ -22,6 +22,29 @@ impl Drop for ProfileCleanup {
     }
 }
 
+fn exchange_peer_anchors(owner: &Path, profile: &Path) {
+    // Test-only trusted direct device channel: the expected fingerprint is
+    // obtained from the owner, independently of any server-supplied history.
+    let owner_anchor = agent::call(owner, "peer.export", json!({})).unwrap();
+    assert!(
+        agent::call(
+            profile,
+            "peer.import",
+            json!({"peer_anchor":owner_anchor["anchor"],"fingerprint":"0".repeat(64)})
+        )
+        .is_err()
+    );
+    agent::call(
+        profile,
+        "peer.import",
+        json!({"peer_anchor":owner_anchor["anchor"],"fingerprint":owner_anchor["fingerprint"]}),
+    )
+    .unwrap();
+    let recipient_anchor = agent::call(profile, "peer.export", json!({})).unwrap();
+    agent::call(owner,"peer.import",json!({"peer_anchor":recipient_anchor["anchor"],"fingerprint":recipient_anchor["fingerprint"]})).unwrap();
+    agent::call(profile, "sync", json!({})).unwrap();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pair_and_read(
     owner: &Path,
@@ -93,6 +116,12 @@ fn pair_and_read(
     );
     fs::write(&trust_file, pinned).unwrap();
     agent::start_with_executable(binary, profile, username, secret, password, false).unwrap();
+    assert!(
+        agent::call(profile, "sync", json!({}))
+            .unwrap_err()
+            .contains("PQ trust anchor required")
+    );
+    exchange_peer_anchors(owner, profile);
     let output = std::process::Command::new(binary)
         .args([
             "item",

@@ -26,5 +26,5 @@ test('offline shell contains the complete static module graph and both HTTP laun
     inspect(parsed);
   }
   const docker = readFileSync(new URL('../../server/Dockerfile', import.meta.url), 'utf8').split('FROM runtime-common AS runtime')[1];
-  for (const name of ['pqc-device.mjs', 'pqc-trust.mjs']) assert(docker.includes(`COPY apps/web/src/${name} apps/web/src/${name}`));
+  for (const name of ['pqc-device.mjs', 'pqc-trust.mjs', 'peer-trust.mjs']) assert(docker.includes(`COPY apps/web/src/${name} apps/web/src/${name}`));
 });

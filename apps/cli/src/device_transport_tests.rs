@@ -930,6 +930,7 @@ pub(crate) fn session(origin: &str) -> Session {
         offline_reason: None,
         vault_handles: std::collections::HashMap::new(),
         accepted_device_heads: std::collections::HashMap::new(),
+        peer_trust_state: PeerTrustState::Ready,
     };
     seed_entitlement(&session);
     session

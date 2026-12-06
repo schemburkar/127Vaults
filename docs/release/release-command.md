@@ -1,5 +1,11 @@
 # Local independent releases
 
+Publication also requires the source-bound independent authentication review
+defined in [the admission gate](../security/peer-trust-and-authentication-review.md).
+The current review record is pending; local tests or CodeQL do not substitute
+for that approval. Both publication workflows and direct coordinated publication
+stop before remote changes when the record is missing, stale or incomplete.
+
 ## Explicit issuer replacement for fresh installations
 
 Routine builds preserve the active catalogue's issuer pins. To replace a

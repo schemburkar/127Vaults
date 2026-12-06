@@ -41,7 +41,7 @@
     "check:desktop": "node scripts/check-desktop.mjs",
     "check:cli": "node scripts/check-cli.mjs",
     "check:public-intake": "node --check apps/public-intake/src/server.mjs && node --check apps/public-intake/src/trials.mjs && node --check apps/public-intake/src/cloudflare-email.mjs && node --check admin-website/access-admin.mjs && node --check customer-website/trial.mjs && node --check scripts/ops/prepare-private-trial.mjs && node --check apps/public-intake/src/validate-request.mjs && node scripts/cloudflare/check.mjs",
-    "check": "node --check scripts/dev.mjs && node --check scripts/mvp-startup.mjs && node --check scripts/mvp-acceptance.mjs && node --check scripts/build-fixture.mjs && pnpm check:public-intake && pnpm -r check && pnpm check:contracts",
+    "check": "pnpm check:security-inventory && node --check scripts/dev.mjs && node --check scripts/mvp-startup.mjs && node --check scripts/mvp-acceptance.mjs && node --check scripts/build-fixture.mjs && pnpm check:public-intake && pnpm -r check && pnpm check:contracts",
     "check:rust:core": "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo run -p vaults-crypto --example feasibility && cargo build -p vaults-crypto --target wasm32-unknown-unknown",
     "check:rust": "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "test": "pnpm -r test && node --test tests/acceptance/structure.test.mjs tests/internal/structure.test.mjs scripts/mvp-startup.test.mjs scripts/dev-launcher.test.mjs apps/public-intake/test/*.test.mjs public-website/*.test.mjs customer-website/*.test.mjs scripts/sites/*.test.mjs deploy/*.test.mjs scripts/ops/*.test.mjs scripts/release/*.test.mjs scripts/cloudflare/*.test.mjs && node public-website/validate-releases.mjs",
@@ -66,7 +66,8 @@
     "test:sites": "node scripts/sites/check.mjs",
     "sites:mail": "node scripts/sites/mail.mjs",
     "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs",
-    "test:pqc-portals": "node scripts/sites/portal-qualification.mjs"
+    "test:pqc-portals": "node scripts/sites/portal-qualification.mjs",
+    "check:security-inventory": "node scripts/security-inventory.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "3.1152.0",
