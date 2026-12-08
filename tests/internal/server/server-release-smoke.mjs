@@ -144,7 +144,8 @@ try {
   });
   projects.push(source);
   await check('verified HTTPS startup', async () => { await operator(source, ['install', 'start', ...provider]); await ready(); });
-  const caPath = join(identity, 'ca/ca.crt'), trusted = { ...environment, NODE_EXTRA_CA_CERTS: caPath };
+  const caPath = join(identity, 'ca/ca.crt'), trusted = { ...environment, NODE_EXTRA_CA_CERTS: caPath,
+    VAULTS_ACCEPTANCE_PQC_DEVICE_FILE: join(work, 'owner-pqc-fixture.json') };
   const id = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/.exec(await operator(source, ['install', 'identify', ...provider]))?.[0]; assert.ok(id);
   if (options['--issuer-private-key']) {
     await check('signed commercial fixture license installed', async () => {

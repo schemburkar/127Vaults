@@ -2,6 +2,8 @@
 // Proves a restored database plus restored identity can authenticate and read.
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { pqcDeviceProof } from '../../apps/web/src/pqc-device.mjs';
 import wasm from '../../apps/server/wasm-auth/vaults_browser_fixture.cjs';
 import { authenticationContextHash } from '../../apps/server/src/opaque-adapter.mjs';
 import { deviceProofBytes } from '../../apps/server/src/auth-policy.mjs';
@@ -43,14 +45,25 @@ const proof = deviceProofBytes({
   installation: id(installation), account: id(account), device: id(deviceId), epoch,
   rootHash: createHash('sha512').update(un(root.descriptor)).update(un(root.envelope)).digest()
 });
-const session = await call(`/api/v1/auth/${begun.attemptId}/device-proof`, { method: 'POST', body: { signature: b64(sign(null, proof, key)) } });
+const core = new wasm.ExperimentalEcf1Core();
+const pqRecordPath = process.env.VAULTS_ACCEPTANCE_PQC_DEVICE_FILE;
+let pqSignature;
+if (pqRecordPath) {
+  const pqc = JSON.parse(await readFile(pqRecordPath,'utf8'));
+  assert.equal(pqc.confirmed,true);
+  const proofCore = new wasm.ExperimentalEcf1Core();
+  const opened = proofCore.unwrap_root(un(root.envelope),un(root.descriptor),password,secret);
+  try { pqSignature = pqcDeviceProof(proofCore,opened,{deviceId,pqc},proof); }
+  finally { proofCore.lock(); opened.free(); }
+}
+const session = await call(`/api/v1/auth/${begun.attemptId}/device-proof`, { method: 'POST', body: { signature: b64(sign(null, proof, key)), ...(pqSignature ? { pqSignature } : {}) } });
+if (pqRecordPath) assert.equal(session.pqc?.authenticated,true);
 csrf = session.csrf;
 const vaults = await call('/api/v1/vaults');
 assert.ok(vaults.vaultEnvelopes.length > 0);
 const vaultId = vaults.vaultEnvelopes[0].vaultId;
 const items = await call(`/api/v1/vaults/${vaultId}/items`);
 assert.ok(items.indices.length > 0);
-const core = new wasm.ExperimentalEcf1Core();
 let openedRoot, openedVault, indexBytes, bodyBytes;
 try {
   openedRoot = core.unwrap_root(un(root.envelope), un(root.descriptor), password, secret);

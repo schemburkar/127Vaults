@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import wasm from '../apps/server/wasm-auth/vaults_browser_fixture.cjs';
 import { registrationActivationBytes, authenticationContextHash } from '../apps/server/src/opaque-adapter.mjs';
 import { deviceProofBytes } from '../apps/server/src/auth-policy.mjs';
-import { createSignedOperation } from '../packages/sync/src/index.mjs';
+import { createSignedOperation, operationSigningBytes } from '../packages/sync/src/index.mjs';
+import { PQC_PURPOSE } from '../packages/sync/src/pqc.mjs';
+import { enrollPqcDevice, pqcDeviceProof, pqcDeviceSignature } from '../apps/web/src/pqc-device.mjs';
 import { registrationFixtureRequest } from './release/registration-fixture.mjs';
 
 const endpoint=process.argv[2],caPath=process.argv[3],bootstrapPath=process.argv[4];
@@ -46,20 +48,46 @@ candidate.activationSignature=activation(candidate,Buffer.from(upload),keys.priv
 await call('/api/v1/onboarding/register',{method:'POST',body:{token:bootstrap,candidate}});
 await call('/api/v1/onboarding/register',{method:'POST',body:{token:bootstrap,candidate},expected:400});
 
-await ceremony();
-const ls=wasm.ExperimentalOpaqueBridge.client_login_start(secret,password);
-const ar=await call('/api/v1/auth/',{method:'POST',body:{username:candidate.username,deviceId,request:b64(ls.message())}});csrf=ar.value.csrf;ceremonyCookie=ar.cookie;
-const lf=wasm.ExperimentalOpaqueBridge.client_login_finish(ls.state(),secret,password,un(ar.value.challenge),un(ar.value.binding));
-const rootResponse=await call(`/api/v1/auth/${ar.value.attemptId}/password`,{method:'POST',body:{finalization:b64(lf.message())}});
-const attempt=un(ar.value.attemptId),contextHash=authenticationContextHash({origin,installation:tenant,account:accountId,device:deviceId,epoch:1,attempt,serverPublicKey:binding.subarray(binding.length-32)}),transcriptHash=createHash('sha512').update(ls.message()).update(un(ar.value.challenge)).digest(),rootHash=createHash('sha512').update(root.context()).update(root.envelope()).digest();
-const proof=deviceProofBytes({contextHash,transcriptHash,installation:id(tenant),account:id(accountId),device:id(deviceId),epoch:1,rootHash});
-const logged=await call(`/api/v1/auth/${ar.value.attemptId}/device-proof`,{method:'POST',body:{signature:b64(sign(null,proof,keys.privateKey))}});sessionCookie=logged.cookie;csrf=logged.value.csrf;
+let identity = { accountId, deviceId };
+async function login() {
+  await ceremony();
+  const ls=wasm.ExperimentalOpaqueBridge.client_login_start(secret,password);
+  const ar=await call('/api/v1/auth/',{method:'POST',body:{username:candidate.username,deviceId,request:b64(ls.message())}});csrf=ar.value.csrf;ceremonyCookie=ar.cookie;
+  const lf=wasm.ExperimentalOpaqueBridge.client_login_finish(ls.state(),secret,password,un(ar.value.challenge),un(ar.value.binding));
+  const rootResponse=await call(`/api/v1/auth/${ar.value.attemptId}/password`,{method:'POST',body:{finalization:b64(lf.message())}});
+  const attempt=un(ar.value.attemptId),contextHash=authenticationContextHash({origin,installation:tenant,account:accountId,device:deviceId,epoch:1,attempt,serverPublicKey:binding.subarray(binding.length-32)}),transcriptHash=createHash('sha512').update(ls.message()).update(un(ar.value.challenge)).digest(),rootHash=createHash('sha512').update(root.context()).update(root.envelope()).digest();
+  const proof=deviceProofBytes({contextHash,transcriptHash,installation:id(tenant),account:id(accountId),device:id(deviceId),epoch:1,rootHash});
+  const logged=await call(`/api/v1/auth/${ar.value.attemptId}/device-proof`,{method:'POST',body:{signature:b64(sign(null,proof,keys.privateKey)),...(identity.pqc?{pqSignature:pqcDeviceProof(core,root,identity,proof)}:{})}});
+  sessionCookie=logged.cookie;csrf=logged.value.csrf;
+  return logged.value.pqc;
+}
+const pqRecordPath=process.env.VAULTS_ACCEPTANCE_PQC_DEVICE_FILE;
+const protection=await login();
+if (pqRecordPath) assert.equal(protection?.available,true,'Release must offer ML-DSA device enrollment');
+if (protection?.available) {
+  assert.equal(protection.authenticated,false);
+  // The limited bootstrap session must not be able to access a vault.
+  const denied=await call('/api/v1/vaults',{cookie:sessionCookie,expected:403});
+  assert.equal(denied.value.error,'authentication_required');
+  identity.privateKey=await crypto.subtle.importKey('pkcs8',privateKey.export({format:'der',type:'pkcs8'}),'Ed25519',false,['sign']);
+  identity=await enrollPqcDevice({core,root,identity,
+    send:async(path,options)=>(await call(path,{...options,cookie:sessionCookie})).value,
+    persist:async next=>{
+      // The restored fixture uses the same public pin and root-encrypted signer envelope.
+      if (pqRecordPath && next.pqc.confirmed) await writeFile(pqRecordPath,JSON.stringify(next.pqc),{mode:0o600,flag:'wx'});
+    }});
+  await call('/api/v1/vaults',{cookie:sessionCookie,expected:401});
+  assert.deepEqual(await login(),{available:true,authenticated:true});
+}
 
 async function signedMutation(kind,itemId,vaultId,catalogue,index,body){
  const sync=(await call(`/api/v1/vaults/${vaultId}/operations?cursor=0&limit=500`,{cookie:sessionCookie})).value;
  const previous=[...(sync.operations??[])].reverse().find(x=>x.operation.deviceId===deviceId)?.operation.opId??null;
  const frame=parts=>Buffer.concat(parts.flatMap(part=>{const size=Buffer.alloc(4);size.writeUInt32BE(part.length);return [size,Buffer.from(part)]}));
- return createSignedOperation({tenantId:tenant,vaultId,deviceId,epoch:1,causalBase:sync.cursor??0,previousDeviceOpId:previous,kind,itemId,payloadHash:createHash('sha256').update(frame([catalogue,index,body])).digest('hex')},keys.privateKey);
+ const operation=createSignedOperation({tenantId:tenant,vaultId,deviceId,epoch:1,causalBase:sync.cursor??0,previousDeviceOpId:previous,kind,itemId,payloadHash:createHash('sha256').update(frame([catalogue,index,body])).digest('hex'),
+   ...(identity.pqc?{protocolVersion:2,pqPublicKey:identity.pqc.publicKey,pqGeneration:1}:{})},keys.privateKey);
+ if(identity.pqc) operation.pqSignature=pqcDeviceSignature(core,root,identity,PQC_PURPOSE.syncOperation,operationSigningBytes(operation));
+ return operation;
 }
 
 const made=core.create_private_vault(root,directory),vault=made.vault(),vaultId=[Buffer.from(vault.context()).subarray(33,49)].map(x=>[x.subarray(0,4),x.subarray(4,6),x.subarray(6,8),x.subarray(8,10),x.subarray(10)].map(y=>y.toString('hex')).join('-'))[0];
