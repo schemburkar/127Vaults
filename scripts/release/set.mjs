@@ -128,14 +128,39 @@ export async function planSet(request, settings, active, deps = defaults) {
     }
   }
   const versions = coordinatedVersions(current, settings.versions, settings.version);
+  const freshBaseline = versions.server === '0.1.28';
+  if (compareVersions(versions.server, '0.1.28') > 0 && compareVersions(current.server, '0.1.28') < 0) {
+    throw Error('Publish the tested v0.1.28 baseline before building a later coordinated release.');
+  }
   for (const product of products) {
     // Validate every target format before creating outputs or touching deployment state.
     await deps.createPlan({ repository, product, platform: ['desktop', 'cli', 'installer'].includes(product) ? 'both' : 'native',
       version: versions[product], ref: revision, label, outputRoot: settings.outputRoot, cacheRoot: settings.cacheRoot });
   }
   return { schemaVersion: 1, revision, label, versions, baselineIdentity: await deps.catalogueIdentity(baseline),
-    baseline, issuerKeys, directory: join(settings.cacheRoot, 'sets', label),
+    baseline, issuerKeys, freshBaseline, directory: join(settings.cacheRoot, 'sets', label),
     releaseDirectories: components.map(([p, platform]) => join(settings.outputRoot, p, versions[p], platform)) };
+}
+
+function acceptedServer(evidence, sha256, version) {
+  const checks = evidence.checks;
+  if (evidence.status !== 'passed' || evidence.archiveSha256 !== sha256 ||
+      !Array.isArray(checks) || checks.some(check => check.status !== 'passed')) return false;
+  const names = new Set(checks.map(check => check.name));
+  if (compareVersions(version, '0.1.28') < 0) return checks.length >= 9;
+  const baselineChecks = [
+      'fresh identity and packaged admin setup',
+      'verified HTTPS startup',
+      'signed commercial fixture license installed',
+      'owner and encrypted-item hostile paths',
+      'packaged admin sign-in, audited writes, replay and sign-out',
+      'current-schema encrypted database and identity backup',
+      'guarded combined restore into a new empty project',
+      'pre-backup owner login and encrypted item read after restore',
+  ];
+  if (!baselineChecks.every(name => names.has(name))) return false;
+  if (version === '0.1.28') return evidence.upgradeMode === 'fresh-baseline';
+  return evidence.upgradeMode === 'upgrade' && names.has('existing encrypted vault and signed license survive guarded compressed-bundle upgrade');
 }
 
 async function fixtureEnvironment(settings, deps) {
@@ -222,14 +247,14 @@ export async function buildSet(request, settings, active, deps = defaults) {
     const work = join(plan.directory, 'acceptance-' + crypto.randomUUID());
     // Once the replacement is the baseline, subsequent releases use its current
     // issuer. A retained old fixture setting must not sign new-baseline licences.
-    const previousFixture = settings.acceptanceIssuerPrivateKey && JSON.stringify(plan.baseline.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys);
+    const previousFixture = !plan.freshBaseline && settings.acceptanceIssuerPrivateKey && JSON.stringify(plan.baseline.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys);
     await deps.execute(process.execPath, [join(repository, 'tests/internal/server/server-release-smoke.mjs'),
-      '--bundle', server.path, '--upgrade-from', baselineServer.path, '--work', work,
+      '--bundle', server.path, ...(plan.freshBaseline ? ['--fresh-baseline', '0.1.28'] : ['--upgrade-from', baselineServer.path]), '--work', work,
       '--compose-provider', settings.composeProvider, '--port', String(settings.port),
       '--issuer-private-key', previousFixture ? settings.acceptanceIssuerPrivateKey : join(active.secretsDirectory, 'issuer.pem'),
       ...((previousFixture ? settings.acceptanceAllowClassicalIssuer : active.allowClassicalIssuer) === true ? ['--allow-classical-issuer','true'] : [])], { env });
     const acceptance = await json(join(work, 'evidence.json'));
-    if (acceptance.status !== 'passed' || acceptance.archiveSha256 !== server.sha256 || acceptance.checks?.length < 9 || acceptance.checks.some(c => c.status !== 'passed')) throw Error('Server upgrade/restore acceptance is incomplete.');
+    if (!acceptedServer(acceptance, server.sha256, plan.versions.server)) throw Error('Server release acceptance is incomplete.');
     const record = { schemaVersion: 1, status: 'tested', revision: plan.revision, label: plan.label, versions: plan.versions,
       releaseDirectories: plan.releaseDirectories, catalogueFile, catalogueIdentity: await deps.catalogueIdentity(catalogue),
       baselineIdentity: plan.baselineIdentity, acceptanceFile: join(work, 'evidence.json'), testedAt: new Date().toISOString() };
@@ -251,8 +276,7 @@ export async function publishSet(request, settings, active, deps = defaults) {
   const catalogue = await deps.checkLocalCatalogue(record.catalogueFile);
   if (await deps.catalogueIdentity(catalogue) !== record.catalogueIdentity) throw Error('Tested catalogue was changed; rebuild before publishing.');
   const acceptance = await json(record.acceptanceFile);
-  if (acceptance.status !== 'passed' || acceptance.archiveSha256 !== catalogue.artifacts.find(a => a.id === 'server')?.sha256
-    || acceptance.checks?.length < 9 || acceptance.checks.some(c => c.status !== 'passed')) throw Error('Upgrade/restore evidence is incomplete.');
+  if (!acceptedServer(acceptance, catalogue.artifacts.find(a => a.id === 'server')?.sha256, record.versions.server)) throw Error('Server release evidence is incomplete.');
   const found = [];
   for (const folder of record.releaseDirectories) {
     const m = await deps.verifyRelease(folder);

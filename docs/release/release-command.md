@@ -49,7 +49,8 @@ missing required capability, and verify the fix before resuming.
 1. Select the next coordinated version. Prepare versioned release notes in
    `docs/release/X.Y.Z.md` and on the public Downloads page, retaining earlier
    site notes. Commit the intended release source on `main` before building.
-2. Run `release-set.ps1 build` for the full package set and Windows/Linux
+2. Treat v0.1.28 as the first supported server. Require a fresh licensed installation, owner and encrypted-item checks, and a backup/restore with owner verification; pre-baseline previews are not an upgrade input or a supported migration. From v0.1.29 onward require an actual upgrade from the deployed supported baseline as well. This distinction does not waive independent authentication or exact-source CodeQL review.
+   Run `release-set.ps1 build` for the full package set and Windows/Linux
    standalone installers. Keep the built-in checks, embedded agreement checks,
    and isolated upgrade/backup/restore gates. Include installers in every release
    even if their functionality is unchanged; stamp and verify the coordinated

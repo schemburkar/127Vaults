@@ -26,10 +26,10 @@ test('pending authentication review stops direct publication before secrets, upl
  assert.deepEqual(f.calls,[]);
 });
 
-async function fixture(t) {
+async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
   const root = await mkdtemp(join(tmpdir(), '127vaults-release-set-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const calls = [];
+  const calls = [], smokeArguments = [];
   const issuer = { trial: generateKeyPairSync('ml-dsa-65').publicKey.export({ type: 'spki', format: 'pem' }) };
   async function release(directory, product, platform, version, issuerKeys = issuer) {
     await mkdir(directory, { recursive: true });
@@ -62,7 +62,7 @@ async function fixture(t) {
   }
   const baselineDirectories = [];
   for (const [p, platform] of platforms) {
-    const directory = join(root, 'baseline', p, platform); await release(directory, p, platform, p === 'extension' ? '0.1.2' : p === 'server' ? '0.0.5' : '0.0.3'); baselineDirectories.push(directory);
+    const directory = join(root, 'baseline', p, platform); await release(directory, p, platform, baselineVersion || (p === 'extension' ? '0.1.2' : p === 'server' ? '0.0.5' : '0.0.3')); baselineDirectories.push(directory);
   }
   const baseline = await catalogue({ releaseDirectories: baselineDirectories });
   const active = { origin: 'https://vaults.example.com', issuerKeyId: 'trial', catalogueFile: join(root, 'baseline.json'),
@@ -70,12 +70,12 @@ async function fixture(t) {
   await save(active.catalogueFile, baseline); await mkdir(active.stateDirectory); await save(join(active.stateDirectory, 'state.json'), { databaseId: 'fixture' });
   await mkdir(active.secretsDirectory); await writeFile(join(active.secretsDirectory, 'r2-upload.json'), JSON.stringify({ R2_ACCESS_KEY_ID: 'fixture-access', R2_SECRET_ACCESS_KEY: 'fixture-secret' }));
   const settings = { cacheRoot: join(root, 'cache'), outputRoot: join(root, 'output'), versions: {},
-    macPackages: join(root, 'mac-packages'),
+    macPackages: join(root, 'mac-packages'), ...(baselineVersion ? { version: targetVersion } : {}),
     composeProvider: join(root, 'compose.exe'), sevenZip: join(root, '7z.exe'), port: 12935,
     deploymentConfig: join(root, 'config.json'), pointer: join(root, 'latest.json') };
   await writeFile(settings.composeProvider, ''); await writeFile(settings.sevenZip, ''); await save(settings.deploymentConfig, active);
   for (const product of ['desktop', 'installer']) {
-    await release(join(settings.macPackages, product, '0.1.3', 'macos-x64'), product, 'macos-x64', '0.1.3');
+    await release(join(settings.macPackages, product, targetVersion, 'macos-x64'), product, 'macos-x64', targetVersion);
   }
   const deps = { hostPlatform: 'win32', git: async (_repo, args) => args[0] === 'rev-parse' ? revision : '',
     verifyAuthenticationReview:async()=>({status:'approved',sourceRevision:revision,fixture:true}),
@@ -88,9 +88,16 @@ async function fixture(t) {
     execute: async (command, args) => {
       if (command === 'podman' && args[0] === 'machine') return JSON.stringify([{ ConnectionInfo: { PodmanPipe: { Path: '\\\\.\\pipe\\fixture' } } }]);
       if (args[0]?.endsWith('server-release-smoke.mjs')) {
-        calls.push('acceptance'); const work = args[args.indexOf('--work') + 1]; await mkdir(work);
+        calls.push('acceptance'); smokeArguments.push(args); const work = args[args.indexOf('--work') + 1]; await mkdir(work);
         const bytes = await readFile(args[args.indexOf('--bundle') + 1]);
-        await save(join(work, 'evidence.json'), { status: 'passed', archiveSha256: sha(bytes), checks: Array.from({ length: 9 }, () => ({ status: 'passed' })) });
+        const fresh = args.includes('--fresh-baseline');
+        const names = ['fresh identity and packaged admin setup', 'verified HTTPS startup', 'signed commercial fixture license installed',
+          'owner and encrypted-item hostile paths', 'packaged admin sign-in, audited writes, replay and sign-out',
+          'current-schema encrypted database and identity backup', 'guarded combined restore into a new empty project',
+          'pre-backup owner login and encrypted item read after restore'];
+        if (!fresh) names.push('existing encrypted vault and signed license survive guarded compressed-bundle upgrade');
+        await save(join(work, 'evidence.json'), { status: 'passed', archiveSha256: sha(bytes),
+          upgradeMode: fresh ? 'fresh-baseline' : 'upgrade', checks: names.map(name => ({ name, status: 'passed' })) });
       }
       return '';
     },
@@ -98,7 +105,7 @@ async function fixture(t) {
     verifyLiveDelivery: async () => { calls.push('live'); assert.deepEqual(await json(settings.deploymentConfig), active); return { status: 'passed' }; },
   };
   const request = { action: 'build', label: 'fixture-set', ref: revision };
-  return { root, calls, settings, active, deps, request };
+  return { root, calls, settings, active, deps, request, smokeArguments };
 }
 
 test('set preview coordinates versions without creating outputs or publishing', async t => {
@@ -319,4 +326,29 @@ test('a retained old fixture override is ignored after the new issuer becomes th
   return execute(command,args,options);
  };
  await buildSet(f.request,f.settings,f.active,f.deps);assert.ok(checked);
+});
+
+test('v0.1.28 requires exact fresh baseline evidence, never opens the preview as an upgrade source, and still requires an auth review',async t=>{
+  const f=await fixture(t,{baselineVersion:'0.1.27',targetVersion:'0.1.28'});
+  const build=await buildSet(f.request,f.settings,f.active,f.deps);
+  const [args]=f.smokeArguments;
+  assert(args.includes('--fresh-baseline')); assert(!args.includes('--upgrade-from'));
+  const evidence=await json(build.acceptanceFile);
+  assert.equal(evidence.checks.length,8);
+  await save(build.acceptanceFile,{...evidence,checks:evidence.checks.slice(0,-1)});
+  await assert.rejects(publishSet({},f.settings,f.active,f.deps),/Server release evidence is incomplete/);
+  await save(build.acceptanceFile,evidence);
+  f.deps.verifyAuthenticationReview=async()=>{throw Error('review is pending');};
+  await assert.rejects(publishSet({},f.settings,f.active,f.deps),/review is pending/);
+  assert(!f.calls.includes('deploy'));
+});
+
+test('v0.1.29 uses v0.1.28 as the required upgrade input and rejects fresh-only evidence',async t=>{
+  const f=await fixture(t,{baselineVersion:'0.1.28',targetVersion:'0.1.29'});
+  const build=await buildSet(f.request,f.settings,f.active,f.deps);
+  const [args]=f.smokeArguments;
+  assert.match(args[args.indexOf('--upgrade-from')+1],/127vaults-server-0\.1\.28-/);
+  assert(!args.includes('--fresh-baseline'));
+  await save(build.acceptanceFile,{...await json(build.acceptanceFile),upgradeMode:'fresh-baseline'});
+  await assert.rejects(publishSet({},f.settings,f.active,f.deps),/Server release evidence is incomplete/);
 });

@@ -16,10 +16,11 @@ const root = resolve(import.meta.dirname, '../../..');
 const options = {};
 for (let i = 2; i < process.argv.length; i += 2) {
   const name = process.argv[i], value = process.argv[i + 1];
-  if (!['--bundle', '--work', '--compose-provider', '--port', '--upgrade-from', '--issuer-private-key', '--allow-classical-issuer'].includes(name) || !value || options[name]) throw Error('Use --bundle <server archive> --work <new external directory> --compose-provider <path> [--port <free loopback port>] [--upgrade-from <old archive>] [--issuer-private-key <protected fixture issuer>].');
+  if (!['--bundle', '--work', '--compose-provider', '--port', '--upgrade-from', '--fresh-baseline', '--issuer-private-key', '--allow-classical-issuer'].includes(name) || !value || options[name]) throw Error('Use --bundle <server archive> --work <new external directory> --compose-provider <path> [--port <free loopback port>] [--upgrade-from <old archive>] [--issuer-private-key <protected fixture issuer>].');
   options[name] = value;
 }
 if (!options['--bundle'] || !options['--work'] || !options['--compose-provider'] || !options['--issuer-private-key']) throw Error('Bundle, workspace, Compose provider and fixture issuer key are required.');
+if (options['--fresh-baseline'] && (options['--fresh-baseline'] !== '0.1.28' || options['--upgrade-from'] || options['--allow-classical-issuer'] === 'true')) throw Error('The v0.1.28 fresh baseline requires the new issuer and no upgrade source.');
 if (options['--allow-classical-issuer'] !== undefined && !['true','false'].includes(options['--allow-classical-issuer'])) throw Error('Invalid issuer compatibility flag');
 const work = resolve(options['--work']), archive = resolve(options['--bundle']);
 const rel = relative(root, work);
@@ -146,7 +147,7 @@ try {
   const caPath = join(identity, 'ca/ca.crt'), trusted = { ...environment, NODE_EXTRA_CA_CERTS: caPath };
   const id = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/.exec(await operator(source, ['install', 'identify', ...provider]))?.[0]; assert.ok(id);
   if (options['--issuer-private-key']) {
-    await check('signed commercial fixture license before upgrade', async () => {
+    await check('signed commercial fixture license installed', async () => {
       const signed = issueSelfHostedLicense({ allowClassicalIssuer: options['--allow-classical-issuer'] === 'true', privateKeyPem: await readFile(resolve(options['--issuer-private-key']), 'utf8'),
         keyId: 'trial', installationId: id, plan: 'commercial', majorVersion: null,
         maxActiveUsers: 5, sequence: 1, expiresAt: new Date(Date.now() + 86400000).toISOString() });
@@ -242,7 +243,7 @@ try {
     assert.equal(result.ok, true); assert.equal(result.installation, id); assert.ok(result.itemCount > 0);
     assert.equal((await http('/api/admin/session', { method: 'POST', body: { username: 'localowner', password: 'synthetic-internal-admin-password' } })).status, 200);
   });
-  await writeFile(join(work, 'evidence.json'), JSON.stringify({ date: new Date().toISOString(), scope: 'Windows Podman isolated fictitious-data server release', status: 'passed', checks,
+  await writeFile(join(work, 'evidence.json'), JSON.stringify({ date: new Date().toISOString(), scope: 'Windows Podman isolated fictitious-data server release', status: 'passed', checks, upgradeMode: options['--fresh-baseline'] ? 'fresh-baseline' : options['--upgrade-from'] ? 'upgrade' : 'fresh-only',
     installation: id, sourceProject: project,
     restoreProject: /^VAULTS_PROJECT=(.+)$/m.exec(await readFile(join(pristine, '.env'), 'utf8'))?.[1],
     archiveSha256: createHash('sha256').update(await readFile(archive)).digest('hex'),

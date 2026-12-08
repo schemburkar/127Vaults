@@ -4,6 +4,7 @@
     "date": "2026-12-04",
     "summary": "Enforced hybrid TLS on the verified Windows native CLI direct self-hosted route.",
     "changes": [
+      "Install this release fresh. Upgrades from earlier previews are not supported.",
       "127Vaults enforces hybrid post-quantum TLS on the verified Windows x64 native CLI to direct loopback Node 24 self-hosted Vault route. Authenticated encrypted item write/read succeeded with X25519MLKEM768; classical-only peers were rejected.",
       "Native TLS negotiation and installation-identity failures remain visible instead of silently unlocking an offline cache. Direct routes are covered; TLS-terminating proxies and other clients are outside this verification.",
       "Enrolled vault devices use ML-DSA-65 proofs for protected access, device approvals and signed sync. Pairing approvals are one-use and expire; native login checks the pinned installation ID.",

@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,79}$')][string]$Label,
     [ValidateRange(1,9999)][int]$Attempt = 1,
     [string]$MacPackages,
-    [switch]$Plan
+    [switch]$Plan,
+    [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
 $env:GIT_TERMINAL_PROMPT = '0'
@@ -18,10 +19,10 @@ $runRoot = Join-Path (Split-Path $repository) "127Vaults-Releases/actions/$Label
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
 $configPath = Join-Path $runRoot 'release-set.json'
 $requestPath = Join-Path $runRoot 'request.json'
-$request = @{sourceRevision=$Revision;version=$Version;label=$Label}
+$request = @{sourceRevision=$Revision;version=$Version;label=$Label;buildOnly=[bool]$BuildOnly}
 if (Test-Path -LiteralPath $requestPath) {
     $old=Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
-    if ($old.sourceRevision -ne $Revision -or $old.version -ne $Version -or $old.label -ne $Label) { throw 'This run label belongs to a different source or version.' }
+    if ($old.sourceRevision -ne $Revision -or $old.version -ne $Version -or $old.label -ne $Label -or [bool]$old.buildOnly -ne [bool]$BuildOnly) { throw 'This run label belongs to a different source or version.' }
 } else {
     $originalConfig=Join-Path $repository '.cloudflare-deploy/release-set.json'
     $originalDirectory=Split-Path $originalConfig
@@ -59,17 +60,24 @@ try {
         Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Pinned source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
-        Invoke-ReleaseStep 'Independent authentication review' 'node' @('scripts/release/authentication-review.mjs','verify',$Revision,(Join-Path $runRoot "authentication-review-attempt-$Attempt.json"))
+        if (-not $BuildOnly) {
+            Invoke-ReleaseStep 'Independent authentication review' 'node' @('scripts/release/authentication-review.mjs','verify',$Revision,(Join-Path $runRoot "authentication-review-attempt-$Attempt.json"))
+        }
         Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
         Invoke-ReleaseStep 'Local sites' 'pnpm' @('test:sites')
         Invoke-ReleaseStep 'Workspace checks before build' 'pnpm' @('check')
         Invoke-ReleaseStep 'Workspace tests before build' 'pnpm' @('test')
         $buildPath=Join-Path $setRoot 'build.json'
         if(-not(Test-Path -LiteralPath $buildPath)) {
-            Invoke-ReleaseStep 'Coordinated build and upgrade gates' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label)
+            Invoke-ReleaseStep 'Coordinated build and server acceptance gates' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label)
         }
         $build=Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
         if($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 10 -or @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count){throw 'Tested packages do not match the dispatched source and coordinated version.'}
+        if ($BuildOnly) {
+            $record.status='passed'
+            Write-Output "Build-only rehearsal passed for $Version. No release, upload to R2 or site deployment was made."
+            return
+        }
         Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
         $publicationAction='publish'
         $statePath=Join-Path $setRoot 'cloudflare/state.json'

@@ -1,5 +1,5 @@
 name: Publish coordinated release
-run-name: Publish 127Vaults ${{ inputs.version }} from main
+run-name: ${{ inputs.build_only && 'Build' || 'Publish' }} 127Vaults ${{ inputs.version }} from main
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +7,10 @@ on:
         description: Coordinated X.Y.Z version with committed Markdown and public release notes
         required: true
         type: string
+      build_only:
+        description: Build and test without publishing any release or deploying sites
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -70,11 +74,12 @@ jobs:
         env:
           RELEASE_SOURCE: ${{ github.sha }}
           RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_BUILD_ONLY: ${{ inputs.build_only }}
           RELEASE_RUN: ${{ github.run_id }}
           RELEASE_ATTEMPT: ${{ github.run_attempt }}
           RELEASE_MAC_PACKAGES: C:\Projects\127Vaults-Releases\actions-mac\${{ github.run_id }}-${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_GITHUB_VISIBILITY: ${{ vars.RELEASE_GITHUB_VISIBILITY || 'private' }}
         run: |
-          & C:\Projects\127Vaults\scripts\release\publish-workflow.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -Label "actions-release-$env:RELEASE_RUN" -Attempt ([int]$env:RELEASE_ATTEMPT) -MacPackages $env:RELEASE_MAC_PACKAGES
+          & C:\Projects\127Vaults\scripts\release\publish-workflow.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -Label "actions-release-$env:RELEASE_RUN" -Attempt ([int]$env:RELEASE_ATTEMPT) -MacPackages $env:RELEASE_MAC_PACKAGES -BuildOnly:($env:RELEASE_BUILD_ONLY -eq 'true')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
