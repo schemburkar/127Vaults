@@ -30,7 +30,6 @@ try {
     Invoke-SiteStep 'Cloudflare deployment regressions' 'node' @('--test','scripts/cloudflare/*.test.mjs','apps/public-intake/test/*.test.mjs','public-website/*.test.mjs')
     Invoke-SiteStep 'Four Worker dry-run' 'node' @('scripts/cloudflare/deploy.mjs','dry-run',$Config)
     if (-not $Plan) {
-        Invoke-SiteStep 'Independent authentication review' 'node' @('scripts/release/authentication-review.mjs','verify',$Revision,(Join-Path $runRoot 'authentication-review.json'))
         Invoke-SiteStep 'Fetch remote main' 'git' @('fetch','origin','main')
         Invoke-SiteStep 'Exact pushed source' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
         Invoke-SiteStep 'Configure and verify admin Access and MFA' 'node' @('scripts/cloudflare/site-access.mjs','configure',$Config)

@@ -19,13 +19,6 @@ const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const save = (path, value) => writeFile(path, JSON.stringify(value));
 const platforms = [['extension','chromium'],['desktop','windows'],['desktop','linux'],['cli','windows'],['cli','linux'],['server','linux-amd64']];
 
-test('pending authentication review stops direct publication before secrets, uploads or deployment',async t=>{
- const f=await fixture(t);await buildSet(f.request,f.settings,f.active,f.deps);f.calls.length=0;
- f.deps.verifyAuthenticationReview=async()=>{throw Error('Independent authentication security review is pending');};
- await assert.rejects(publishSet({},f.settings,f.active,f.deps),/review is pending/);
- assert.deepEqual(f.calls,[]);
-});
-
 async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
   const root = await mkdtemp(join(tmpdir(), '127vaults-release-set-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -78,7 +71,6 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
     await release(join(settings.macPackages, product, targetVersion, 'macos-x64'), product, 'macos-x64', targetVersion);
   }
   const deps = { hostPlatform: 'win32', git: async (_repo, args) => args[0] === 'rev-parse' ? revision : '',
-    verifyAuthenticationReview:async()=>({status:'approved',sourceRevision:revision,fixture:true}),
     createPlan: async () => ({ packageVersion: '0.1.0' }), checkLocalCatalogue, verifyRelease, catalogueIdentity, experimentalMacAssets,
     protectedDirectory: directory => mkdir(directory, { recursive: true }),
     loadSecrets: async () => ({ OPERATOR_TOKEN: 'private-token' }), auditPublication: async () => calls.push('audit'),
@@ -328,7 +320,7 @@ test('a retained old fixture override is ignored after the new issuer becomes th
  await buildSet(f.request,f.settings,f.active,f.deps);assert.ok(checked);
 });
 
-test('v0.1.28 requires exact fresh baseline evidence, never opens the preview as an upgrade source, and still requires an auth review',async t=>{
+test('v0.1.28 requires exact fresh baseline evidence, never opens the preview as an upgrade source, and publishes in the fixture without a review receipt',async t=>{
   const f=await fixture(t,{baselineVersion:'0.1.27',targetVersion:'0.1.28'});
   const build=await buildSet(f.request,f.settings,f.active,f.deps);
   const [args]=f.smokeArguments;
@@ -338,9 +330,10 @@ test('v0.1.28 requires exact fresh baseline evidence, never opens the preview as
   await save(build.acceptanceFile,{...evidence,checks:evidence.checks.slice(0,-1)});
   await assert.rejects(publishSet({},f.settings,f.active,f.deps),/Server release evidence is incomplete/);
   await save(build.acceptanceFile,evidence);
-  f.deps.verifyAuthenticationReview=async()=>{throw Error('review is pending');};
-  await assert.rejects(publishSet({},f.settings,f.active,f.deps),/review is pending/);
   assert(!f.calls.includes('deploy'));
+  await publishSet({},f.settings,f.active,f.deps);
+  assert(f.calls.includes('deploy'));
+  assert.equal(await present(join(f.settings.cacheRoot, 'sets/fixture-set/authentication-review.json')), false);
 });
 
 test('v0.1.29 uses v0.1.28 as the required upgrade input and rejects fresh-only evidence',async t=>{

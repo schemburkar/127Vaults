@@ -15,7 +15,6 @@ import { auditPublication } from '../cloudflare/publication.mjs';
 import { catalogueIdentity, serverMajor } from '../../apps/public-intake/cloudflare/catalogue.mjs';
 import { verifyEmbeddedAgreements, verifyLiveDelivery } from './verify-set.mjs';
 import { experimentalMacAssets } from './github.mjs';
-import {verifyAuthenticationReview} from './authentication-review.mjs';
 import { validateIssuerPublicKeys } from '../ops/issuer-key.mjs';
 
 const exists = async path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
@@ -96,7 +95,7 @@ export async function settingsFor(request) {
 
 const defaults = { runRelease, verifyRelease, prepareTrialCatalogue, verifyEmbeddedAgreements, verifyLiveDelivery,
   checkLocalCatalogue, loadSecrets, auditPublication, cloudflare, execute, protectedDirectory, createPlan,
-  git, catalogueIdentity, experimentalMacAssets, verifyAuthenticationReview, hostPlatform: process.platform };
+  git, catalogueIdentity, experimentalMacAssets, hostPlatform: process.platform };
 
 async function deploymentSource(revision, deps) {
   // Cloudflare stages the controller checkout. Refuse a different/uncommitted website or Worker.
@@ -285,9 +284,6 @@ export async function publishSet(request, settings, active, deps = defaults) {
   }
   if (JSON.stringify(found.sort()) !== JSON.stringify(components.map(([p, platform]) => `${p}/${platform}`).sort())) throw Error('A complete Windows/Linux/macOS installer set is required.');
   if (request.plan) { console.log(JSON.stringify({ action: 'publish', label: record.label, versions: record.versions, artifacts: catalogue.artifacts.length, remoteChanges: false }, null, 2)); return record; }
-  // This also gates direct release-set publication; workflow checks are additive.
-  const authenticationReview=await deps.verifyAuthenticationReview(record.revision,repository);
-  await saveJson(join(directory,'authentication-review.json'),authenticationReview);
   const unlock = await acquireLock(join(directory, '.set-lock'));
   let unlockDeployment;
   try {

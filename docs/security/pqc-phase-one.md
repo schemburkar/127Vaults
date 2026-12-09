@@ -1,6 +1,6 @@
 # Post-quantum readiness evidence (internal)
 
-Current peer-bootstrap policy and the independent authentication admission gate
+Current peer-bootstrap policy and the separate independent authentication review
 are recorded in [peer trust and review](peer-trust-and-authentication-review.md).
 The [path inventory](pqc-path-inventory.json) separates implemented paths from
 exclusions. Historical first-observation peer acceptance below is superseded;

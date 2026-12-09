@@ -56,18 +56,13 @@ from the trusted operator channel. This peer mechanism does not upgrade public
 Web PKI, an email provider, OPAQUE's Ristretto255 exchange or software signing.
 See the path inventory before making a broader claim.
 
-## Authentication review gate
+## Separate authentication review
 
-The existing ADR-0020 and OPAQUE feasibility evidence require independent
-cryptographic/application review. No such approval of the current composition
-has been found. This change does not manufacture that approval or treat tests,
-CodeQL or an implementation review as its equivalent.
-
-`authentication-review.json` therefore records **pending**. The standard package
-and site publication workflows, and direct `release-set.ps1 publish`, fail closed
-before publication without an approved record. Internal builds, plans and local
-tests remain possible. The gate is intentionally distinct from the exact-source
-CodeQL gate, which remains required as well. No workflow is dispatched here.
+ADR-0020 and the OPAQUE feasibility evidence describe the need for independent
+cryptographic and application review. The current record is **pending**.
+Package publication, site deployment and direct coordinated publication do not
+check that record. Track the review separately. The package workflow still
+requires exact-source CodeQL; neither it nor tests count as independent review.
 
 The reviewer must evaluate the two-secret OPAQUE composition and exact dependency
 graph, Argon2id/entropy/failure boundaries, credential and origin/installation
@@ -88,12 +83,13 @@ server, portal authentication code, shared protocol packages, Cargo lock and
 the shipped authentication WASM. Store the independent report under
 `docs/security/reviews/`, record the reviewer/organization, subject digest and
 report SHA-256, and resolve the findings before setting status to approved.
-The gate loads both record and report from the release commit, not an untracked
-local file. Changing reviewed source invalidates the digest. A later documentation
-commit may retain approval only when those reviewed bytes have not changed.
-Tracked changes or untracked authentication helpers in the publication checkout
-also fail the gate, preventing a historical approval from covering locally
-modified code that a publication stages.
+The standalone verifier loads the record and report from the review commit,
+not an untracked local file. Changing reviewed source invalidates the digest.
+A later documentation commit may retain approval only if the reviewed bytes
+have not changed.
+Tracked changes or untracked authentication helpers in the checkout also fail
+the standalone verification, so a historical approval does not cover later
+local edits.
 This record is an owner-maintained attestation and relies on repository review
 and source control; it is not a new reviewer PKI or audit certification.
 
@@ -101,11 +97,9 @@ and source control; it is not a new reviewer PKI or audit certification.
 node scripts/release/authentication-review.mjs verify SOURCE_SHA RECEIPT.json
 ```
 
-Review by a qualified reviewer separate from the implementation author remains
-the unresolved admission requirement. This does not require inventing a
-certification or treating an automated scan as an independent review.
-Local implementation and test evidence cannot close it. Historical internal-MVP
-approvals are not promoted into approval of this current source.
+A qualified reviewer separate from the implementation author is still needed.
+Local tests, automated scans and historical internal-MVP approvals are not
+approval of the current source.
 
 ## Maintained lifecycle inventory
 
