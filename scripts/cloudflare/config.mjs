@@ -71,12 +71,13 @@ export function validateConfig(value, file) {
   }
   if (value.sites) {
     const sites = value.sites;
-    if (Object.keys(sites).some(key => !['adminOrigin', 'customerOrigin', 'adminEmails', 'emailLogin', 'adminAccess'].includes(key))
+    if (Object.keys(sites).some(key => !['adminOrigin', 'customerOrigin', 'adminEmails', 'emailLogin', 'adminAccess', 'requireTrustedDevice'].includes(key))
       || ![sites.adminOrigin, sites.customerOrigin].every(origin => validIntakeOrigin(origin) && !new URL(origin).port)
       || new Set([value.origin, sites.adminOrigin, sites.customerOrigin].map(origin => new URL(origin).hostname)).size !== 3
       || !Array.isArray(sites.adminEmails) || !sites.adminEmails.length
       || sites.adminEmails.some(email => typeof email !== 'string' || !/^[^\s@<>]{1,64}@[^\s@<>]{1,190}$/.test(email))
       || (sites.emailLogin !== undefined && typeof sites.emailLogin !== 'boolean')
+      || (sites.requireTrustedDevice !== undefined && typeof sites.requireTrustedDevice !== 'boolean')
       || (sites.adminAccess !== undefined && typeof sites.adminAccess !== 'boolean')
       || (sites.emailLogin && !value.emailFrom && !value.customerEmail?.enabled)) throw Error('Invalid separated site configuration');
     if (value.workerName.length > 53) throw Error('Worker name is too long for separated targets');

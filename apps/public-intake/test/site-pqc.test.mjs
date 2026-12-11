@@ -27,7 +27,7 @@ test('fresh accounts require PQ by default even without enable flags; only expli
 async function fixture(t,realm='manage'){
  const db=new LocalD1();t.after(()=>db.close());
  for(const file of ['0001_trials.sql','0009_site_pqc.sql'])db.database.exec(await readFile(new URL('../cloudflare/migrations/'+file,import.meta.url),'utf8'));
- const env={INTAKE_KEY:randomBytes(32).toString('hex'),CUSTOMER_PQC_AUTH:'1',CLOUD_ADMIN_PQC_AUTH:'1'};
+ const env={INTAKE_KEY:randomBytes(32).toString('hex'),CUSTOMER_PQC_AUTH:'1',CLOUD_ADMIN_PQC_AUTH:'1',SITE_REQUIRE_TRUSTED_DEVICE:'1'};
  const now=Date.now(),key=await encryptionKey(env.INTAKE_KEY,'fixture-pqc'),store=new TrialStore(db,null,null,()=>now,await limiterKey(env.INTAKE_KEY));
  let principal=realm==='manage'?{kind:'email',email:randomBytes(8).toString('hex')+'@example.invalid',authenticatedAt:now}:{kind:'admin',subject:randomBytes(8).toString('hex'),authenticatedAt:now};
  let token=randomBytes(32).toString('base64url'),challengeCookie='';
@@ -165,4 +165,33 @@ for(const realm of ['manage','admin'])test(`${realm}: explicit revocation needs 
  const recovered=await f.complete(replacement,await f.start(replacement,'recover',{recoveryCode:enrolled.value.recoveryCode}));
  assert.equal(recovered.status,200);assert.equal((await f.call('/status')).value.authenticated,true);
  assert.equal((await f.call('/start',{mode:'recover',keyId:device.keyId,publicKey:device.publicKey,recoveryCode:enrolled.value.recoveryCode})).status,403);
+});
+
+
+test('regular Admin and Manage sign-in enrolls a new browser without recovery or revoking existing devices',async t=>{
+ for(const realm of ['manage','admin'])await t.test(realm,async t=>{
+  const f=await fixture(t,realm);delete f.env.SITE_REQUIRE_TRUSTED_DEVICE;
+  const runner=makeKey();await f.complete(runner,await f.start(runner));
+  const primary={...f.principal};delete primary.pqcId;f.primary=primary;f.session=randomBytes(32).toString('base64url');
+  assert.equal((await f.call('/status')).value.recoveryRequired,false);
+  const browser=makeKey(),enrolled=await f.complete(browser,await f.start(browser));
+  assert.equal(enrolled.status,200);assert.equal(enrolled.value.recoveryCode,undefined);
+  assert.equal((await f.call('/status')).value.devices.length,2);
+  f.primary=primary;assert.equal((await f.complete(runner,await f.start(runner,'login'))).status,200);
+ });
+});
+
+test('trusted runner approves one browser with PQ proof without recovery or revoking itself',async t=>{
+ const f=await fixture(t,'admin'),runner=makeKey(),browser=makeKey();
+ await f.complete(runner,await f.start(runner));
+ const binding=await f.start(runner,'approve-device',{targetKeyId:browser.keyId,targetPublicKey:browser.publicKey});
+ assert.equal(binding.targetPublicKey,browser.publicKey);
+ const approved=await f.complete(runner,binding);assert.equal(approved.status,200);
+ const primary={...f.principal};delete primary.pqcId;f.primary=primary;f.session=randomBytes(32).toString('base64url');
+ const forged=makeKey();assert.equal((await f.call('/start',{mode:'enroll',keyId:forged.keyId,publicKey:forged.publicKey,approvalToken:approved.value.approvalToken})).status,403);
+ const enrollment=await f.start(browser,'enroll',{approvalToken:approved.value.approvalToken});
+ assert.equal((await f.complete(browser,enrollment)).status,200);
+ assert.equal((await f.call('/status')).value.devices.length,2);
+ f.primary=primary;assert.equal((await f.call('/start',{mode:'enroll',keyId:browser.keyId,publicKey:browser.publicKey,approvalToken:approved.value.approvalToken})).status,403);
+ assert.equal((await f.complete(runner,await f.start(runner,'login'))).status,200);
 });

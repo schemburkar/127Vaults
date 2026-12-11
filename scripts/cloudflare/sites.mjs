@@ -34,6 +34,7 @@ export function siteConfig(config, state, surface, assets) {
     common.vars.SITE_SURFACE = surface;
     common.vars.CUSTOMER_PORTAL_ENABLED = '1';
     common.vars.CUSTOMER_PQC_AUTH = '1';
+    common.vars.SITE_REQUIRE_TRUSTED_DEVICE = config.sites.requireTrustedDevice ? '1' : '0';
     common.vars.CUSTOMER_EMAIL_STORAGE = '1';
     common.vars.CUSTOMER_EMAIL_LOGIN = '1';
     common.vars.CUSTOMER_MANUAL_MAIL = (config.customerEmail ? config.customerEmail.enabled : config.sites.emailLogin) ? '0' : '1';

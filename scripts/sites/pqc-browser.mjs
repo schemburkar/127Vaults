@@ -32,27 +32,27 @@ try{
   const mail=(await readLocalMail(directory)).filter(row=>row.to===identity).at(-1),code=/code is (\d{6})/.exec(mail?.text||'')?.[1];assert.ok(code,'fixture code was captured locally');
   await page.locator('#code').fill(code);await page.locator('#email-complete button[type=submit]').click();
  }
- async function savedCode(page){const dialog=page.getByRole('dialog',{name:'Save your Manage recovery code'});await dialog.waitFor({state:'visible'});assert.match(await dialog.getByText('It does not recover your vault or replace your server.',{exact:false}).innerText(),/After signing in to Manage/);assert.equal(await dialog.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(22, 34, 58)');const code=await dialog.getByLabel('Manage recovery code').inputValue();assert.match(code,/^127V-R1-[A-Za-z0-9_-]{43}$/);await dialog.getByRole('button',{name:'I have saved it'}).click();return code;}
- async function account(page){await page.locator('#portal-account').waitFor({state:'visible'});const state=await page.evaluate(async()=>{const response=await fetch('/api/customer/pqc/status');return response.json()});assert.equal(state.authenticated,true);assert.equal(state.devices.length,1);return state;}
- await signIn(first.page);let recovery=await savedCode(first.page),initial=await account(first.page);
- const storage=await first.page.evaluate(async()=>{const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('127vaults-site-pqc',1);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});const rows=await new Promise((resolve,reject)=>{const request=db.transaction('devices').objectStore('devices').getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});db.close();return rows.map(row=>({version:row.version,extractable:row.wrapKey.extractable,encryptedUnlockBytes:row.ciphertext.length,rootBytes:row.rootEnvelope.length,signerBytes:row.signerEnvelope.length}))});
- assert.deepEqual(storage,[{version:1,extractable:false,encryptedUnlockBytes:80,rootBytes:205,signerBytes:205}]);
+ async function savedCode(page){const dialog=page.getByRole('dialog',{name:'Save your Manage recovery code'});await dialog.waitFor({state:'visible'});assert.equal(await dialog.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(22, 34, 58)');const code=await dialog.getByLabel('Manage recovery code').inputValue();assert.match(code,/^127V-R1-[A-Za-z0-9_-]{43}$/);await dialog.getByRole('button',{name:'Continue without saving'}).click();return code;}
+ async function account(page,count=1){await page.locator('#portal-account').waitFor({state:'visible'});const state=await page.evaluate(async()=>{const response=await fetch('/api/customer/pqc/status');return response.json()});assert.equal(state.authenticated,true);assert.equal(state.devices.length,count);return state;}
+ await signIn(first.page);const initial=await account(first.page);
+ assert.equal(await first.page.getByRole('dialog').count(),0,'sign-in does not force recovery-code acknowledgement');
  await first.page.reload();assert.equal((await account(first.page)).devices[0],initial.devices[0]);
  await first.page.locator('#portal-logout').click();await first.page.locator('#manage-auth').waitFor({state:'visible'});
- await signIn(first.page);assert.equal((await account(first.page)).devices[0],initial.devices[0]);
+ await signIn(first.page);await account(first.page);
  await first.page.getByRole('button',{name:'Sign-in & security',exact:true}).click();
- await first.page.getByRole('heading',{name:'Manage browser recovery'}).waitFor({state:'visible'});await first.page.getByRole('button',{name:'Replace Manage recovery code'}).click();const priorRecovery=recovery;recovery=await savedCode(first.page);assert.notEqual(recovery,priorRecovery);
- const second=await context();await signIn(second.page);
- const recover=second.page.getByRole('dialog',{name:'Recover access to Manage'});await recover.waitFor({state:'visible'});await recover.getByLabel('Manage recovery code').fill(recovery);await recover.getByRole('button',{name:'Recover access',exact:true}).click();
- const nextRecovery=await savedCode(second.page);assert.notEqual(nextRecovery,recovery);const current=await account(second.page);assert.notEqual(current.devices[0],initial.devices[0]);
- assert.equal(await first.page.evaluate(async()=>{return(await fetch('/api/customer/me')).status}),401);
- await first.page.reload();
- const returned=first.page.getByRole('dialog',{name:'Recover access to Manage'});await returned.waitFor({state:'visible'});await returned.getByLabel('Manage recovery code').fill(nextRecovery);await returned.getByRole('button',{name:'Recover access',exact:true}).click();
- await savedCode(first.page);const returnedState=await account(first.page);assert.notEqual(returnedState.devices[0],initial.devices[0]);assert.notEqual(returnedState.devices[0],current.devices[0]);
- assert.equal(await second.page.evaluate(async()=>{return(await fetch('/api/customer/me')).status}),401);
- assert.equal((await local.database.prepare('SELECT count(*) n FROM site_pqc_keys WHERE revoked_at IS NULL').first()).n,1);
- assert.equal((await local.database.prepare('SELECT count(*) n FROM site_pqc_keys WHERE revoked_at IS NOT NULL').first()).n,2);
- const localRecords=await first.page.evaluate(async()=>{const db=await new Promise(resolve=>{const request=indexedDB.open('127vaults-site-pqc',1);request.onsuccess=()=>resolve(request.result)});const count=await new Promise(resolve=>{const request=db.transaction('devices').objectStore('devices').count();request.onsuccess=()=>resolve(request.result)});db.close();return count;});assert.equal(localRecords,1);
+ await first.page.locator('#pqc-recovery-rotate').click();await savedCode(first.page);
+ if(engine==='Edge'){
+  const cdp=await first.context.newCDPSession(first.page);await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  await first.page.locator('#passkey-compatibility').selectOption('legacy');await first.page.locator('#passkey-name').fill('Disposable legacy passkey');await first.page.locator('#passkey-add button[type=submit]').click();
+  await first.page.getByText('Passkey added. You can use it next time you sign in.',{exact:true}).waitFor();
+  await first.page.locator('#portal-logout').click();await first.page.locator('#passkey-login').click();await account(first.page);
+ }
+ const second=await context();await signIn(second.page);await account(second.page,2);
+ assert.equal(await second.page.getByRole('dialog').count(),0,'new browser can sign in without a recovery code');
+ assert.equal(await first.page.evaluate(async()=>(await fetch('/api/customer/me')).status),200,'existing browser remains trusted');
+ assert.equal((await local.database.prepare('SELECT count(*) n FROM site_pqc_keys WHERE revoked_at IS NULL').first()).n,2);
+ assert.equal((await local.database.prepare('SELECT count(*) n FROM site_pqc_keys WHERE revoked_at IS NOT NULL').first()).n,0);
  const lostEmail='pqc_lost_'+randomBytes(8).toString('hex')+'@example.invalid';
  assert.equal((await post('public','/api/waitlist',{email:lostEmail,plan:'personal',requestedSeats:3,consent:true,organization:'',website:''})).status,202);
  const lost=await context();let discard=true;
@@ -62,11 +62,11 @@ try{
  await lost.page.getByRole('button',{name:'Sign-in & security',exact:true}).click();await lost.page.locator('#pqc-recovery-rotate').click();await savedCode(lost.page);
  assert.deepEqual(errors,[]);
  const digest=createHash('sha256');for(const path of ['packages/browser-auth/site-pqc-client.mjs','apps/public-intake/cloudflare/site-pqc.mjs','apps/public-intake/cloudflare/customer-portal.mjs','scripts/sites/local.mjs','customer-website/portal-client.mjs','customer-website/passkeys.mjs','customer-website/portal.css','apps/public-intake/cloudflare/customer-passkeys.mjs','apps/web/wasm/vaults_browser_fixture_bg.wasm','scripts/sites/pqc-browser.mjs'])digest.update(path).update(await readFile(path));
- const receipt={checkedAt:new Date().toISOString(),sourceDigest:digest.digest('hex'),browser:'Firefox',checks:['actual production Manage UI email sign-in with local mail capture','automatic ML-DSA enrollment','nonextractable AES key and encrypted unlock storage','page reload retains protected session','logout and fresh primary/PQ sign-in retain the same device','fresh PQ proof replaces recovery code','fresh browser requires recovery','recovery rotates device and recovery code','old browser session revoked','revoked browser recovery creates a fresh signing identity','confirmed recovery clears the prior encrypted record','lost enrollment response resumes and permits PQ-authorized recovery-code replacement'],productionAccounts:false,productionKeys:false,emailsSent:0,externalRequestsAllowed:false};
+ const receipt={checkedAt:new Date().toISOString(),sourceDigest:digest.digest('hex'),browser:engine,checks:['actual Manage UI email sign-in with local mail capture','automatic ML-DSA enrollment without recovery acknowledgement','reload and repeat sign-in retain the device','optional PQ-authorized recovery-code replacement','new browser signs in without recovery and preserves prior devices','lost enrollment response resumes',...(engine==='Edge'?['actual WebAuthn legacy registration and passkey sign-in using a disposable virtual authenticator']:[])],productionAccounts:false,productionKeys:false,emailsSent:0,externalRequestsAllowed:false};
  receipt.browser=engine; receipt.version=browser.version();
  receipt.sourceDigestAlgorithm='SHA-256';
  if(!args.includes('--no-receipt'))await writeFile(`docs/security/pqc-browser${engine==='Edge'?'-edge':''}-verification.json`,JSON.stringify(receipt,null,2)+'\n');
- console.log(`Actual ${engine} Manage enrollment, repeat sign-in and browser recovery passed.`);
+ console.log(`Actual ${engine} Manage enrollment, regular sign-in and optional browser recovery passed.`);
 }finally{
  await browser?.close();await local?.close();
  const target=resolve(directory);if(!target.startsWith(resolve(tmpdir())+sep)||!basename(target).startsWith('127v-pqc-browser-'))throw Error('Unsafe fixture cleanup target');

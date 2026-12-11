@@ -33,6 +33,7 @@ export async function handleLicenseValidation(request, env, store, release, now,
   if (!await store.allow('licence-validation', `${match[1]}:${digest}`, 24, 86400000)) fail(429, 'rate_limited');
   const input = await body(request);
   if (retired) {
+    if (!retired.revocation) fail(403, 'retired_installation');
     if (match[2] !== 'refresh' || Object.keys(input).join(',') !== 'installationId' || input.installationId !== retired.installationId) fail(403, 'retired_installation');
     return { status: 'replaced', license: retired.license, revocation: retired.revocation };
   }

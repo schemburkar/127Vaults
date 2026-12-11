@@ -22,8 +22,13 @@ Manage's protected email-account session retains its PQ gate. Both portals
 support explicit self-revocation using a fresh purpose-bound ML-DSA proof.
 Recovery needs recent primary authentication, the independent random 256-bit
 recovery code and possession of a fresh PQ identity. It replaces the code and
-revokes prior identities; primary authentication cannot re-enroll a registered
-account whose devices were revoked. The initial Admin credential is supplied
+revokes prior identities. Regular sign-in automatically proves possession of a new
+PQ browser key after recent primary authentication and does not revoke existing
+devices. Saving a recovery code is optional. Operators can explicitly set
+`sites.requireTrustedDevice: true` for the stricter policy: new devices then need
+recovery or a one-use approval signed by an existing trusted device. The default
+primary-authenticated enrollment policy makes primary authentication the trust
+root; automatic PQ proof is not an independent second factor. The initial Admin credential is supplied
 through the existing trusted operator setup channel. Initial Manage identity
 is established through its documented email/passkey primary authentication;
 this is not a claim of a PQ email provider or PQ first-contact Web PKI.
@@ -70,10 +75,17 @@ Release delivery and site verification use the same primary/PQ ceremonies.
 Their ML-DSA private identity and recovery code are stored in
 `secretsDirectory/admin-pqc-device.json`, inside the existing restricted
 directory, never in source, browser code, logs or receipts. An existing account
-requires its registered identity or explicit recovery; there is no primary-only
-fallback. Network retries cover initial primary sign-in and reads only, never
+uses its registered identity for repeat logins. New enrollment after primary
+authentication is automatic by default. Under explicit strict policy, a new
+identity requires recovery or an existing trusted device’s approval. Network retries cover initial primary sign-in and reads only, never
 one-use completion. Browser and automation devices share the Admin policy;
-provision the operational device through the trusted setup/recovery process.
+provision the operational device through the primary and PQ enrollment process.
+For strict-policy browser enrollment, save the browser’s public JSON request,
+review it with `node scripts/ops/approve-admin-browser.mjs --request REQUEST.json`,
+then add `--confirm --output PRIVATE-APPROVAL.json` on the existing trusted
+runner. Paste its one-use token into that browser within five minutes. The
+grant binds the exact key, origin and account, requires runner PQ proof and
+new-browser PQ possession, and does not revoke the runner.
 
 ## Qualification
 

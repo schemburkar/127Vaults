@@ -1373,19 +1373,17 @@ test('Admin rolls a verified preview license once; customer activates with the c
   const preview = await previewResponse.json();
   assert.equal(preview.expiresAt, expiresAt);
   const base = { installationId, licenseId: preview.licenseId, retired: true };
-  assert.equal((await call({ ...base, revocation: license })).status, 400);
-  const createRevocation = overrides => issueLicenseRevocation({ privateKeyPem: oldPrivate, keyId: 'preview',
-    installationId, licenseId: preview.licenseId, revokedAt: 'now', allowClassicalIssuer: true, ...overrides });
-  assert.equal((await call({ ...base, revocation: createRevocation({installationId:randomUUID()}) })).status, 400);
-  const revocation = createRevocation({});
-  assert.equal((await call({ ...base, retired: false, revocation })).status, 409);
+  assert.equal((await call({ ...base, revocation: license })).status, 409);
+  assert.equal((await call({ ...base, retired: false })).status, 409);
   assert.equal((await store.get(id)).version, before.version);
-  const response = await call({ ...base, revocation });
+  const response = await call(base);
   assert.equal(response.status, 200, await response.clone().text()); assert.equal((await response.json()).replacementReady, true);
-  assert.equal((await call({ ...base, revocation })).status, 409);
+  const version = (await store.get(id)).version;
+  assert.equal((await call(base)).status, 200);
+  assert.equal((await store.get(id)).version, version, 'duplicate confirmation does not rotate grants');
   const staged = await store.get(id);
   assert.equal(staged.trial.activatedAt, before.trial.activatedAt);
-  assert.equal(staged.trial.replacementHistory.at(-1).revocation, revocation);
+  assert.equal(staged.trial.replacementHistory.at(-1).revocation, null);
   assert.equal((await handleRequest(request(a.base, undefined, a.token), custEnv)).status, 401);
   const invitation = await (await f.get(admin + '/' + id + '/invitation', f.operatorToken)).json();
   const token = /#[a-f0-9]{64}\.([A-Za-z0-9_-]{43})/.exec(invitation.message)[1];

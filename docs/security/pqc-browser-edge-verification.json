@@ -1,25 +1,20 @@
 {
-  "checkedAt": "2026-12-04T14:28:41.394Z",
-  "sourceDigest": "16df50c3538271bfc48a67b188a3efa3370ed2c84ebc1a572e2cd9f15ef9fc41",
+  "checkedAt": "2026-12-11T12:46:04.623Z",
+  "sourceDigest": "d5bcfacf35c1a900590ede9fe97d18a7c757b5d6a3df55260bd5411bfe00f0d1",
   "browser": "Edge",
   "checks": [
-    "actual production Manage UI email sign-in with local mail capture",
-    "automatic ML-DSA enrollment",
-    "nonextractable AES key and encrypted unlock storage",
-    "page reload retains protected session",
-    "logout and fresh primary/PQ sign-in retain the same device",
-    "fresh PQ proof replaces recovery code",
-    "fresh browser requires recovery",
-    "recovery rotates device and recovery code",
-    "old browser session revoked",
-    "revoked browser recovery creates a fresh signing identity",
-    "confirmed recovery clears the prior encrypted record",
-    "lost enrollment response resumes and permits PQ-authorized recovery-code replacement"
+    "actual Manage UI email sign-in with local mail capture",
+    "automatic ML-DSA enrollment without recovery acknowledgement",
+    "reload and repeat sign-in retain the device",
+    "optional PQ-authorized recovery-code replacement",
+    "new browser signs in without recovery and preserves prior devices",
+    "lost enrollment response resumes",
+    "actual WebAuthn legacy registration and passkey sign-in using a disposable virtual authenticator"
   ],
   "productionAccounts": false,
   "productionKeys": false,
   "emailsSent": 0,
   "externalRequestsAllowed": false,
-  "version": "158.0.4370.45",
+  "version": "158.0.4370.61",
   "sourceDigestAlgorithm": "SHA-256"
 }

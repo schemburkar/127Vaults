@@ -1,5 +1,5 @@
 import {requireAdminPqc} from './admin-auth.mjs';
-import { previewIssuerPin, verifiedPreviewLicense, verifiedPreviewRevocation } from './preview-license-rollover.mjs';
+import { previewIssuerPin, verifiedPreviewLicense } from './preview-license-rollover.mjs';
 import { clientGrant, clientArtifact, personalTrialAccess } from './client-downloads.mjs';
 import { handleLicenseValidation, signedValidation } from './license-validation.mjs';
 import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
@@ -357,6 +357,11 @@ async function dispatch(request, env, now, schedule) {
       const pin = previewIssuerPin(env);
       if (!pin) fail(404, 'not_found');
       if (!['GET', 'POST'].includes(request.method)) fail(405, 'method_not_allowed');
+      // A repeated confirmation must not rotate the fresh grant.
+      if (request.method === 'POST' && record?.replacementActivation?.previewTerms &&
+        input?.retired === true && input.installationId === record.replacementActivation.installationId &&
+        input.licenseId === record.replacementActivation.licenseId &&
+        Object.keys(input).sort().join(',') === 'installationId,licenseId,retired') return json(200, summary(record, mailer));
       if (!previewRolloverEligible(record, at)) fail(409, 'preview_rollover_unavailable');
       const old = await verifiedPreviewLicense(record, pin, at).catch(() => null);
       if (!old) fail(409, 'invalid_preview_license');
@@ -364,16 +369,14 @@ async function dispatch(request, env, now, schedule) {
       if (signingKey.algorithm.name !== 'ML-DSA-65' || !previewRolloverTarget(catalogue)) fail(409, 'preview_rollover_target_unavailable');
       if (request.method === 'GET') return json(200, { installationId: old.installationId, licenseId: old.licenseId,
         keyId: pin.keyId, expiresAt: old.expiresAt, maxUsers: old.maxActiveUsers });
-      if (Object.keys(input).sort().join(',') !== 'installationId,licenseId,retired,revocation' ||
+      if (Object.keys(input).sort().join(',') !== 'installationId,licenseId,retired' ||
         input.retired !== true || input.installationId !== old.installationId || input.licenseId !== old.licenseId) fail(409, 'installation_changed');
-      const revocation = await verifiedPreviewRevocation(input.revocation, pin, old, at).catch(() => null);
-      if (!revocation) fail(400, 'invalid_preview_revocation');
       const retiredAt = new Date(at).toISOString(), value = token();
       const link = `${customerOrigin}/trial?open=1#${id}.${value}`;
       const history = { installationId: old.installationId, licenseId: old.licenseId, license: record.license,
         refreshHashes: [...new Set([record.licenseMonitor?.refreshHash, record.billing?.refreshHash].filter(Boolean))],
-        revokedAt: revocation.revokedAt, revocation: input.revocation, replacedAt: null, reason: 'Admin verified and retired the preview issuer binding' };
-      record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: input.revocation,
+        retiredAt, revokedAt: null, revocation: null, replacedAt: null, reason: 'Admin retired the preview issuer binding; offline server not revoked' };
+      record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: null,
         replacementActivation: { installationId: old.installationId, licenseId: old.licenseId, retiredAt,
           previewTerms: { plan: old.plan, majorVersion: old.majorVersion, maxActiveUsers: old.maxActiveUsers, sequence: old.sequence, expiresAt: old.expiresAt },
           targetIssuerHash: await hash(publicKey) },
@@ -382,7 +385,7 @@ async function dispatch(request, env, now, schedule) {
         linkExpiresAt: new Date(Math.min(Date.parse(old.expiresAt), at + 30 * day)).toISOString(),
         sourceRevision: catalogue.sourceRevision, releaseHash: identity,
         invitation: { subject: 'Fresh 127Vaults setup is ready',
-          text: `Install a fresh server using this link:\n${link}\n\nThe original expiry and seat limit are unchanged. Do not restart the retired preview server. This does not migrate vault data.` } };
+          text: `Install a fresh server using this link:\n${link}\n\nThe original expiry and seat limit are unchanged. The old Manage binding and setup grants are retired. This does not stop or revoke a running offline server, or migrate vault data.` } };
       for (const field of ['licenseMonitor', 'portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil',
         'portalInstallerParent', 'emailState', 'emailAttemptedAt', 'emailAttemptId']) delete record[field];
       if (record.billing) {
@@ -658,7 +661,7 @@ async function dispatch(request, env, now, schedule) {
       const retired = record.replacementHistory?.find(item => item.installationId === record.replacementActivation.installationId
         && item.licenseId === record.replacementActivation.licenseId);
       const preview = record.replacementActivation.previewTerms;
-      if (!retired?.revocation || (preview
+      if (!retired || (!preview && !retired.revocation) || (preview
         ? signingKey.algorithm.name !== 'ML-DSA-65' || record.replacementActivation.targetIssuerHash !== await hash(publicKey)
         : !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'}))) fail(409, 'replacement_unavailable');
       // This snapshot was previously signature-checked and stored in the sealed trial record by Admin.

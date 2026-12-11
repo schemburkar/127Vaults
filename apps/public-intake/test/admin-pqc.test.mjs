@@ -10,7 +10,7 @@ import {adminDeviceDriver} from '../../../scripts/sites/fixtures/admin-device.mj
 
 test('all Admin route families require a live session-bound PQ device; operator secrets cannot bypass it',async t=>{
  const directory=await mkdtemp(join(tmpdir(),'127v-admin-gate-'));
- const local=await createLocalSites({directory,portalBindings:{admin:{SITE_CLASSICAL_DEVICE_AUTH:'1'}}});
+ const local=await createLocalSites({directory,portalBindings:{admin:{SITE_CLASSICAL_DEVICE_AUTH:'1',SITE_REQUIRE_TRUSTED_DEVICE:'1'}}});
  t.after(async()=>{await local.close();await rm(directory,{recursive:true,force:true});});
  const origin=local.origins.admin;
  const call=(path,input,cookie='',token)=>local.request('admin','/api/access-admin/'+path,{method:input===undefined?'GET':'POST',headers:{Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{}),...(token?{Authorization:'Bearer '+token}:{})},...(input===undefined?{}:{body:JSON.stringify(input)})});

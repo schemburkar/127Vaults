@@ -119,8 +119,8 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
     return { ...await response.json(), cookie: cookie + '; ' + response.headers.get('set-cookie').split(';')[0] };
   }
   const client = (type, challenge) => Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
-  async function register(name, algorithm = -49, expectedStatus = 200) {
-    const start = await begin('/register/options', { name });
+  async function register(name, algorithm = -49, expectedStatus = 200, compatibility = 'pqc') {
+    const start = await begin('/register/options', { name, compatibility });
     assert.equal(start.options.pubKeyCredParams.some(value => value.alg === algorithm), expectedStatus === 200);
     const pair = algorithm === -49 ? generateKeyPairSync('ml-dsa-65') : generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const jwk = pair.publicKey.export({ format: 'jwk' });
@@ -149,6 +149,10 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
     return f.protect(await post('/login/verify', { challengeId: start.challengeId, credential: assertion(key, start.options, bad) }, start.cookie));
   }
   await register('Classical-only credential', -7, 403);
+  const legacy = await register('Legacy browser', -7, 200, 'legacy');
+  assert.equal((await login(legacy)).status,200);
+  const legacyList=await (await f.get('/api/customer/passkeys',session)).json();
+  await post('/remove',{id:legacyList.passkeys.find(v=>v.name==='Legacy browser').id});
   const first = await register('Laptop');
   const second = await register('Phone', -49);
   const expired = await begin('/login/options', {}, '');

@@ -44,8 +44,8 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
   if (!path.startsWith('/api/customer/passkeys')) return null;
   const origin = env.CUSTOMER_ORIGIN ?? env.PUBLIC_INTAKE_ORIGIN;
   const rpID = new URL(origin).hostname;
-  // Operator-controlled compatibility deployment flag; never read from requests.
-  const allowClassical = env.CUSTOMER_CLASSICAL_PASSKEYS === '1';
+  // Retained legacy credentials remain usable; new registration explicitly selects its suite.
+  const allowClassical = true;
   const account = principal?.kind === 'email'
     ? await limitIdentity(store.limiterKey, `passkey-account:${origin}:${principal.email}`) : null;
   const load = async id => {
@@ -109,16 +109,17 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
         canSignIn: canSignIn(value.publicKey, algorithms) };
     }));
     return json(200, { passkeys, recentSignIn: recentAuthentication(principal, now),
-      policy: { requiresPqc: !allowClassical, canRegister: algorithms.length > 0 } });
+      policy: { requiresPqc: false, canRegister: true, defaultAlgorithm: 'pqc', pqcAvailable: availableAlgorithms(false).length > 0, legacyAvailable: true } });
   }
   if (!recentAuthentication(principal, now)) reject(403, 'recent_sign_in_required');
   if (path === '/api/customer/passkeys/register/options' && request.method === 'POST') {
-    const value = await input(request, ['name']);
+    const value = await input(request, ['name', 'compatibility']);
+    if(value.compatibility!==undefined&&!['pqc','legacy'].includes(value.compatibility))reject(400,'invalid_request');
     const label = name(value.name);
     const { results } = await store.db.prepare('SELECT id FROM customer_passkeys WHERE account = ?').bind(account).all();
     if (results.length >= 20) reject(409, 'passkey_limit');
     const existing = await Promise.all(results.map(row => load(row.id)));
-    const algorithms = await passkeyAlgorithms({ allowClassical });
+    const algorithms = value.compatibility==='legacy' ? [-7,-257] : await passkeyAlgorithms();
     const options = await generateRegistrationOptions({ rpID, rpName: '127Vaults Manage',
       userID: from64(account), userName: principal.email, attestationType: 'none',
       supportedAlgorithmIDs: algorithms, authenticatorSelection: { residentKey: 'required', userVerification: 'required' },

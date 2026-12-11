@@ -81,14 +81,23 @@ function recoveryPrompt(realm,label){return new Promise((resolve,reject)=>{
  submit.textContent='Recover access';submit.type='submit';submit.className='button primary';cancel.textContent='Cancel';cancel.type='button';cancel.className='button secondary';actions.className='portal-table-actions';actions.append(cancel,submit);form.append(title,help,input,actions);dialog.append(form);document.body.append(dialog);
  const close=()=>{dialog.close();dialog.remove();};cancel.onclick=()=>{close();reject(Error('Use a registered browser or your recovery code to continue.'));};dialog.oncancel=event=>{event.preventDefault();cancel.click();};form.onsubmit=event=>{event.preventDefault();const value=input.value.trim();input.value='';close();resolve(value);};dialog.showModal();
 });}
+function adminEnrollmentPrompt(record){return new Promise((resolve,reject)=>{
+ const dialog=document.createElement('dialog'),title=document.createElement('h2'),help=document.createElement('p'),requestValue=document.createElement('textarea'),input=document.createElement('input'),submit=document.createElement('button'),recover=document.createElement('button'),cancel=document.createElement('button');
+ title.textContent='Approve this Admin browser';help.textContent='On an existing trusted Admin device or release runner, approve this public device request. Compare the complete request before approving. Paste its one-use approval token below. This preserves existing devices and requires their PQ proof.';
+ requestValue.readOnly=true;requestValue.value=JSON.stringify({keyId:record.keyId,publicKey:record.publicKey});requestValue.setAttribute('aria-label','Public browser enrollment request');
+ input.type='password';input.maxLength=43;input.setAttribute('aria-label','Trusted-device approval token');
+ submit.textContent='Enroll approved browser';submit.onclick=()=>{if(!/^[-A-Za-z0-9_]{43}$/.test(input.value.trim()))return;const approvalToken=input.value.trim();close();resolve({approvalToken});};
+ const close=()=>{input.value='';dialog.close();dialog.remove();};
+ recover.textContent='Use recovery code instead';recover.onclick=()=>{close();resolve(null);};cancel.textContent='Cancel';cancel.onclick=()=>{close();reject(Error('Browser enrollment cancelled.'));};dialog.oncancel=e=>{e.preventDefault();cancel.click();};dialog.append(title,help,requestValue,input,submit,recover,cancel);document.body.append(dialog);dialog.showModal();
+});}
 function showRecoveryCode(code,label,realm){
  const dialog=document.createElement('dialog'),title=document.createElement('h2'),help=document.createElement('p'),value=document.createElement('textarea'),save=document.createElement('button'),done=document.createElement('button'),actions=document.createElement('div');
  const manage=realm==='manage';nameRecoveryDialog(dialog,title,help,manage);
  title.textContent=manage?'Save your Manage recovery code':'Save your recovery code';
- help.textContent=manage?'Save this code somewhere safe outside this browser. After signing in to Manage, use it to register a new browser if you lose access to this one. It does not recover your vault or replace your server.':label+': Keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';
- value.value=code;value.readOnly=true;value.rows=2;value.spellcheck=false;value.setAttribute('aria-label',manage?'Manage recovery code':'Recovery code');dialog.oncancel=event=>event.preventDefault();
+ help.textContent=manage?'Optional: save this code somewhere safe outside this browser. After signing in to Manage, use it to register a new browser if you lose access to this one. It does not recover your vault or replace your server.':label+': Optionally keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';
+ value.value=code;value.readOnly=true;value.rows=2;value.spellcheck=false;value.setAttribute('aria-label',manage?'Manage recovery code':'Recovery code');dialog.oncancel=()=>{value.value='';dialog.remove();};
  save.type='button';save.className='button secondary';save.textContent='Download recovery code';save.onclick=()=>{const blob=new Blob([`127Vaults device recovery\n${label}\n${location.origin}\n${code}\n`],{type:'text/plain'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='127vaults-'+label.toLowerCase().replaceAll(' ','-')+'-recovery.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
- done.type='button';done.className='button primary';done.textContent='I have saved it';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};actions.className='portal-table-actions';actions.append(save,done);dialog.append(title,help,value,actions);document.body.append(dialog);dialog.showModal();
+ done.type='button';done.className='button primary';done.textContent='Continue without saving';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};actions.className='portal-table-actions';actions.append(save,done);dialog.append(title,help,value,actions);document.body.append(dialog);dialog.showModal();
 }
 const pending=new Map();
 export function ensureSitePqc(realm='manage',options={}){
@@ -109,11 +118,16 @@ export function ensureSitePqc(realm='manage',options={}){
   let record=await makeRecord(realm,state.account);
   const previous=await readRecord(storageId+':previous');
   if(previous&&state.devices.includes(await recordId(state.account,previous))&&!state.devices.includes(await recordId(state.account,record))){record=previous;await replaceRecord(storageId,record);}
-  const mode=state.devices.includes(await recordId(state.account,record))?'login':state.registered||state.devices.length?'recover':'enroll';
+  let mode=state.devices.includes(await recordId(state.account,record))?'login':state.recoveryRequired&&(state.registered||state.devices.length)?'recover':'enroll';
   const label=realm==='manage'?'Manage account':options.base?'Cloud tenant administration':'Admin workspace';
+  let approvalToken;
+  if(mode==='recover'&&realm==='admin'){
+   const approved=await adminEnrollmentPrompt(record);
+   if(approved){approvalToken=approved.approvalToken;mode='enroll';}
+  }
   const recoveryCode=mode==='recover'?await recoveryPrompt(realm,label):undefined;
   if(mode==='recover')record=await createSitePqcRecord(realm,state.account);
-  const binding=await request(base,'/start',{mode,keyId:record.keyId,publicKey:record.publicKey,...(recoveryCode?{recoveryCode}:{})});
+  const binding=await request(base,'/start',{mode,keyId:record.keyId,publicKey:record.publicKey,...(recoveryCode?{recoveryCode}:{}),...(approvalToken?{approvalToken}:{})});
   if(binding.version!==1||binding.origin!==location.origin||binding.account!==state.account||binding.keyId!==record.keyId||binding.publicKey!==record.publicKey||binding.purpose!==`${realm}-pqc-${mode}`||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=Date.now()||binding.expiresAt>Date.now()+300000||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||Object.keys(binding).length!==8)throw Error('Invalid device protection binding.');
   if(mode==='recover')await replaceRecord(storageId,record,true);
   const signature=await sitePqcSign(realm,state.account,record,mode==='login'?1:8,binding);
@@ -121,7 +135,8 @@ export function ensureSitePqc(realm='manage',options={}){
   if(result.authenticated!==true)throw Error('Device protection was not confirmed.');
   if(result.recoveryCode!==undefined&&!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(result.recoveryCode))throw Error('Invalid recovery response.');
   await clearPreviousRecord(storageId);
-  if(result.recoveryCode)showRecoveryCode(result.recoveryCode,label,realm);
+  // Regular sign-in has no recovery dialog. Explicit strict policy can offer a skippable backup.
+  if(result.recoveryCode&&state.recoveryRequired)showRecoveryCode(result.recoveryCode,label,realm);
  })().finally(()=>pending.delete(pendingId));pending.set(pendingId,work);return work;
 }
 

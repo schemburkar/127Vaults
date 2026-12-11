@@ -11,7 +11,7 @@ import {protectedDirectory,saveJson} from '../cloudflare/config.mjs';
 // The server owns the five-minute, one-use expiry. Allow a small clock lead in
 // the client's maximum-lifetime sanity check without accepting expired bindings.
 const challengeLifetimeMs=300000,serverClockLeadMs=30000;
-export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers={}}={}){
+export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers={},approveDevice}={}){
  const origin=config.sites?.adminOrigin??config.origin;
  if(!config.secretsDirectory)throw Error('A protected operator device directory is required');
  await protectedDirectory(config.secretsDirectory);
@@ -31,7 +31,7 @@ export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers=
  await call('session',{},true);const state=await call('pqc/status');
  if(state.required!==true||typeof state.account!=='string'||!/^[-A-Za-z0-9_]{43}$/.test(state.account)||!Array.isArray(state.devices)||state.devices.length>10||state.devices.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))||(device.account&&device.account!==state.account))throw Error('Invalid operator PQ account binding');
  const id=(await import('node:crypto')).createHash('sha256').update(state.account+':'+device.keyId).digest('hex');
- const mode=state.devices?.includes(id)?'login':state.registered?'recover':'enroll';
+ const mode=state.devices?.includes(id)?'login':state.recoveryRequired&&state.registered?'recover':'enroll';
  if(mode==='recover'&&!device.recoveryCode)throw Error('Operator device needs approved recovery; provide its recovery code in the protected device record. No primary-only fallback is allowed.');
  const binding=await call('pqc/start',{mode,keyId:device.keyId,publicKey:device.publicKey,...(mode==='recover'?{recoveryCode:device.recoveryCode}:{})});
  const receivedAt=Date.now();
@@ -41,5 +41,15 @@ export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers=
  device.account=state.account;
  if(completed.recoveryCode){if(!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(completed.recoveryCode))throw Error('Invalid recovery code');device.recoveryCode=completed.recoveryCode;}
  await saveJson(file,device);
+ if(approveDevice){
+  if(Object.keys(approveDevice).sort().join(',')!=='keyId,publicKey'||!/^[-A-Za-z0-9_]{43}$/.test(approveDevice.keyId)||!/^[-A-Za-z0-9_]{2603}$/.test(approveDevice.publicKey))throw Error('Invalid public browser request');
+  const binding=await call('pqc/start',{mode:'approve-device',keyId:device.keyId,publicKey:device.publicKey,targetKeyId:approveDevice.keyId,targetPublicKey:approveDevice.publicKey});
+  const at=Date.now();
+  if(Object.keys(binding).length!==10||binding.version!==1||binding.origin!==origin||binding.account!==state.account||binding.keyId!==device.keyId||binding.publicKey!==device.publicKey||binding.purpose!=='admin-pqc-approve-device'||binding.targetKeyId!==approveDevice.keyId||binding.targetPublicKey!==approveDevice.publicKey||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=at||binding.expiresAt>at+challengeLifetimeMs+serverClockLeadMs)throw Error('Invalid browser approval binding');
+  const signature=signPqcSignature(createPrivateKey(device.privateKeyPem),8,Buffer.from(JSON.stringify(binding,Object.keys(binding).sort()))).toString('base64url');
+  const result=await call('pqc/complete',{challengeId:binding.challengeId,signature});
+  if(result.authenticated!==true||!/^[-A-Za-z0-9_]{43}$/.test(result.approvalToken||''))throw Error('Browser approval not confirmed');
+  return {approvalToken:result.approvalToken,expiresAt:result.expiresAt};
+ }
  return {...headers,Cookie:cookie};
 }

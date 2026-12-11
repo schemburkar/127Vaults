@@ -20,6 +20,7 @@
   <p id="passkey-recent" hidden>Sign in again to add, rename, or remove passkeys. <button id="passkey-reauth" type="button" class="button secondary" data-passkey-control>Verify with a passkey</button> You can also sign out and sign in with an email code.</p>
   <ul id="passkey-list" class="portal-passkey-list"></ul>
   <form id="passkey-add" class="portal-passkey-row">
+    <label class="access-field">Passkey compatibility<select id="passkey-compatibility"><option value="pqc">Post-quantum (ML-DSA, default)</option><option value="legacy">Legacy browser/device (ES256 or RS256)</option></select></label>
     <label class="access-field">Name this passkey<input id="passkey-name" maxlength="80" required placeholder="For example, Windows laptop"></label>
     <button class="button primary" type="submit" data-passkey-control>Add a passkey</button>
   </form>

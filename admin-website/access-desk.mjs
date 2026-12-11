@@ -261,14 +261,8 @@ async function refresh() {
       if (row.replacementRequest) act('Issue replacement license', 'replace-installation', { installationId: row.replacementRequest.installationId, retired: true }, `Issue a replacement license for ${row.replacementRequest.installationId}? The customer confirmed the old installation is retired. Preserve the original expiry and limits. The signed old-license revocation must be applied on an old server if reachable.`);
       if (row.previewRolloverAvailable) act('Move preview license to 0.1.28', 'preview-rollover', async () => {
         const preview = await (await api(`/${row.id}/preview-rollover`)).json();
-        const revocation = prompt(
-          `Old installation: ${preview.installationId}\nLicense ID: ${preview.licenseId}\nOld issuer key: ${preview.keyId}\n` +
-          `Expires: ${preview.expiresAt}\nMaximum users: ${preview.maxUsers}\n\n` +
-          'Paste the signed revocation JSON produced offline with the old issuer. Never paste a private key.');
-        if (revocation === null) return null;
-        if (!revocation.trim().startsWith('{') || revocation.length > 2048) throw Error('Paste only the signed revocation JSON.');
-        return { installationId: preview.installationId, licenseId: preview.licenseId, retired: true, revocation };
-      }, 'Confirm the old server is stopped and will not be restarted. The existing setup link and downloads will stop working. The same entitlement will allow a fresh setup with its original expiry and seat limit. No vault data is migrated.');
+        return { installationId: preview.installationId, licenseId: preview.licenseId, retired: true };
+      }, 'Retire the old Manage binding and enable a fresh setup? Existing setup links and download grants will stop working. Expiry and seat limits stay the same. This does not stop or revoke a running offline server, or migrate vault data. Offline revocation is a separate operation.');
       if (row.replacementRequest || row.replacementCount || row.replacementReady) act('Download old license revocation', 'revocation', undefined);
       if (row.canPreviewInvitation) act('Preview existing invitation', 'invitation', undefined);
       if (row.canPreviewInvitation) act('Extend link expiry (keep URL)', 'extend-link', () => {

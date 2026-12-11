@@ -29,7 +29,7 @@ export async function sitePqcState(env,store,realm,origin,principal,key){
  const enrolled=await store.db.prepare('SELECT 1 FROM site_pqc_recovery WHERE account = ?').bind(account).first();
  const registered=Boolean(enrolled)||results.length>0||Boolean(await store.db.prepare('SELECT 1 FROM site_pqc_keys WHERE account = ? LIMIT 1').bind(account).first());
  const required=registered||env.SITE_CLASSICAL_DEVICE_AUTH!=='1';
- return{account,required,registered,authenticated:results.some(row=>row.id===principal.pqcId),devices:results.map(row=>row.id)};
+ return{account,required,registered,recoveryRequired:env.SITE_REQUIRE_TRUSTED_DEVICE==='1',authenticated:results.some(row=>row.id===principal.pqcId),devices:results.map(row=>row.id)};
 }
 async function input(request,allowed){
  let value;try{value=JSON.parse(await rawBody(request,12288));}catch{reject(400,'invalid_pqc');}
@@ -45,20 +45,33 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
  if(request.method!=='POST'||request.headers.get('origin')!==origin)reject(403,'forbidden');
  if(!state.required)return json(200,{required:false});
  if(path===base+'/start'){
-  const value=await input(request,['mode','keyId','publicKey','recoveryCode']);
-  if(!['login','enroll','recover','renew-recovery','revoke'].includes(value.mode))reject(400,'invalid_pqc');
+  const value=await input(request,['mode','keyId','publicKey','recoveryCode','approvalToken','targetKeyId','targetPublicKey']);
+  if(!['login','enroll','recover','renew-recovery','revoke','approve-device'].includes(value.mode))reject(400,'invalid_pqc');
   pqcBytes(value.keyId,32);pqcBytes(value.publicKey,1952);
   if(!Number.isSafeInteger(principal.authenticatedAt)||principal.authenticatedAt>now||now-principal.authenticatedAt>600000)reject(403,'recent_sign_in_required');
   if(!await store.allow('site-pqc-start',account,20,3600000))reject(429,'rate_limited');
   const id=await hash(`${account}:${value.keyId}`);
-  if(value.mode==='login'||value.mode==='renew-recovery'||value.mode==='revoke'){
+  let approvalId=null,approver=state.authenticated?principal.pqcId:null;
+  if(value.mode==='approve-device'){
+   if(realm!=='admin'||!state.authenticated)reject(403,'pqc_device_required');
+   pqcBytes(value.targetKeyId,32);pqcBytes(value.targetPublicKey,1952);
+  }
+  if(value.mode==='enroll'&&value.approvalToken!==undefined){
+   if(realm!=='admin')reject(403,'invalid_pqc');pqcBytes(value.approvalToken,32);
+   const row=await store.db.prepare('SELECT payload FROM site_pqc_challenges WHERE id = ? AND account = ? AND expires_at > ?').bind(value.approvalToken,account,now).first();
+   if(!row)reject(403,'invalid_pqc');
+   const grant=await unseal(row.payload,key,`site-pqc-challenge:${value.approvalToken}`);
+   if(grant.kind!=='enrollment-approval'||grant.origin!==origin||grant.keyId!==value.keyId||grant.publicKey!==value.publicKey||!state.devices.includes(grant.approver))reject(403,'invalid_pqc');
+   approvalId=value.approvalToken;approver=grant.approver;
+  }
+  if(value.mode==='login'||value.mode==='renew-recovery'||value.mode==='revoke'||value.mode==='approve-device'){
    if(['renew-recovery','revoke'].includes(value.mode)&&!state.authenticated)reject(403,'pqc_device_required');
    const row=await store.db.prepare('SELECT payload FROM site_pqc_keys WHERE id = ? AND account = ? AND revoked_at IS NULL').bind(id,account).first();
    if(!row)reject(403,'pqc_device_required');
    const saved=await unseal(row.payload,key,`site-pqc-key:${id}`);
    if(saved.publicKey!==value.publicKey||saved.origin!==origin||saved.realm!==realm)reject(403,'invalid_pqc');
   }else if(value.mode==='enroll'){
-   if(state.registered&&!state.authenticated)reject(403,'pqc_device_required');
+   if(state.recoveryRequired&&state.registered&&!state.authenticated&&!approvalId)reject(403,'pqc_device_required');
    if(state.devices.length>=10)reject(409,'pqc_device_limit');
   }
   let recoveryDigest=null,recoveryVersion=null;
@@ -70,8 +83,8 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
    if(!row)reject(403,'invalid_recovery_code');recoveryVersion=row.version;
   }
   const challengeId=token(),browser=token();
-  const binding={version:1,purpose:`${realm}-pqc-${value.mode}`,origin,account,keyId:value.keyId,publicKey:value.publicKey,challengeId,expiresAt:now+300000};
-  const saved={binding,mode:value.mode,id,browser:await hash(browser),session:await hash(sessionToken||''),initial:!state.registered,approver:state.authenticated?principal.pqcId:null,recoveryDigest,recoveryVersion};
+  const binding={version:1,purpose:`${realm}-pqc-${value.mode}`,origin,account,keyId:value.keyId,publicKey:value.publicKey,challengeId,expiresAt:now+300000,...(value.mode==='approve-device'?{targetKeyId:value.targetKeyId,targetPublicKey:value.targetPublicKey}:{})};
+  const saved={binding,mode:value.mode,id,browser:await hash(browser),session:await hash(sessionToken||''),initial:!state.registered,approver,approvalId,recoveryDigest,recoveryVersion};
   await store.db.prepare('INSERT INTO site_pqc_challenges (id,account,session,browser,payload,expires_at) VALUES (?,?,?,?,?,?)').bind(challengeId,account,saved.session,saved.browser,await seal(saved,key,`site-pqc-challenge:${challengeId}`),binding.expiresAt).run();
   return json(200,binding,{'Set-Cookie':cookie(realm,browser)});
  }
@@ -84,7 +97,13 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
    ||saved.session!==await hash(sessionToken||'')||saved.browser!==await hash(readCookie(request,cookieName(realm))||''))reject(403,'invalid_pqc');
   if(!await verifySitePqc(b.publicKey,saved.mode==='login'?1:8,canonical(b),value.signature))reject(403,'invalid_pqc');
   let recoveryCode;
-  if(saved.mode==='revoke'){
+  if(saved.mode==='approve-device'){
+   if(!state.authenticated||principal.pqcId!==saved.id||!state.devices.includes(saved.id))reject(403,'pqc_device_required');
+   const approvalToken=token(),expiresAt=now+300000;
+   const grant={kind:'enrollment-approval',origin,keyId:b.targetKeyId,publicKey:b.targetPublicKey,approver:saved.id};
+   await store.db.prepare('INSERT INTO site_pqc_challenges (id,account,session,browser,payload,expires_at) VALUES (?,?,?,?,?,?)').bind(approvalToken,account,'approval','approval',await seal(grant,key,`site-pqc-challenge:${approvalToken}`),expiresAt).run();
+   return json(200,{authenticated:true,approvalToken,expiresAt});
+  }else if(saved.mode==='revoke'){
    if(!state.authenticated||principal.pqcId!==saved.id||!state.devices.includes(saved.id))reject(403,'pqc_device_required');
    const changed=await store.db.prepare('UPDATE site_pqc_keys SET revoked_at = ? WHERE id = ? AND account = ? AND revoked_at IS NULL RETURNING id').bind(now,saved.id,account).first();
    if(!changed)reject(409,'pqc_state_changed');
@@ -106,9 +125,12 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
     statements.push(store.db.prepare('UPDATE site_pqc_keys SET revoked_at = ? WHERE account = ? AND id != ? AND EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ? AND digest = ? AND version = ?)').bind(now,account,saved.id,account,saved.recoveryDigest,saved.recoveryVersion));
     statements.push(store.db.prepare('UPDATE site_pqc_recovery SET digest = ?,version = version + 1 WHERE account = ? AND digest = ? AND version = ?').bind(next,account,saved.recoveryDigest,saved.recoveryVersion));
    }else{
-    const guard=saved.initial?'NOT EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ?) AND NOT EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ?)':'EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ? AND id = ? AND revoked_at IS NULL)';
-    const args=saved.initial?[account,account]:[account,saved.approver];
+    let guard=saved.initial?'NOT EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ?) AND NOT EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ?)':saved.approver?'EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ? AND id = ? AND revoked_at IS NULL)':'? = ?';
+    const args=saved.initial?[account,account]:[account,saved.approver||account];
+    if(!saved.initial&&!saved.approver&&state.recoveryRequired)reject(403,'pqc_device_required');
+    if(saved.approvalId){guard+=' AND EXISTS (SELECT 1 FROM site_pqc_challenges WHERE id = ? AND account = ? AND expires_at > ?)';args.push(saved.approvalId,account,now);}
     statements.push(store.db.prepare(`INSERT INTO site_pqc_keys (id,account,payload,created_at) SELECT ?,?,?,? WHERE ${guard} AND (SELECT count(*) FROM site_pqc_keys WHERE account = ? AND revoked_at IS NULL) < 10`).bind(saved.id,account,payload,now,...args,account));
+    if(saved.approvalId)statements.push(store.db.prepare('DELETE FROM site_pqc_challenges WHERE id = ? AND account = ?').bind(saved.approvalId,account));
     if(saved.initial){
      recoveryCode='127V-R1-'+token();const digest=await limitIdentity(store.limiterKey,`site-pqc-recovery:${account}:${recoveryCode}`);
      statements.push(store.db.prepare('INSERT INTO site_pqc_recovery (account,digest) SELECT ?,? WHERE EXISTS (SELECT 1 FROM site_pqc_keys WHERE id = ? AND account = ?) ON CONFLICT(account) DO NOTHING').bind(account,digest,saved.id,account));

@@ -35,11 +35,11 @@ export async function renderPasskeys(emailSession) {
     protection=document.createElement('section');protection.id='pqc-device-settings';protection.className='manage-browser-recovery';
     const heading=document.createElement('h3'),help=document.createElement('p'),button=document.createElement('button');
     heading.textContent='Manage browser recovery';
-    help.textContent='Use this code after signing in to Manage to register a new browser if you lose access to this one. It does not recover your vault or replace your server. Replacing the code invalidates the previous one.';
+    help.textContent='This optional code can recover registered device access. Regular sign-in does not require saving it. It does not recover your vault or replace your server. Replacing the code invalidates the previous one.';
     button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace Manage recovery code';button.dataset.passkeyControl='';
     button.onclick=()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('manage');});
     const revoke=document.createElement('button');revoke.id='pqc-device-revoke';revoke.type='button';revoke.className='button secondary';revoke.textContent='Revoke this browser';revoke.dataset.passkeyControl='';
-    revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this browser for Manage? You will need your Manage recovery code to register a browser again.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('manage');location.reload();});
+    revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this browser for Manage? You can sign in again and register this browser.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('manage');location.reload();});
     const actions=document.createElement('div');actions.className='portal-table-actions';actions.append(button,revoke);
     protection.append(heading,help,actions);$('passkey-settings').append(protection);
   }
@@ -49,7 +49,7 @@ export async function renderPasskeys(emailSession) {
   policy.textContent = result.policy?.canRegister === false
     ? 'Passkey setup is temporarily unavailable. You can keep signing in with email codes.'
     : result.policy?.requiresPqc
-      ? 'Manage requires ML-DSA passkeys. If your current passkey provider doesn’t support ML-DSA, use email codes to sign in.' : '';
+      ? 'ML-DSA passkeys need a compatible provider. Choose Legacy browser/device when your provider does not support ML-DSA.' : 'ML-DSA is the default. Choose Legacy browser/device for existing browsers and devices. Both kinds can sign in; legacy passkeys do not provide post-quantum signatures.';
   policy.hidden = !policy.textContent;
   $('passkey-add').hidden = !result.recentSignIn || result.policy?.canRegister === false || !window.PublicKeyCredential || !window.isSecureContext;
   const list = $('passkey-list');
@@ -76,7 +76,7 @@ export async function renderPasskeys(emailSession) {
       await portalApi('passkeys/rename', { id: passkey.id, name: name.value }); await renderPasskeys(true);
     }); });
     remove.addEventListener('click', () => run(async () => {
-      if (!await confirmManageAction('Remove passkey',`Remove “${passkey.name}”? You can sign in with an email code and your registered browser or recovery code.`)) return;
+      if (!await confirmManageAction('Remove passkey',`Remove “${passkey.name}”? You can still sign in with an email code.`)) return;
       await portalApi('passkeys/remove', { id: passkey.id });
       if (passkey.current) location.reload();
       else await renderPasskeys(true);
@@ -102,7 +102,7 @@ export function setupPasskeys(onSignedIn) {
     event.preventDefault();
     const context = { operation: 'register' };
     run(async () => {
-      const { challengeId, options } = await portalApi('passkeys/register/options', { name: $('passkey-name').value });
+      const { challengeId, options } = await portalApi('passkeys/register/options', { name: $('passkey-name').value, compatibility: $('passkey-compatibility').value });
       context.requiresPqc = options.pubKeyCredParams.every(({ alg }) => [-49, -48, -50].includes(alg));
       const credential = await navigator.credentials.create({ publicKey: { ...options,
         challenge: decode(options.challenge), user: { ...options.user, id: decode(options.user.id) },

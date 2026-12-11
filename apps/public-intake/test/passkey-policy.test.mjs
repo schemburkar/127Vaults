@@ -18,7 +18,7 @@ test('default passkey suites require PQ and compatibility must be explicitly ena
   } finally { SettingsService.runtimeSupportsPQC = original; }
 });
 
-test('Manage lists retained credentials and compatibility without changing the passkey policy', async t => {
+test('Manage retains legacy sign-in and reports explicit PQ and legacy registration choices', async t => {
   t.mock.method(SettingsService, 'runtimeSupportsPQC', () => true);
   const origin = 'https://manage.example.test', email = 'passkeys@example.test';
   const rateLimitKey = await limiterKey(randomBytes(32).toString('hex'));
@@ -39,14 +39,14 @@ test('Manage lists retained credentials and compatibility without changing the p
     { CUSTOMER_ORIGIN: origin, ...env }, store, 2000, { kind: 'email', email, authenticatedAt: 1000 }, key,
     () => assert.fail('listing is read only'), (status, value) => Response.json(value, { status }))).json());
   const standard = await list({});
-  assert.deepEqual(standard.policy, { requiresPqc: true, canRegister: true });
-  assert.deepEqual(standard.passkeys.map(row => row.canSignIn), [false, true]);
+  assert.deepEqual(standard.policy, { requiresPqc: false, canRegister: true, defaultAlgorithm:'pqc',pqcAvailable:true,legacyAvailable:true });
+  assert.deepEqual(standard.passkeys.map(row => row.canSignIn), [true, true]);
   assert.ok(standard.passkeys.every(row => !('publicKey' in row)));
   const compatible = await list({ CUSTOMER_CLASSICAL_PASSKEYS: '1' });
-  assert.deepEqual(compatible.policy, { requiresPqc: false, canRegister: true });
+  assert.deepEqual(compatible.policy, { requiresPqc: false, canRegister: true, defaultAlgorithm:'pqc',pqcAvailable:true,legacyAvailable:true });
   assert.deepEqual(compatible.passkeys.map(row => row.canSignIn), [true, true]);
   t.mock.method(SettingsService, 'runtimeSupportsPQC', () => false);
   const unavailable = await list({});
-  assert.deepEqual(unavailable.policy, { requiresPqc: true, canRegister: false });
-  assert.deepEqual(unavailable.passkeys.map(row => row.canSignIn), [false, false]);
+  assert.deepEqual(unavailable.policy, { requiresPqc: false, canRegister: true, defaultAlgorithm:'pqc',pqcAvailable:false,legacyAvailable:true });
+  assert.deepEqual(unavailable.passkeys.map(row => row.canSignIn), [true, false]);
 });
