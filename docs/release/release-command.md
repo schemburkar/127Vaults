@@ -34,7 +34,41 @@ entitlement bound to a retired issuer cannot use **Replace server** to move to
 the new issuer. Reopening its invitation cannot change its issuer. For a clean
 test, use a separately approved, unbound entitlement on the current catalogue;
 keep the old entitlement record and do not enable classical verification in
-the active release as a workaround.
+the active release as a workaround. For an eligible activated preview, use the
+separate Admin rollover below if the old signing key is available.
+
+### One-time preview licence rollover in Admin
+
+Leave this off for routine deployments. To arm it for the 0.1.28 cutover, add
+`previewLicenseIssuer: { "keyId": "<old issuer id>", "publicKey": "<old Ed25519 public PEM>" }`
+to the private separated-site deployment config. Take the public key from the
+verified preview release, not from a user-supplied licence. Deploying this config
+passes the pin only to Admin. The old private key stays offline; it is never
+added to a Worker or uploaded.
+
+1. Stop the old server. In Admin, open the eligible request's **Move preview
+   license to 0.1.28** action. Review the old installation and licence IDs,
+   expiry, and user limit. Cancel the prompt while preparing the revocation.
+2. Create the signed revocation offline using the archived preview issuer:
+
+   ```powershell
+   node scripts/ops/issue-license-revocation.mjs --private-key <old-private-key-file> --key-id <old-key-id> --installation-id <installation-id> --license-id <license-id> --revoked-at now --allow-classical-issuer true --output <new-revocation-json>
+   ```
+
+3. Reopen the action, paste the signed revocation JSON, and confirm that the
+   old server is stopped. Admin verifies both old signatures, retires only that
+   binding, records the old licence and revocation in history, and invalidates
+   its existing grants and link. It sends no email. The new link is available
+   from **Preview existing invitation** or in Manage under **Ready for fresh
+   installation**.
+4. Use the new link with an empty 0.1.28 server. The current issuer signs the
+   replacement with the original expiry and seat limit. The old ID cannot
+   reactivate. Apply the signed revocation to the old server if it is ever
+   brought back for read-only/export; Manage does not remotely stop it.
+
+Remove the optional Admin pin after the eligible previews are staged. New
+activations still use the current ML-DSA pin. Coupon or zero-cost checkout alone
+does not activate a server: unbound entitlements already activate normally.
 
 ## Required process for every package publication
 

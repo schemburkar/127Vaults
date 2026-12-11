@@ -45,6 +45,10 @@ export function siteConfig(config, state, surface, assets) {
     if (surface === 'admin') common.triggers.crons = base.triggers.crons;
     if (surface === 'admin') {
       common.vars.CLOUD_ADMIN_PQC_AUTH='1';
+      if (config.previewLicenseIssuer) Object.assign(common.vars, {
+        PREVIEW_ROLLOVER_KEY_ID: config.previewLicenseIssuer.keyId,
+        PREVIEW_ROLLOVER_PUBLIC_KEY: config.previewLicenseIssuer.publicKey,
+      });
       common.assets.run_worker_first = [...base.assets.run_worker_first, '/cloud-tenants/api/*'];
       if (config.cloudAdmin) Object.assign(common.vars, {
         CLOUD_ADMIN_ACCESS_ISSUER: config.cloudAdmin.accessIssuer, CLOUD_ADMIN_ACCESS_AUDIENCE: config.cloudAdmin.accessAudience,

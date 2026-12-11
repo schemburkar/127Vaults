@@ -63,6 +63,10 @@ async function api(path = '', value) {
     if (response.status === 401) { $('inbox').hidden = true; clearInvitation(); $('requests').replaceChildren(); }
     if (error.error === 'link_retention_limit') throw Error('The requested link expiry exceeds this request’s retention period. Choose fewer days.');
     if (error.error === 'email_not_configured') throw Error('Customer email is not configured. Copy the invitation and send it manually.');
+    if (error.error === 'invalid_preview_revocation') throw Error('The signed revocation does not match this preview license or installation. Nothing changed.');
+    if (error.error === 'invalid_preview_license') throw Error('The saved license could not be verified with the configured preview issuer. Nothing changed.');
+    if (error.error === 'preview_rollover_unavailable' || error.error === 'installation_changed') throw Error('This preview installation is no longer eligible or has changed. Refresh the request. Nothing changed.');
+    if (error.error === 'preview_rollover_target_unavailable') throw Error('The verified 0.1.28 ML-DSA release is not active. Nothing changed.');
     if (error.error === 'email_already_attempted') throw Error('Email was already attempted. Refresh its status. If needed, replace the private link before sending another invitation.');
     throw Error(error.error === 'owner_required' ? 'This action requires owner access.' : error.error === 'access_required' ? 'Access key not accepted.' : error.error === 'state_changed'
       ? 'This request has changed. Refresh before approving it again.' : 'The action could not be completed. Refresh and try again.');
@@ -221,7 +225,8 @@ async function refresh() {
               ? 'The customer notification is automatic. Check its status in the request grid; copying this preview is optional and can cause a duplicate if sent manually.'
               : 'Automatic delivery is off. Use Send or Resend existing invitation when available, or copy the message for manual delivery.';
             status(action === 'invitation' ? 'Invitation preview opened. No email sent.' : `${label} completed. ${emailEffect(action, row)} Refresh to check the submission result.`);
-          } else if (action === 'replace-installation') status('Replacement license issued. The customer can use the existing private link to download it. Review and send the replacement invitation if needed.');
+          } else if (action === 'preview-rollover') status('Preview binding retired. The same entitlement is ready for a fresh install. Open Preview existing invitation for the new setup link. No email was sent.');
+          else if (action === 'replace-installation') status('Replacement license issued. The customer can use the existing private link to download it. Review and send the replacement invitation if needed.');
           else status(`${label} completed. ${emailEffect(action, row)}${data.hasRevocation ? ' Download and apply the signed revocation on the trial server to revoke its installed license.' : ''}`);
         } catch (error) { if(!embedded||selectedRequest===row.id)status(error.message); }
         finally { button.disabled = false; actionPending = false; }
@@ -254,7 +259,17 @@ async function refresh() {
         return { days, expectedExpiresAt: row.expiresAt };
       });
       if (row.replacementRequest) act('Issue replacement license', 'replace-installation', { installationId: row.replacementRequest.installationId, retired: true }, `Issue a replacement license for ${row.replacementRequest.installationId}? The customer confirmed the old installation is retired. Preserve the original expiry and limits. The signed old-license revocation must be applied on an old server if reachable.`);
-      if ((row.replacementRequest || row.replacementCount)) act('Download old license revocation', 'revocation', undefined);
+      if (row.previewRolloverAvailable) act('Move preview license to 0.1.28', 'preview-rollover', async () => {
+        const preview = await (await api(`/${row.id}/preview-rollover`)).json();
+        const revocation = prompt(
+          `Old installation: ${preview.installationId}\nLicense ID: ${preview.licenseId}\nOld issuer key: ${preview.keyId}\n` +
+          `Expires: ${preview.expiresAt}\nMaximum users: ${preview.maxUsers}\n\n` +
+          'Paste the signed revocation JSON produced offline with the old issuer. Never paste a private key.');
+        if (revocation === null) return null;
+        if (!revocation.trim().startsWith('{') || revocation.length > 2048) throw Error('Paste only the signed revocation JSON.');
+        return { installationId: preview.installationId, licenseId: preview.licenseId, retired: true, revocation };
+      }, 'Confirm the old server is stopped and will not be restarted. The existing setup link and downloads will stop working. The same entitlement will allow a fresh setup with its original expiry and seat limit. No vault data is migrated.');
+      if (row.replacementRequest || row.replacementCount || row.replacementReady) act('Download old license revocation', 'revocation', undefined);
       if (row.canPreviewInvitation) act('Preview existing invitation', 'invitation', undefined);
       if (row.canPreviewInvitation) act('Extend link expiry (keep URL)', 'extend-link', () => {
         const answer = prompt('Extra days for this link (1–60). Keeps the same URL and does not extend the license or trial.', '30');

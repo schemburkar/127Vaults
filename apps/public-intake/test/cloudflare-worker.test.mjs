@@ -20,6 +20,7 @@ import { TrialStore } from '../cloudflare/store.mjs';
 import { handleRequest, prune } from '../cloudflare/worker.mjs';
 import { stageAssets } from '../../../scripts/cloudflare/config.mjs';
 import { issueSelfHostedLicense } from '../../../scripts/ops/issue-self-hosted-license.mjs';
+import { issueLicenseRevocation } from '../../../scripts/ops/issue-license-revocation.mjs';
 import { handleBilling, syncSubscription, billingWebhook, reconcileBilling } from '../cloudflare/billing.mjs';
 import { verifyWebhook } from '../cloudflare/dodo.mjs';
 import { issuer, hash } from '../cloudflare/crypto.mjs';
@@ -735,7 +736,7 @@ async function fixture(t, options = {}) {
   const archive = 'synthetic private archive', sha256 = createHash('sha256').update(archive).digest('hex');
   const catalogue = { schemaVersion: 1, sourceRevision: 'a'.repeat(40), issuerPublicKeys: publicKeys,
     ...(options.serverMajorVersion === undefined ? {} : { serverMajorVersion: options.serverMajorVersion }),
-    artifacts: [{ id: 'server', filename: 'server.tar', label: 'Server', sizeBytes: Buffer.byteLength(archive), sha256,
+    artifacts: [{ id: 'server', filename: options.serverFilename ?? 'server.tar', label: 'Server', sizeBytes: Buffer.byteLength(archive), sha256,
       objectKey: 'releases/test/server.tar', etag: createHash('md5').update(archive).digest('hex') }] };
   if(options.clientArtifacts)catalogue.artifacts.push({...catalogue.artifacts[0],id:'desktop',filename:'desktop.zip',product:'desktop',platform:'windows-amd64'});
   const catalogueSource = JSON.stringify(catalogue);
@@ -1334,6 +1335,84 @@ test('an authenticated Manage owner receives the legacy issuer error without ret
   assert.equal(unchanged.version, row.version);
   assert.equal(unchanged.trial.license, license);
   assert.equal(unchanged.trial.installationId, installationId);
+});
+
+test('Admin rolls a verified preview license once; customer activates with the current issuer', async t => {
+  const legacy = generateKeyPairSync('ed25519');
+  const oldPublic = legacy.publicKey.export({ type: 'spki', format: 'pem' });
+  const oldPrivate = legacy.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const f = await fixture(t, { serverFilename: '127vaults-server-0.1.28-linux-amd64.tar.gz' });
+  const adminEnv = { ...f.env, SITE_SURFACE: 'admin', PREVIEW_ROLLOVER_KEY_ID: 'preview', PREVIEW_ROLLOVER_PUBLIC_KEY: oldPublic };
+  const custEnv = { ...f.env, SITE_SURFACE: 'customer' };
+  const request = (path, payload, bearer) => new Request(origin + path, { method: payload === undefined ? 'GET' : 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}) },
+    body: payload === undefined ? undefined : JSON.stringify(payload) });
+  const id = await f.submit(), a = await f.approve(id), installationId = randomUUID();
+  assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
+  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
+  const row = await store.get(id), expiresAt = row.trial.expiresAt;
+  const { license } = issueSelfHostedLicense({ privateKeyPem: oldPrivate, keyId: 'preview', installationId,
+    plan: 'commercial', maxActiveUsers: row.trial.maxUsers, sequence: 3, expiresAt, allowClassicalIssuer: true });
+  await store.save(row, { ...row.trial, license });
+  const before = await store.get(id);
+  const path = admin + '/' + id + '/preview-rollover';
+  const call = (payload, env = adminEnv) => f.direct(request(path, payload, f.operatorToken), env);
+  assert.equal((await handleRequest(request(path, undefined, f.operatorToken), adminEnv)).status, 401);
+  assert.equal((await handleRequest(request(path, undefined, f.operatorToken), custEnv)).status, 404);
+  assert.equal((await call(undefined, { ...adminEnv, PREVIEW_ROLLOVER_KEY_ID: undefined })).status, 404);
+  const noPin = await (await f.get(admin, f.operatorToken)).json();
+  assert.equal(noPin.requests.find(r => r.id === id).previewRolloverAvailable, false);
+  const eligible = await (await f.direct(request(admin, undefined, f.operatorToken), adminEnv)).json();
+  assert.equal(eligible.requests.find(r => r.id === id).previewRolloverAvailable, true);
+  const previewResponse = await call(); assert.equal(previewResponse.status, 200);
+  const preview = await previewResponse.json();
+  assert.equal(preview.expiresAt, expiresAt);
+  const base = { installationId, licenseId: preview.licenseId, retired: true };
+  assert.equal((await call({ ...base, revocation: license })).status, 400);
+  const createRevocation = overrides => issueLicenseRevocation({ privateKeyPem: oldPrivate, keyId: 'preview',
+    installationId, licenseId: preview.licenseId, revokedAt: 'now', allowClassicalIssuer: true, ...overrides });
+  assert.equal((await call({ ...base, revocation: createRevocation({installationId:randomUUID()}) })).status, 400);
+  const revocation = createRevocation({});
+  assert.equal((await call({ ...base, retired: false, revocation })).status, 409);
+  assert.equal((await store.get(id)).version, before.version);
+  const response = await call({ ...base, revocation });
+  assert.equal(response.status, 200, await response.clone().text()); assert.equal((await response.json()).replacementReady, true);
+  assert.equal((await call({ ...base, revocation })).status, 409);
+  const staged = await store.get(id);
+  assert.equal(staged.trial.activatedAt, before.trial.activatedAt);
+  assert.equal(staged.trial.replacementHistory.at(-1).revocation, revocation);
+  assert.equal((await handleRequest(request(a.base, undefined, a.token), custEnv)).status, 401);
+  const invitation = await (await f.get(admin + '/' + id + '/invitation', f.operatorToken)).json();
+  const token = /#[a-f0-9]{64}\.([A-Za-z0-9_-]{43})/.exec(invitation.message)[1];
+  const activate = value => handleRequest(request(a.base + '/activate', { installationId: value }, token), custEnv);
+  assert.equal((await activate(installationId)).status, 409);
+  const freshId = randomUUID();
+  assert.equal((await activate(freshId)).status, 200);
+  const fresh = await store.get(id);
+  const claims = verifyLicenseFile(fresh.trial.license, f.publicKeys, freshId);
+  assert.equal(claims.expiresAt, expiresAt);
+  assert.equal(claims.maxActiveUsers, before.trial.maxUsers);
+  assert.equal(claims.sequence, 4);
+  assert.equal(fresh.trial.activatedAt, before.trial.activatedAt);
+  assert.equal(fresh.trial.replacementHistory.at(-1).replacementInstallationId, freshId);
+});
+
+test('a settled zero-cost purchase with no server activates on the current issuer without rollover', async t => {
+  const f = await fixture(t, { serverFilename: '127vaults-server-0.1.28-linux-amd64.tar.gz' });
+  const id = await f.submit(), a = await f.approve(id);
+  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
+  const row = await store.get(id), paidThrough = new Date(Date.now() + 20 * 86400000).toISOString();
+  const subscriptionId = randomUUID(), mode = 'live_mode';
+  await store.save(row, { ...row.trial, kind: 'personal-purchase', billing: {
+    mode, status: 'active', subscriptionId, paidThrough, lastPayment: { amount: 0, status: 'succeeded' },
+    settlement: { version: 1, entitled: true, state: 'settled_discounted', mode, subscriptionId, periodEnd: paidThrough },
+  } });
+  assert.equal((await store.get(id)).trial.license, undefined);
+  const installationId = randomUUID();
+  assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
+  const installed = await store.get(id);
+  assert.equal(verifyLicenseFile(installed.trial.license, f.publicKeys, installationId).expiresAt, paidThrough);
+  assert.equal(installed.trial.replacementHistory, undefined);
 });
 
 test('Manage retirement enables ordinary fresh activation without renewing the entitlement', async t => {

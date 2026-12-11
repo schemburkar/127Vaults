@@ -1,4 +1,5 @@
 import {requireAdminPqc} from './admin-auth.mjs';
+import { previewIssuerPin, verifiedPreviewLicense, verifiedPreviewRevocation } from './preview-license-rollover.mjs';
 import { clientGrant, clientArtifact, personalTrialAccess } from './client-downloads.mjs';
 import { handleLicenseValidation, signedValidation } from './license-validation.mjs';
 import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
@@ -106,6 +107,12 @@ async function release(env) {
 }
 // All pre-entitlement trial records were issued for experimental server major 0.
 const entitledMajor = record => record?.serverMajorVersion ?? 0;
+const previewRolloverTarget = catalogue =>
+  /(?:^|-)server-0\.1\.28(?:-linux-amd64)?\.tar\.gz$/.test(catalogue.artifacts.find(asset => asset.id === 'server')?.filename ?? '');
+const previewRolloverEligible = (record, at) => record?.state === 'approved' && record.license && record.installationId
+  && !record.revocation && !record.replacementRequest && !record.replacementActivation && !record.convertedPurchaseId
+  && record.kind !== 'personal-trial' && !record.replacementHistory?.some(item => item.reason === 'Admin verified and retired the preview issuer binding')
+  && Date.parse(record.expiresAt) > at && (!record.billing || (record.kind === 'personal-purchase' && paidPersonalAccess(record, at)));
 async function entitledRelease(env, record) {
   const current = await release(env), major = entitledMajor(record);
   let selected = current;
@@ -296,28 +303,34 @@ async function dispatch(request, env, now, schedule) {
   if (path === '/api/access-admin/requests' && request.method === 'GET') {
     const { catalogue } = await release(env);
     const requests = await Promise.all((await store.list()).filter(row => row.trial?.kind !== 'personal-signup' && retained(row,at)).map(async row => {
-      let updateAvailable = false, downloadAvailable = false;
+      let updateAvailable = false, downloadAvailable = false, previewRolloverAvailable = false;
       if (row.trial?.state === 'approved') {
         try {
           const selected = await entitledRelease(env, row.trial);
           downloadAvailable = true; updateAvailable = row.trial.releaseHash !== selected.identity;
-        } catch (error) { if (!(error instanceof HttpError)) throw error; }
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          const pin = previewIssuerPin(env);
+          if (error.message === 'license_issuer_changed' && pin && previewRolloverTarget(catalogue) && previewRolloverEligible(row.trial, at)) {
+            previewRolloverAvailable = Boolean(await verifiedPreviewLicense(row.trial, pin, at).catch(() => null));
+          }
+        }
       }
       const notifications = env.CUSTOMER_EMAIL_STORAGE === '1' || env.CUSTOMER_EMAIL_PROVIDER === 'resend'
         ? (await store.db.prepare('SELECT purpose, state FROM customer_email_receipts WHERE request_id = ? ORDER BY rowid DESC').bind(row.id).all()).results : [];
-      return { ...row.contact, id: row.id, ...summary(row.trial, mailer), updateAvailable, downloadAvailable,
+      return { ...row.contact, id: row.id, ...summary(row.trial, mailer), updateAvailable, downloadAvailable, previewRolloverAvailable,
         customerNotifications: Object.fromEntries([...notifications].reverse().map(({purpose, state}) => [purpose, state])) };
     }));
     return json(200, { permissions: { download: true, manageInstallations: true, approveDevelopment:true }, requests, emailEnabled: Boolean(mailer),
       automaticCustomerEmail: resendCustomerEmailEnabled(env),
       sourceRevision: catalogue.sourceRevision, requestAlertsEnabled: requestAlertsEnabled(env) });
   }
-  const match = /^\/api\/(access-admin\/requests|trials)\/([a-f0-9]{64})(?:\/(approve|approve-development|extend|rotate|update-release|archive|unarchive|invitation|send-invitation|resend-invitation|extend-link|close|reject|erase|revocation|replacement-request|retire-installation|replace|replace-installation|replacement-revocation|activate|license|subscription|public-keys|ticket|installer|client-installer|client-artifacts\/[a-z0-9-]+|artifacts\/[a-z0-9-]+))?$/.exec(path);
+  const match = /^\/api\/(access-admin\/requests|trials)\/([a-f0-9]{64})(?:\/(approve|approve-development|extend|rotate|update-release|archive|unarchive|invitation|send-invitation|resend-invitation|extend-link|close|reject|erase|revocation|replacement-request|retire-installation|replace|replace-installation|preview-rollover|replacement-revocation|activate|license|subscription|public-keys|ticket|installer|client-installer|client-artifacts\/[a-z0-9-]+|artifacts\/[a-z0-9-]+))?$/.exec(path);
   if (!match) fail(404, 'not_found');
   const [, , id, action] = match;
   const row = await store.get(id); let record = row?.trial;
   // ML-DSA signatures need a larger, still bounded operator-only upload.
-  const input = request.method === 'POST' ? await body(request, admin && action === 'approve-development' ? 12288 : 2048) : null;
+  const input = request.method === 'POST' ? await body(request, admin && (action === 'approve-development' || action === 'preview-rollover') ? 12288 : 2048) : null;
   if (!admin && (action==='client-installer'||action?.startsWith('client-artifacts/'))) {
     if (!['GET','HEAD'].includes(request.method)) fail(405,'method_not_allowed');
     if (!row?.contact||!retained(row,at)||!await clientGrant(record,bearer,at)||!personalTrialAccess(record,env,at)) fail(401,'client_link_unavailable');
@@ -340,6 +353,45 @@ async function dispatch(request, env, now, schedule) {
       return json(200, { ...summary(record, mailer), email: row.contact.email, subject: invitation.subject, message: invitation.text });
     }
     if (action === 'revocation' && request.method === 'GET' && (record?.revocation || record?.previousRevocation)) return attachment('trial-revocation.json', record.revocation ?? record.previousRevocation);
+    if (action === 'preview-rollover') {
+      const pin = previewIssuerPin(env);
+      if (!pin) fail(404, 'not_found');
+      if (!['GET', 'POST'].includes(request.method)) fail(405, 'method_not_allowed');
+      if (!previewRolloverEligible(record, at)) fail(409, 'preview_rollover_unavailable');
+      const old = await verifiedPreviewLicense(record, pin, at).catch(() => null);
+      if (!old) fail(409, 'invalid_preview_license');
+      const { catalogue, publicKey, signingKey, identity } = await entitledRelease(env, { ...record, license: null });
+      if (signingKey.algorithm.name !== 'ML-DSA-65' || !previewRolloverTarget(catalogue)) fail(409, 'preview_rollover_target_unavailable');
+      if (request.method === 'GET') return json(200, { installationId: old.installationId, licenseId: old.licenseId,
+        keyId: pin.keyId, expiresAt: old.expiresAt, maxUsers: old.maxActiveUsers });
+      if (Object.keys(input).sort().join(',') !== 'installationId,licenseId,retired,revocation' ||
+        input.retired !== true || input.installationId !== old.installationId || input.licenseId !== old.licenseId) fail(409, 'installation_changed');
+      const revocation = await verifiedPreviewRevocation(input.revocation, pin, old, at).catch(() => null);
+      if (!revocation) fail(400, 'invalid_preview_revocation');
+      const retiredAt = new Date(at).toISOString(), value = token();
+      const link = `${customerOrigin}/trial?open=1#${id}.${value}`;
+      const history = { installationId: old.installationId, licenseId: old.licenseId, license: record.license,
+        refreshHashes: [...new Set([record.licenseMonitor?.refreshHash, record.billing?.refreshHash].filter(Boolean))],
+        revokedAt: revocation.revokedAt, revocation: input.revocation, replacedAt: null, reason: 'Admin verified and retired the preview issuer binding' };
+      record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: input.revocation,
+        replacementActivation: { installationId: old.installationId, licenseId: old.licenseId, retiredAt,
+          previewTerms: { plan: old.plan, majorVersion: old.majorVersion, maxActiveUsers: old.maxActiveUsers, sequence: old.sequence, expiresAt: old.expiresAt },
+          targetIssuerHash: await hash(publicKey) },
+        replacementHistory: [...(record.replacementHistory ?? []), history],
+        ticketHash: null, ticketUntil: 0, clientDownloads: [], tokenHash: await hash(value),
+        linkExpiresAt: new Date(Math.min(Date.parse(old.expiresAt), at + 30 * day)).toISOString(),
+        sourceRevision: catalogue.sourceRevision, releaseHash: identity,
+        invitation: { subject: 'Fresh 127Vaults setup is ready',
+          text: `Install a fresh server using this link:\n${link}\n\nThe original expiry and seat limit are unchanged. Do not restart the retired preview server. This does not migrate vault data.` } };
+      for (const field of ['licenseMonitor', 'portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil',
+        'portalInstallerParent', 'emailState', 'emailAttemptedAt', 'emailAttemptId']) delete record[field];
+      if (record.billing) {
+        record.billing = { ...record.billing };
+        delete record.billing.refreshToken; delete record.billing.refreshHash;
+      }
+      await store.save(row, record); // Single optimistic D1 write: conflict leaves the prior record untouched.
+      return json(200, summary(record, mailer));
+    }
     if (request.method !== 'POST') fail(405, 'method_not_allowed');
     if (record?.kind === 'personal-trial' && !['archive', 'unarchive', 'close', 'erase'].includes(action)) fail(409, 'action_unavailable');
     if (action === 'archive' || action === 'unarchive') {
@@ -605,8 +657,12 @@ async function dispatch(request, env, now, schedule) {
     if (!record.license && record.replacementActivation) {
       const retired = record.replacementHistory?.find(item => item.installationId === record.replacementActivation.installationId
         && item.licenseId === record.replacementActivation.licenseId);
-      if (!retired?.revocation || !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'})) fail(409, 'replacement_unavailable');
-      const old = JSON.parse(new TextDecoder().decode(from64(JSON.parse(retired.license).payload)));
+      const preview = record.replacementActivation.previewTerms;
+      if (!retired?.revocation || (preview
+        ? signingKey.algorithm.name !== 'ML-DSA-65' || record.replacementActivation.targetIssuerHash !== await hash(publicKey)
+        : !await verifyLicenseIssuer(retired.license, catalogue.issuerPublicKeys, {allowClassical:env.ALLOW_CLASSICAL_ISSUER === '1'}))) fail(409, 'replacement_unavailable');
+      // This snapshot was previously signature-checked and stored in the sealed trial record by Admin.
+      const old = preview ?? JSON.parse(new TextDecoder().decode(from64(JSON.parse(retired.license).payload)));
       if (!Number.isFinite(Date.parse(old.expiresAt)) || at >= Date.parse(old.expiresAt)) fail(409, 'license_expired');
       const issuedAt = new Date(at).toISOString();
       const license = await signEnvelope(signingKey, env.TRIAL_ISSUER_KEY_ID, '127Vaults license v1', {

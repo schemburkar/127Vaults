@@ -35,7 +35,7 @@ function deploymentPath(path, label) {
 }
 export function validateConfig(value, file) {
   const allowed = ['schemaVersion', 'accountId', 'origin', 'workerName', 'databaseName', 'bucketName', 'releaseId',
-    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'issuerAlgorithm', 'allowClassicalIssuer', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory'];
+    'catalogueFile', 'secretsDirectory', 'stateDirectory', 'issuerKeyId', 'issuerAlgorithm', 'allowClassicalIssuer', 'location', 'emailFrom', 'requestAlertTo', 'requestAlertFrom', 'minimumInstallerVersion', 'billing', 'sites', 'customerEmail', 'intakeProtection', 'cloudAdmin', 'cloudCustomerDirectory', 'previewLicenseIssuer'];
   if (!value || Object.keys(value).some(key => !allowed.includes(key)) || value.schemaVersion !== 1
     || !/^[a-f0-9]{32}$/.test(value.accountId) || !validIntakeOrigin(value.origin)
     || new URL(value.origin).port || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(new URL(value.origin).hostname)
@@ -108,6 +108,15 @@ export function validateConfig(value, file) {
         [value.origin, value.sites.adminOrigin, value.sites.customerOrigin, value.cloudAdmin?.managementOrigin,
           'https://cloud.127vaults.com'].includes(directory.origin) ||
         typeof directory.pilotManualLogin !== 'boolean') throw Error('Invalid Cloud customer directory configuration');
+  }
+  if (value.previewLicenseIssuer !== undefined) {
+    const pin = value.previewLicenseIssuer;
+    if (!value.sites || value.issuerAlgorithm !== 'ML-DSA-65' || value.allowClassicalIssuer === true ||
+      !pin || Object.keys(pin).sort().join(',') !== 'keyId,publicKey' ||
+      !/^[A-Za-z0-9_-]{1,40}$/.test(pin.keyId ?? '') ||
+      typeof pin.publicKey !== 'string' || pin.publicKey.length > 200 ||
+      !/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=]+\r?\n-----END PUBLIC KEY-----\r?\n?$/.test(pin.publicKey) ||
+      createPublicKey(pin.publicKey).asymmetricKeyType !== 'ed25519') throw Error('Invalid Admin-only preview issuer pin');
   }
   const base = dirname(resolve(file));
   for (const name of ['catalogueFile', 'secretsDirectory', 'stateDirectory']) {

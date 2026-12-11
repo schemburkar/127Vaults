@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { siteConfig, siteSecrets, renderSites, siteOrder, deploySites } from './sites.mjs';
@@ -59,6 +60,22 @@ test('deployed bindings and secrets enforce each site role and retain existing D
   assert.equal(customer.d1_databases[0].database_id, state.databaseId); assert.equal(customer.r2_buckets[0].bucket_name, config.bucketName);
   assert.deepEqual(customer.triggers.crons, []);
   assert.equal(siteConfig(config, state, 'admin', 'assets').triggers.crons.length, 1);
+});
+test('the archived public issuer pin is opt-in and reaches only Admin', () => {
+  const publicKey = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' });
+  const file = join(tmpdir(), 'settings.json');
+  const settings = { ...config, catalogueFile: join(tmpdir(), 'catalogue.json'),
+    secretsDirectory: join(tmpdir(), 'vaults-secrets'), stateDirectory: join(tmpdir(), 'vaults-state'),
+    previewLicenseIssuer: { keyId: 'preview', publicKey } };
+  const checked = validateConfig(settings, file);
+  for (const surface of siteOrder) {
+    const { vars } = siteConfig(checked, state, surface, 'assets');
+    assert.equal(vars.PREVIEW_ROLLOVER_PUBLIC_KEY, surface === 'admin' ? publicKey : undefined);
+    assert.equal(vars.PREVIEW_ROLLOVER_KEY_ID, surface === 'admin' ? 'preview' : undefined);
+    assert.notEqual(vars.ALLOW_CLASSICAL_ISSUER, '1');
+  }
+  assert.throws(() => validateConfig({ ...settings, sites: undefined }, file), /Admin-only preview issuer pin/);
+  assert.throws(() => validateConfig({ ...settings, previewLicenseIssuer: { ...settings.previewLicenseIssuer, privateKey: 'not allowed' } }, file), /Admin-only preview issuer pin/);
 });
 test('Cloud customer directory origin and credentials stay separate from operator commands', async () => {
   const cloudAdmin = { accessIssuer: 'https://fixture.cloudflareaccess.com', accessAudience: 'b'.repeat(64),
