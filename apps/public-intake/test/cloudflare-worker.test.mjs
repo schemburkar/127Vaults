@@ -1024,9 +1024,14 @@ test('Worker validation refuses oversized and malformed input, honeypots, wrong 
   const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'));
   const row = await store.get(id); await store.save(row, { ...row.trial, releaseHash: 'b'.repeat(64) });
   assert.equal((await f.get(a.base, a.token)).status, 200);
-  assert.equal((await f.post(`${admin}/${id}/rotate`, {}, f.operatorToken)).status, 200);
+  const rotated = await f.post(`${admin}/${id}/rotate`, {}, f.operatorToken);
+  assert.equal(rotated.status, 200);
+  const freshToken = (await rotated.json()).link.split('.').at(-1);
   await f.bucket.put(f.bindings.TRIAL_CATALOGUE_KEY, JSON.stringify({ ...f.catalogue, sourceRevision: 'b'.repeat(40) }));
-  assert.equal((await f.get(a.base, a.token)).status, 503);
+  const stale = await f.get(a.base, a.token);
+  assert.equal(stale.status, 401);
+  assert.equal((await stale.json()).error, 'access_required');
+  assert.equal((await f.get(a.base, freshToken)).status, 503);
   assert.equal((await f.get('/api/access-admin/readiness', f.operatorToken)).status, 503);
   // Unactivated contact erasure/closure must not depend on an available release bucket.
   assert.equal((await f.post(`${admin}/${id}/close`, {}, f.operatorToken)).status, 200);
