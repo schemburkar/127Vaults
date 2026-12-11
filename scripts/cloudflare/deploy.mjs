@@ -83,7 +83,7 @@ async function render(config, state) {
 }
 export async function execute(command, config, { run = runWrangler, createClient = r2Client,
   upload = uploadArtifacts, fetchImpl = fetch } = {}) {
-  if (!['audit', 'plan', 'provision', 'upload', 'deploy', 'all', 'dry-run', 'backup', 'verify'].includes(command)) throw Error('Unknown command');
+  if (!['audit', 'plan', 'provision', 'upload', 'deploy', 'all', 'dry-run', 'backup', 'verify', 'dry-run-portals', 'deploy-portals'].includes(command)) throw Error('Unknown command');
   // An encrypted backup must remain possible even when local installers or issuer keys are temporarily unavailable.
   if (command === 'backup') {
     await protectedDirectory(config.stateDirectory);
@@ -111,6 +111,23 @@ export async function execute(command, config, { run = runWrangler, createClient
   }
   await protectedDirectory(config.stateDirectory);
   const state = await readState(config), stateFile = join(config.stateDirectory, 'state.json');
+  if (command === 'dry-run-portals' || command === 'deploy-portals') {
+    if (!config.sites || !state.sites?.deployedAt || !state.databaseId || !state.catalogueKey ||
+      !/^[a-f0-9]{64}$/.test(state.catalogueSha256 ?? '') || state.sourceRevision !== catalogue.sourceRevision ||
+      state.releaseIdentity !== await catalogueIdentity(catalogue) || state.deployedReleaseIdentity !== state.releaseIdentity) {
+      throw Error('Admin and Manage updates require existing separated sites and the exact deployed catalogue.');
+    }
+    const dryRun = command === 'dry-run-portals';
+    if (!dryRun) await assertPrivateBucket(config, run);
+    await deploySites(config, state, secrets, run, { dryRun, portalsOnly: true });
+    if (!dryRun) {
+      await verifySites(config, state, catalogue, secrets, { fetchImpl });
+      state.sites.portalsVerifiedAt = new Date().toISOString();
+      await saveJson(stateFile, state);
+      console.log('Admin and Manage deployed and verified; other Workers and the existing catalogue were not deployed.');
+    }
+    return;
+  }
   if (command === 'dry-run') {
     if (config.sites) {
       await deploySites(config, { ...state, databaseId: state.databaseId ?? '00000000-0000-4000-8000-000000000000' }, secrets, run, { dryRun: true });
@@ -194,7 +211,7 @@ export async function execute(command, config, { run = runWrangler, createClient
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, file] = process.argv.slice(2);
   if (!command || !file || process.argv.length !== 4) {
-    console.error('Use: node scripts/cloudflare/deploy.mjs <audit|plan|dry-run|provision|upload|deploy|all|verify|backup> <external-config.json>');
+    console.error('Use: node scripts/cloudflare/deploy.mjs <audit|plan|dry-run|dry-run-portals|provision|upload|deploy|deploy-portals|all|verify|backup> <external-config.json>');
     process.exitCode = 1;
   } else {
     try { await execute(command, await loadConfig(resolve(file))); }

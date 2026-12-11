@@ -80,9 +80,9 @@ export async function siteSecrets(surface, secrets) {
     (surface === 'customer' || name !== 'CLOUD_CUSTOMER_DIRECTORY_TOKEN') &&
     (surface === 'admin' || (name !== 'OPERATOR_TOKEN' && !name.startsWith('CLOUD_MANAGEMENT_')))));
 }
-export async function renderSites(config, state) {
+export async function renderSites(config, state, surfaces = siteOrder) {
   const root = await mkdtemp(join(config.stateDirectory, 'sites-')), files = {};
-  for (const surface of siteOrder) {
+  for (const surface of surfaces) {
     const assets = join(root, surface);
     if (surface !== 'intake') await stageSite(surface, assets, {
       publicOrigin: config.origin,
@@ -95,17 +95,19 @@ export async function renderSites(config, state) {
   }
   return files;
 }
-export async function deploySites(config, state, secrets, run, { dryRun = false, access = configureAccess, api } = {}) {
-  const files = await renderSites(config, state);
-  if (!dryRun) await access(config, state);
-  for (const surface of siteOrder) {
+export async function deploySites(config, state, secrets, run, { dryRun = false, portalsOnly = false, access = configureAccess, api } = {}) {
+  if (portalsOnly && (!config.sites || !state.sites?.deployedAt || !state.databaseId)) throw Error('Admin and Manage updates require an existing separated deployment.');
+  const surfaces = portalsOnly ? ['customer', 'admin'] : siteOrder;
+  const files = await renderSites(config, state, surfaces);
+  if (!dryRun) await access(config, state, { verifyOnly: portalsOnly });
+  for (const surface of surfaces) {
     const secretFile = join(config.stateDirectory, `.worker-secrets-${crypto.randomUUID()}.json`);
     try {
       if (!dryRun) await writeFile(secretFile, JSON.stringify(await siteSecrets(surface, secrets)), { flag: 'wx', mode: 0o600 });
       await run(['deploy', '--config', files[surface], ...(dryRun ? ['--dry-run', '--outdir', join(config.stateDirectory, 'bundles', surface)] : ['--secrets-file', secretFile])], config);
     } finally { if (!dryRun) await unlink(secretFile); }
   }
-  if (!dryRun) {
+  if (!dryRun && !portalsOnly) {
     // Cloudflare retains omitted secrets. Remove the former combined Worker's credentials after cutover.
     api ??= await cloudflareApi(config);
     const path = `/accounts/${config.accountId}/workers/scripts/${config.workerName}/secrets`;

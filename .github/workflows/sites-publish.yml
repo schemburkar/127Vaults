@@ -1,7 +1,12 @@
 name: Publish separated websites
-run-name: Publish public, admin and Manage sites from main
+run-name: ${{ inputs.portals_only && 'Publish Admin and Manage' || 'Publish separated websites' }} from main
 on:
   workflow_dispatch:
+    inputs:
+      portals_only:
+        description: Update Admin and Manage only; keep public, intake and packages unchanged
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -24,6 +29,7 @@ jobs:
         working-directory: C:\Projects\127Vaults
         env:
           SITE_SOURCE: ${{ github.sha }}
+          SITE_PORTALS_ONLY: ${{ inputs.portals_only }}
         run: |
-          & ./scripts/cloudflare/publish-sites.ps1 -Revision $env:SITE_SOURCE
+          & ./scripts/cloudflare/publish-sites.ps1 -Revision $env:SITE_SOURCE -PortalsOnly:($env:SITE_PORTALS_ONLY -eq 'true')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

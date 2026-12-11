@@ -143,6 +143,22 @@ test('public site redirects old browser invitation pages but never forwards an i
   }
   assert.equal(calls, 0);
 });
+test('portal updates deploy only customer and admin, never public cutover or a config mutation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), '127v-portal-deploy-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const calls = [], settings = { ...config, stateDirectory: directory };
+  const run = async args => {
+    const generated = JSON.parse(await readFile(args[args.indexOf('--config') + 1], 'utf8'));
+    calls.push(generated.name);
+  };
+  const options = { portalsOnly: true, access: async (_config, _state, { verifyOnly }) => { assert.equal(verifyOnly, true); calls.push('verify Access'); },
+    api: async () => { throw Error('Portals must not touch the public Worker'); } };
+  await assert.rejects(deploySites(settings, { ...state }, {}, run, options), /existing separated deployment/);
+  const initial = { ...state, sites: { deployedAt: 'prior' } };
+  await deploySites(settings, initial, {}, run, options);
+  assert.deepEqual(calls, ['verify Access', 'vaults-test-customer', 'vaults-test-admin']);
+  assert.deepEqual(initial.sites, { deployedAt: 'prior' });
+});
+
 test('site cutover orders dependencies before public and deletes retained public secrets only after activation', async t => {
   const directory = await mkdtemp(join(tmpdir(), '127v-separated-deploy-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const calls = []; let retained = [{ name: 'INTAKE_KEY' }];

@@ -111,11 +111,16 @@ credentials, first run `cf auth whoami`, then use
 `node scripts/release/cloudflare-cli-auth.mjs --sites -Revision FULL_COMMIT -Config .cloudflare-deploy/config.json`.
 This runs the same checked PowerShell publication workflow. It keeps the existing
 package catalogue and does not create an installer release. Add `-Plan` for the
-local checks and dry-run only.
+local checks and dry-run only. Add `-PortalsOnly` for an existing separated
+deployment to update Admin and Manage without redeploying public or intake.
+This mode verifies existing Access and the deployed catalogue, backs up D1,
+and fingerprints live records, without provisioning or applying migrations.
+Use it only for changes that need no D1 schema updates.
 
 After committing and pushing the intended source, start the existing runner with
 `pwsh -NoProfile -File scripts/release/runner.ps1 start`, then dispatch
-`.github/workflows/sites-publish.yml` on main. The workflow runs site/runtime,
+`.github/workflows/sites-publish.yml` on main. Select `portals_only` for an
+Admin and Manage update without public or intake changes. The workflow runs site/runtime,
 intake, deployment and public-page regressions, compiles all four Workers,
 backs up D1, applies pending migrations, deploys dependencies before the public
 cutover, and checks live site/API boundaries and catalogue readiness.
