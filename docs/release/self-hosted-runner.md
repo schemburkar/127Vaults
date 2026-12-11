@@ -50,7 +50,7 @@ Keep the runner restricted to this trusted repository and manual main runs.
 Registration and status checks do not push source, dispatch a workflow, deploy,
 or publish packages. The workflow must be pushed before GitHub can dispatch it,
 and the workstation HEAD must match the dispatched commit. The runner can be
-inspected in the repository's Settings → Actions → Runners page.
+inspected in the repository's Settings  Actions  Runners page.
 
 For local validation after committing, run:
 
@@ -104,30 +104,46 @@ publishing job. Before dispatch, prepare and commit `docs/release/X.Y.Z.md`,
 keep this workstation at that exact commit. Pass the coordinated `version`
 input. No checkout is reset and no unknown work is committed automatically.
 
-The job calls `scripts/release/publish-workflow.ps1`, which runs local sites and
-workspace checks/tests, uses `release-set.ps1 build` for the complete package
-set and standalone installers, and uses `release-set.ps1 publish` for the real
-Cloudflare backup, compilation, migrations, private R2 upload/hash checks,
-deployment and protected live delivery checks. It reruns workspace checks/tests
-after deployment, confirms live versioned site notes, pushes main, fetches and
-requires clean identical local/remote main with zero unpushed commits, then calls
-`github.mjs` to publish the exact-source tag/release with both installer archives
-and SHA-256 checksums. Existing conflicting tags or assets fail closed. Final
-GitHub assets, source synchronization and receipts are checked again.
+GitHub shows each stage separately:
 
-The GitHub job token is used for GitHub release APIs; local Git Credential
-Manager supplies noninteractive Git pushes as it does in manual releases.
-Cloudflare OAuth, R2 upload credentials and the existing issuer remain in the
-build account's protected local configuration. They are not copied to workflow
-YAML, Actions artifacts, or source. Native output and structured attempt receipts
-stay under `C:\Projects\127Vaults-Releases\actions\actions-release-<run-id>`.
+1. The owner's main-branch dispatch authorizes both builds automatically. Both
+   the original actor and the rerun actor must be the configured owner.
+2. GitHub's Intel Mac runner builds the installer and desktop app in separate
+   steps. The public repo receives only an encrypted Mac handoff (seven-day
+   retention). The Windows runner decrypts it locally, verifies source, version
+   and hashes, then packages and checksums all ten targets. No cleartext binary is
+   uploaded before publication approval.
+3. A separate acceptance job tests the staged server, including backup and
+   restore and any required upgrade, without rebuilding. Its job summary displays
+   the source, package checksums and acceptance result. Build-only dispatches stop here.
+4. The existing `production` environment is the only manual approval. Its
+   protected job checks exact-source CodeQL, deploys Cloudflare, verifies live
+   protected downloads and release notes, publishes the GitHub tag and approved
+   binaries, verifies uploaded assets, and finalizes receipts. Keep the existing
+   production required reviewer in GitHub settings and the owner/main dispatch
+   restriction in this workflow.
 
-Reruns keep the same run label and get separate attempt receipts. Completed
-verified package sets are reused only for the same version/source, and a
-previously deployed catalogue is verified instead of redeployed. Earlier partial
-uploads use the existing uploader's resume/hash checks. Retain all failed receipts.
-The normal local latest-release pointer is updated only after all publication
-and GitHub verification succeeds.
+Use **Re-run failed jobs** to reuse successful build jobs on the same commit.
+The package and acceptance receipts are distinct. A failed publish can resume
+live verification using the saved Cloudflare catalogue identity, without
+re-uploading or redeploying that catalogue. A different SHA requires a new
+dispatch and its own package set. Keep the workstation on the dispatched clean
+commit while its release is running.
+
+The Mac handoff uses the public recipient in
+`scripts/release/mac-transfer-recipient.txt`. The Windows runner account keeps
+the matching identity at `%LOCALAPPDATA%\127Vaults-ReleaseTransfer\mac-identity.txt`
+and age v1.4.0 at `%LOCALAPPDATA%\127Vaults-ReleaseTransfer\age\age.exe`. Restrict
+the transfer directory ACL to the runner account and SYSTEM. For a replacement
+runner, restore the private identity securely or generate a new dedicated identity
+and commit **only** the new public recipient. Never place the identity in GitHub,
+workflow settings, logs, or package outputs. The Mac workflow verifies the pinned
+age binary archive checksum before use.
+
+Cloudflare and Git credentials remain in the runner account's local configuration.
+Private outputs and per-attempt, per-stage receipts stay under
+`C:\Projects\127Vaults-Releases\actions\actions-release-<run-id>`; the scripts
+update the normal local release pointer only after promotion and verification.
 
 A read-only plan can be run after committing:
 

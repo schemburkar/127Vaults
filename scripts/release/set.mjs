@@ -176,10 +176,14 @@ export async function buildSet(request, settings, active, deps = defaults) {
   if (deps.hostPlatform !== 'win32' && !request.plan) throw Error('The coordinated release set requires the Windows build host with WSL and verified Intel Mac packages.');
   const plan = await planSet(request, settings, active, deps);
   if (request.plan) { console.log(JSON.stringify({ ...plan, baseline: undefined, remoteChanges: false }, null, 2)); return plan; }
-  if (!settings.macPackages) throw Error('Supply verified Intel Mac packages built from the same release source and version.');
-  await deps.experimentalMacAssets(settings.macPackages, `v${plan.versions.desktop}`, plan.revision);
+  const packaging = request.action !== 'accept';
+  const part = request.packagePart || null;
+  if (part && (request.action !== 'package' || ![...products, 'seal'].includes(part))) throw Error('Invalid coordinated package part.');
+  if (packaging) {
+    if (!settings.macPackages) throw Error('Supply verified Intel Mac packages built from the same release source and version.');
+    await deps.experimentalMacAssets(settings.macPackages, `v${plan.versions.desktop}`, plan.revision);
+  }
   await deploymentSource(plan.revision, deps);
-  const env = await fixtureEnvironment(settings, deps);
   await deps.protectedDirectory(plan.directory);
   const unlock = await acquireLock(join(plan.directory, '.set-lock'));
   try {
@@ -188,59 +192,87 @@ export async function buildSet(request, settings, active, deps = defaults) {
       releaseDirectories: plan.releaseDirectories, issuerKeys: plan.issuerKeys };
     if (await exists(requestFile)) {
       if (JSON.stringify(await json(requestFile)) !== JSON.stringify(identity)) throw Error('That label belongs to another release request. Choose a new label.');
-    } else await saveJson(requestFile, identity);
-    const issuer = join(plan.directory, 'issuer-public-keys.json');
-    await saveJson(issuer, plan.issuerKeys);
-    await deps.loadSecrets(active, { ...plan.baseline, issuerPublicKeys: plan.issuerKeys }); // Check the explicitly provisioned private/public pair before building.
-    const tests = [];
-    for (const folder of ['scripts/cloudflare', 'scripts/sites', 'public-website', 'customer-website', 'apps/public-intake/test']) {
-      tests.push(...(await readdir(join(repository, folder))).filter(n => n.endsWith('.test.mjs')).map(n => join(repository, folder, n)));
+    } else {
+      if (!packaging) throw Error('Package the coordinated set before running acceptance.');
+      await saveJson(requestFile, identity);
     }
-    await deps.execute(process.execPath, ['--test', ...tests]);
-    for (const product of products) {
-      const selected = components.filter(([p]) => p === product);
-      const complete = await Promise.all(selected.map(async ([p, platform]) => {
-        const directory = join(settings.outputRoot, p, plan.versions[p], platform);
-        if (!await exists(directory)) return false;
-        const manifest = await deps.verifyRelease(directory);
-        if (p === 'server' && JSON.stringify(manifest.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys)) throw Error('Existing server output has different issuer pins.');
-        if (manifest.product !== p || manifest.platform !== platform || manifest.packageVersion !== plan.versions[p]
-          || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision
-          || (platform === 'macos-x64' && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
-        return true;
-      }));
-      for (let i = 0; i < selected.length; i++) {
-        if (complete[i]) continue;
-        const platform = selected[i][1];
-        if (platform === 'macos-x64') {
-          const source = join(settings.macPackages, product, plan.versions[product], platform);
-          const destination = join(settings.outputRoot, product, plan.versions[product], platform);
-          const staged = destination + '.import-' + crypto.randomUUID();
-          try {
-            await cp(source, staged, { recursive: true, force: false, errorOnExist: true });
-            const imported = await deps.verifyRelease(staged);
-            if (imported.sourceRevision !== plan.revision || imported.packageVersion !== plan.versions[product]
-              || imported.product !== product || imported.platform !== platform || !imported.experimentalMac) {
-              throw Error('Imported Mac package provenance differs from the coordinated release.');
-            }
-            await rename(staged, destination);
-          } finally {
-            await rm(staged, { recursive: true, force: true });
-          }
-          continue;
+    const builtFile = join(plan.directory, 'packaged.json');
+    const catalogueFile = join(plan.directory, 'catalogue.json');
+    let catalogue;
+    if (packaging) {
+      const issuer = join(plan.directory, 'issuer-public-keys.json');
+      await saveJson(issuer, plan.issuerKeys);
+      if (!part || part === 'seal') {
+        const tests = [];
+        for (const folder of ['scripts/cloudflare', 'scripts/sites', 'public-website', 'customer-website', 'apps/public-intake/test']) {
+          tests.push(...(await readdir(join(repository, folder))).filter(n => n.endsWith('.test.mjs')).map(n => join(repository, folder, n)));
         }
-        await deps.runRelease({ repository, product, platform: platform === 'linux-amd64' || platform === 'chromium' ? 'native' : platform,
-          ref: plan.revision, label: plan.label, version: plan.versions[product], outputRoot: settings.outputRoot, cacheRoot: settings.cacheRoot,
-          // Keep every newly built package on this exact snapshot. Resume already completed set outputs above.
-          force: true,
-          wslDistro: settings.wslDistro, wslUser: settings.wslUser, linuxCacheRoot: settings.linuxCacheRoot,
-          ...(product === 'server' ? { issuerPublicKeys: issuer, allowClassicalIssuer: active.allowClassicalIssuer === true } : {}) });
+        await deps.execute(process.execPath, ['--test', ...tests]);
+      }
+      for (const product of part === 'seal' ? [] : part ? [part] : products) {
+        const selected = components.filter(([p]) => p === product);
+        const complete = await Promise.all(selected.map(async ([p, platform]) => {
+          const directory = join(settings.outputRoot, p, plan.versions[p], platform);
+          if (!await exists(directory)) return false;
+          const manifest = await deps.verifyRelease(directory);
+          if (p === 'server' && JSON.stringify(manifest.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys)) throw Error('Existing server output has different issuer pins.');
+          if (manifest.product !== p || manifest.platform !== platform || manifest.packageVersion !== plan.versions[p]
+            || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision
+            || (platform === 'macos-x64' && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
+          return true;
+        }));
+        for (let i = 0; i < selected.length; i++) {
+          if (complete[i]) continue;
+          const platform = selected[i][1];
+          if (platform === 'macos-x64') {
+            const source = join(settings.macPackages, product, plan.versions[product], platform);
+            const destination = join(settings.outputRoot, product, plan.versions[product], platform);
+            const staged = destination + '.import-' + crypto.randomUUID();
+            try {
+              await cp(source, staged, { recursive: true, force: false, errorOnExist: true });
+              const imported = await deps.verifyRelease(staged);
+              if (imported.sourceRevision !== plan.revision || imported.packageVersion !== plan.versions[product]
+                || imported.product !== product || imported.platform !== platform || !imported.experimentalMac) {
+                throw Error('Imported Mac package provenance differs from the coordinated release.');
+              }
+              await rename(staged, destination);
+            } finally {
+              await rm(staged, { recursive: true, force: true });
+            }
+            continue;
+          }
+          await deps.runRelease({ repository, product, platform: platform === 'linux-amd64' || platform === 'chromium' ? 'native' : platform,
+            ref: plan.revision, label: plan.label, version: plan.versions[product], outputRoot: settings.outputRoot, cacheRoot: settings.cacheRoot,
+            // Keep every newly built package on this exact snapshot. Resume already completed set outputs above.
+            force: true,
+            wslDistro: settings.wslDistro, wslUser: settings.wslUser, linuxCacheRoot: settings.linuxCacheRoot,
+            ...(product === 'server' ? { issuerPublicKeys: issuer, allowClassicalIssuer: active.allowClassicalIssuer === true } : {}) });
+        }
+      }
+      if (part && part !== 'seal') return;
+      await deps.verifyEmbeddedAgreements(plan.releaseDirectories, settings);
+      catalogue = retainPreviousMajors(await deps.prepareTrialCatalogue({ releaseDirectories: plan.releaseDirectories, requiredFeatureRevision: plan.revision, issuerKeyId: active.issuerKeyId, allowClassicalIssuer: active.allowClassicalIssuer === true }),
+        plan.baseline, await json(join(active.stateDirectory, 'state.json')));
+      const packedIdentity = await deps.catalogueIdentity(catalogue);
+      if (await exists(builtFile)) {
+        if ((await json(builtFile)).catalogueIdentity !== packedIdentity) throw Error('Packaged catalogue changed under the same run label.');
+      } else {
+        await saveJson(catalogueFile, catalogue);
+        await saveJson(builtFile, { schemaVersion: 1, status: 'packaged', catalogueIdentity: packedIdentity });
+      }
+      if (request.action === 'package') {
+        console.log(`Packaged and checksummed ${plan.releaseDirectories.length} targets: ${plan.label}.`);
+        return;
       }
     }
-    await deps.verifyEmbeddedAgreements(plan.releaseDirectories, settings);
-    const catalogue = retainPreviousMajors(await deps.prepareTrialCatalogue({ releaseDirectories: plan.releaseDirectories, requiredFeatureRevision: plan.revision, issuerKeyId: active.issuerKeyId, allowClassicalIssuer: active.allowClassicalIssuer === true }),
-      plan.baseline, await json(join(active.stateDirectory, 'state.json')));
-    const catalogueFile = join(plan.directory, 'catalogue.json'); await saveJson(catalogueFile, catalogue);
+    const packed = await json(builtFile);
+    catalogue = await deps.checkLocalCatalogue(catalogueFile);
+    if (packed.schemaVersion !== 1 || packed.status !== 'packaged' || await deps.catalogueIdentity(catalogue) !== packed.catalogueIdentity) {
+      throw Error('Packaged catalogue differs from its build receipt.');
+    }
+    // Acceptance still verifies the configured issuer pair; packaging only needs public pins.
+    await deps.loadSecrets(active, { ...plan.baseline, issuerPublicKeys: plan.issuerKeys });
+    const env = await fixtureEnvironment(settings, deps);
     const baselineServer = plan.baseline.artifacts.find(a => a.id === 'server');
     const server = catalogue.artifacts.find(a => a.id === 'server');
     const work = join(plan.directory, 'acceptance-' + crypto.randomUUID());
@@ -289,7 +321,7 @@ export async function publishSet(request, settings, active, deps = defaults) {
   try {
     unlockDeployment = await acquireLock(settings.deploymentConfig + '.publish-lock');
     const secrets = await deps.loadSecrets(active, catalogue);
-    if (request.action === 'verify') {
+    if (request.action === 'verify' || request.action === 'verify-deployment') {
       const config = await json(join(directory, 'deployment.json'));
       for (const key of ['origin', 'accountId', 'workerName', 'bucketName', 'databaseName']) {
         if (config[key] !== active[key]) throw Error('Saved deployment belongs to a different Cloudflare target.');
@@ -297,12 +329,26 @@ export async function publishSet(request, settings, active, deps = defaults) {
       if (JSON.stringify(config.sites) !== JSON.stringify(active.sites)) throw Error('Saved deployment has different site boundaries; do not restore a legacy combined target.');
       if (config.releaseId !== record.label || config.catalogueFile !== record.catalogueFile
         || config.stateDirectory !== join(directory, 'cloudflare')) throw Error('Saved deployment does not match the tested release set.');
+      if (request.action === 'verify-deployment') {
+        const state = await json(join(config.stateDirectory, 'state.json'));
+        if (state.deployedReleaseIdentity !== record.catalogueIdentity) throw Error('The tested catalogue has no matching Cloudflare deployment receipt.');
+        const current = await deps.checkLocalCatalogue(active.catalogueFile);
+        const currentIdentity = await deps.catalogueIdentity(current);
+        if (currentIdentity !== record.baselineIdentity && currentIdentity !== record.catalogueIdentity) throw Error('Active Cloudflare release changed before verification.');
+      }
       const delivery = await deps.verifyLiveDelivery(config, catalogue, secrets.OPERATOR_TOKEN);
       await saveJson(join(directory, 'delivery.json'), delivery);
       await saveJson(settings.deploymentConfig, config);
       await saveJson(join(directory, 'published.json'), { label: record.label, versions: record.versions, ...delivery });
       console.log(`Published and verified complete installer set: ${record.label}`);
       return delivery;
+    }
+    if (request.action === 'deploy') {
+      const saved = join(directory, 'cloudflare', 'state.json');
+      if (await exists(saved) && (await json(saved)).deployedReleaseIdentity === record.catalogueIdentity) {
+        console.log('This catalogue is already deployed; continue to live verification.');
+        return;
+      }
     }
     const credentials = settings.r2CredentialsFile ? await json(settings.r2CredentialsFile)
       : await exists(join(active.secretsDirectory, 'r2-upload.json')) ? await json(join(active.secretsDirectory, 'r2-upload.json')) : process.env;
@@ -324,6 +370,7 @@ export async function publishSet(request, settings, active, deps = defaults) {
     await deps.cloudflare('upload', config, { createClient }); // Upload includes full remote SHA-256 verification.
     await deploymentSource(record.revision, deps); // Uploads can be long; reject website/Worker edits made meanwhile.
     await deps.cloudflare('deploy', config); // One activation after the complete set has passed.
+    if (request.action === 'deploy') return; // deploy.mjs already persisted the deployed catalogue identity.
     const delivery = await deps.verifyLiveDelivery(config, catalogue, secrets.OPERATOR_TOKEN);
     await saveJson(join(directory, 'delivery.json'), delivery);
     await saveJson(settings.deploymentConfig, config);
@@ -337,9 +384,9 @@ export async function runSet(request) {
   if (request.help) {
     console.log('release-set.ps1 build|publish|verify [-Plan] [-Label name] [-Ref commit] [-Config private-settings.json]\nBuild: Windows/Linux packages, verified Intel Mac imports, checks, embedded agreements, catalogue and isolated upgrade/restore.\nPublish: backup, Cloudflare dry-run, R2 upload/hash verification, one deployment and live download verification.\nVerify: retry live checks and finalize a deployed set without uploading or deploying.\nDefault configuration: .cloudflare-deploy/release-set.json (optional). Receipts stay in the private release cache.'); return;
   }
-  if (!['build', 'publish', 'verify'].includes(request.action)) throw Error('Choose build, publish or verify.');
+  if (!['build', 'package', 'accept', 'deploy', 'verify-deployment', 'publish', 'verify'].includes(request.action)) throw Error('Choose build, package, accept, deploy, verify-deployment, publish or verify.');
   const settings = await settingsFor(request), active = await loadConfig(settings.deploymentConfig);
-  return request.action === 'build' ? buildSet(request, settings, active) : publishSet(request, settings, active);
+  return ['build', 'package', 'accept'].includes(request.action) ? buildSet(request, settings, active) : publishSet(request, settings, active);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -10,11 +10,11 @@ if (process.argv[2] === 'verify') {
   const assets = await experimentalMacAssets(outputRoot, `v${version}`, revision);
   console.log(JSON.stringify(assets.map(({ name, sha256 }) => ({ name, sha256 }))));
 } else {
-  const [version, outputRoot] = process.argv.slice(2);
-  if (process.platform !== 'darwin' || process.arch !== 'x64' || !/^\d+\.\d+\.\d+$/.test(version ?? '') || !outputRoot) {
-    throw Error('Use experimental-mac.mjs X.Y.Z <output root> on an Intel Mac.');
+  const [version, outputRoot, selected] = process.argv.slice(2);
+  if (process.platform !== 'darwin' || process.arch !== 'x64' || !/^\d+\.\d+\.\d+$/.test(version ?? '') || !outputRoot || (selected && !['installer', 'desktop'].includes(selected))) {
+    throw Error('Use experimental-mac.mjs X.Y.Z <output root> [installer|desktop] on an Intel Mac.');
   }
-  for (const product of ['installer', 'desktop']) {
+  for (const product of selected ? [selected] : ['installer', 'desktop']) {
     await runRelease({ repository: resolve(import.meta.dirname, '../..'), product, platform: 'native',
       version, outputRoot: resolve(outputRoot), experimentalMac: true });
   }

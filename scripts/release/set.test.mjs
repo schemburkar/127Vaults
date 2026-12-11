@@ -201,6 +201,63 @@ test('verification-only resumes a deployed set without uploading or deploying ag
   assert.equal((await json(join(f.settings.cacheRoot, 'sets/fixture-set/published.json'))).status, 'passed');
 });
 
+test('staged acceptance retries a failed smoke without packaging again', async t => {
+  const f = await fixture(t);
+  const set = join(f.settings.cacheRoot, 'sets/fixture-set');
+  const packagePart = part => buildSet({ ...f.request, action: 'package', packagePart: part }, f.settings, f.active, f.deps);
+  for (const part of ['extension', 'desktop', 'cli', 'server', 'installer']) await packagePart(part);
+  assert.equal(f.calls.filter(call => call.startsWith('build:')).length, 8);
+  assert.equal(await present(join(set, 'packaged.json')), false);
+  await packagePart('seal');
+  assert.equal(f.calls.filter(call => call.startsWith('build:')).length, 8);
+  assert.equal((await json(join(set, 'packaged.json'))).status, 'packaged');
+  assert.equal(await present(join(set, 'build.json')), false);
+  assert.equal(f.calls.includes('acceptance'), false);
+  f.calls.length = 0;
+  await assert.rejects(publishSet({ label: f.request.label, action: 'deploy' }, f.settings, f.active, f.deps), /build.json/);
+  const execute = f.deps.execute;
+  f.deps.execute = async (command, args, options) => {
+    if (args[0]?.endsWith('server-release-smoke.mjs')) throw Error('fixture startup failed');
+    return execute(command, args, options);
+  };
+  const accept = () => buildSet({ ...f.request, action: 'accept' }, { ...f.settings, macPackages: null }, f.active, f.deps);
+  await assert.rejects(accept(), /fixture startup failed/);
+  assert.equal(await present(join(set, 'build.json')), false);
+  f.deps.execute = execute;
+  const catalogue = await json(join(set, 'catalogue.json'));
+  const { path } = catalogue.artifacts[0];
+  const original = await readFile(path);
+  await writeFile(path, Buffer.from('modified installer archive'));
+  await assert.rejects(accept(), /checksum/);
+  await writeFile(path, original);
+  assert.equal((await accept()).status, 'tested');
+  assert.deepEqual(f.calls, ['acceptance']);
+});
+
+test('staged deployment is checkpointed and retries verify without redeploying', async t => {
+  const f = await fixture(t);
+  const built = await buildSet(f.request, f.settings, f.active, f.deps);
+  const directory = join(f.settings.cacheRoot, 'sets/fixture-set');
+  f.calls.length = 0;
+  f.deps.cloudflare = async (action, config) => {
+    f.calls.push(action);
+    if (action === 'deploy') await save(join(config.stateDirectory, 'state.json'), { deployedReleaseIdentity: built.catalogueIdentity });
+  };
+  const deploy = () => publishSet({ action: 'deploy', label: f.request.label }, f.settings, f.active, f.deps);
+  const verify = () => publishSet({ action: 'verify-deployment', label: f.request.label }, f.settings, f.active, f.deps);
+  await deploy();
+  assert.deepEqual(f.calls, ['audit', 'backup', 'dry-run', 'provision', 'upload', 'deploy']);
+  assert.deepEqual(await json(f.settings.deploymentConfig), f.active);
+  await deploy();
+  const state = join(directory, 'cloudflare/state.json');
+  await save(state, { deployedReleaseIdentity: 'a-different-identity' });
+  await assert.rejects(verify(), /no matching Cloudflare deployment receipt/);
+  await save(state, { deployedReleaseIdentity: built.catalogueIdentity });
+  await verify();
+  assert.deepEqual(f.calls, ['audit', 'backup', 'dry-run', 'provision', 'upload', 'deploy', 'live']);
+  assert.equal((await json(f.settings.deploymentConfig)).releaseId, f.request.label);
+});
+
 test('embedded license checker rejects an installer containing different terms', async t => {
   const f = await fixture(t); const dir = dirname((await json(f.active.catalogueFile)).artifacts.find(a => a.product === 'desktop').path);
   await assert.rejects(verifyEmbeddedAgreements([dir], { sevenZip: 'fixture' }, async () => 'different terms'), /Embedded agreement differs/);

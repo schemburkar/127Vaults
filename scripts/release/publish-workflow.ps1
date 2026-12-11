@@ -7,9 +7,14 @@ param(
     [ValidateRange(1,9999)][int]$Attempt = 1,
     [string]$MacPackages,
     [switch]$Plan,
-    [switch]$BuildOnly
+    [switch]$BuildOnly,
+    [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Plan -and -not $Stage) { throw 'Specify a release workflow stage, or use -Plan.' }
+if ($Plan -and $Stage) { throw 'Specify either a release workflow stage or -Plan.' }
+$publishStages = @('CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')
+if ($BuildOnly -and $Stage -in $publishStages) { throw 'Build-only requests cannot call publish stages.' }
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'Never'
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -17,6 +22,9 @@ Set-Location -LiteralPath $repository
 if ((git branch --show-current) -ne 'main' -or (git rev-parse HEAD) -ne $Revision -or (git status --porcelain)) { throw 'Use clean local main at the exact dispatched release source; no checkout is reset.' }
 $runRoot = Join-Path (Split-Path $repository) "127Vaults-Releases/actions/$Label"
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $runRoot /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE) { throw 'Could not protect the release run directory.' }
 $configPath = Join-Path $runRoot 'release-set.json'
 $requestPath = Join-Path $runRoot 'request.json'
 $request = @{sourceRevision=$Revision;version=$Version;label=$Label;buildOnly=[bool]$BuildOnly}
@@ -39,10 +47,11 @@ if (Test-Path -LiteralPath $requestPath) {
 $settings=Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 $cacheRoot=if($settings.cacheRoot){$settings.cacheRoot}else{Join-Path ([Environment]::GetFolderPath('UserProfile')) '.127vaults-release-cache'}
 $setRoot=Join-Path $cacheRoot "sets/$Label"
-$logPath=Join-Path $runRoot "attempt-$Attempt.log"
-$receiptPath=Join-Path $runRoot "attempt-$Attempt.json"
+$receiptName = if($Stage){"attempt-$Attempt-$Stage"}else{"attempt-$Attempt"}
+$logPath=Join-Path $runRoot "$receiptName.log"
+$receiptPath=Join-Path $runRoot "$receiptName.json"
 if((Test-Path -LiteralPath $logPath) -or (Test-Path -LiteralPath $receiptPath)){throw 'Use a fresh attempt number; earlier receipts are retained.'}
-$record=[ordered]@{schemaVersion=1;sourceRevision=$Revision;version=$Version;label=$Label;attempt=$Attempt;plan=[bool]$Plan;status='running';startedAt=[DateTime]::UtcNow.ToString('o');steps=@();setRoot=$setRoot;outputRoot=$settings.outputRoot}
+$record=[ordered]@{schemaVersion=1;stage=$Stage;sourceRevision=$Revision;version=$Version;label=$Label;attempt=$Attempt;plan=[bool]$Plan;status='running';startedAt=[DateTime]::UtcNow.ToString('o');steps=@();setRoot=$setRoot;outputRoot=$settings.outputRoot}
 function Invoke-ReleaseStep([string]$Name,[string]$Command,[string[]]$Arguments) {
     $step=[ordered]@{name=$Name;status='running';startedAt=[DateTime]::UtcNow.ToString('o')}; $record.steps+=$step
     Write-Output "Checking $Name..."
@@ -52,62 +61,86 @@ function Invoke-ReleaseStep([string]$Name,[string]$Command,[string[]]$Arguments)
 }
 Start-Transcript -LiteralPath $logPath | Out-Null
 try {
-    Invoke-ReleaseStep 'Committed versioned notes' 'node' @('scripts/release/workflow-gates.mjs','notes',$Version)
+    if ($Plan -or $Stage -eq 'Source') { Invoke-ReleaseStep 'Committed versioned notes' 'node' @('scripts/release/workflow-gates.mjs','notes',$Version) }
+    $setArgs = @('-NoProfile','-File','./release-set.ps1')
+    $configArgs = @('-Config',$configPath,'-Ref',$Revision,'-Label',$Label)
     if($Plan) {
         Invoke-ReleaseStep 'Coordinated release plan' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label,'-Plan')
-    } else {
+    } elseif ($Stage -eq 'Preflight') {
         if(-not $MacPackages -or -not (Test-Path -LiteralPath $MacPackages -PathType Container)){throw 'Verified experimental Mac packages from this Actions run are required.'}
         Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
+        Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
+    } elseif ($Stage -eq 'Source') {
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin','main')
         Invoke-ReleaseStep 'Pinned source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
-        Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
+    } elseif ($Stage -eq 'Sites') {
         Invoke-ReleaseStep 'Local sites' 'pnpm' @('test:sites')
+    } elseif ($Stage -eq 'WorkspaceCheck') {
         Invoke-ReleaseStep 'Workspace checks before build' 'pnpm' @('check')
+    } elseif ($Stage -eq 'WorkspaceTest') {
         Invoke-ReleaseStep 'Workspace tests before build' 'pnpm' @('test')
-        $buildPath=Join-Path $setRoot 'build.json'
-        if(-not(Test-Path -LiteralPath $buildPath)) {
-            Invoke-ReleaseStep 'Coordinated build and server acceptance gates' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label)
+    } elseif ($Stage.StartsWith('Package')) {
+        $part = $Stage.Substring('Package'.Length).ToLowerInvariant()
+        Invoke-ReleaseStep "Release packaging: $part" 'pwsh' ($setArgs + @('package') + $configArgs + @('-PackagePart',$part))
+    } else {
+        if ($Stage -eq 'Accept') {
+            Invoke-ReleaseStep 'Packaged server acceptance and restore' 'pwsh' ($setArgs + @('accept') + $configArgs)
         }
-        $build=Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
-        if($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 10 -or @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count){throw 'Tested packages do not match the dispatched source and coordinated version.'}
-        if ($BuildOnly) {
-            $record.status='passed'
-            Write-Output "Build-only rehearsal passed for $Version. No release, upload to R2 or site deployment was made."
-            return
+        $build = Get-Content -LiteralPath (Join-Path $setRoot 'build.json') -Raw | ConvertFrom-Json
+        if ($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 10 -or
+            @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count) {
+            throw 'Tested packages do not match the dispatched source and coordinated version.'
         }
-        Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
-        $publicationAction='publish'
-        $statePath=Join-Path $setRoot 'cloudflare/state.json'
-        if(Test-Path -LiteralPath $statePath) {
-            $state=Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-            if($state.deployedReleaseIdentity -eq $build.catalogueIdentity){$publicationAction='verify'}
+        if ($Stage -eq 'Accept' -and $env:GITHUB_STEP_SUMMARY) {
+            $catalogue = Get-Content -LiteralPath $build.catalogueFile -Raw | ConvertFrom-Json
+            @("### Tested release $Version", "Source: ``$Revision``", '', 'Packaged server acceptance and restore passed.', '', '| Package | SHA-256 |', '| --- | --- |') | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            $catalogue.artifacts | Where-Object { -not $_.supporting } | ForEach-Object {
+                "| $($_.filename) | ``$($_.sha256)`` |" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            }
         }
-        Invoke-ReleaseStep 'Cloudflare publication and protected delivery verification' 'pwsh' @('-NoProfile','-File','./release-set.ps1',$publicationAction,'-Config',$configPath,'-Label',$Label)
-        Invoke-ReleaseStep 'Workspace checks after deployment' 'pnpm' @('check')
-        Invoke-ReleaseStep 'Workspace tests after deployment' 'pnpm' @('test')
-        $active=Get-Content -LiteralPath $settings.deploymentConfig -Raw | ConvertFrom-Json
-        $notes=Invoke-WebRequest -Uri "$($active.origin)/downloads" -Headers @{'Cache-Control'='no-cache'}
-        if($notes.StatusCode -ne 200 -or -not $notes.Content.Contains("id=`"version-$($Version.Replace('.','-'))`"")){throw 'Versioned public release notes are not live.'}
-        # No generated or unrelated work is committed implicitly. Intended source was committed before dispatch.
-        if(git status --porcelain){throw 'Tracked or untracked work appeared during release. Preserve and review it before tagging.'}
-        Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main')
-        Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin','main')
-        Invoke-ReleaseStep 'Reachable package source and zero-unpushed-commits gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
-        Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot,$MacPackages)
-        Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot,$MacPackages)
-        Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main')
-        Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin','main')
-        Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
-        # Make the normal local publish default point to this fully verified release.
-        Copy-Item -LiteralPath (Join-Path $runRoot 'latest-release-set.json') -Destination (Join-Path $repository '.cloudflare-deploy/latest-release-set.json') -Force
-        $record.siteNotes="$($active.origin)/downloads#version-$($Version.Replace('.','-'))"
-        $record.githubRelease="https://github.com/$env:GITHUB_REPOSITORY/releases/tag/v$Version"
+        switch ($Stage) {
+            'CodeQL' {
+                Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
+            }
+            'Deploy' {
+                Invoke-ReleaseStep 'Cloudflare backup, private upload and deployment' 'pwsh' ($setArgs + @('deploy') + $configArgs)
+            }
+            'Live' {
+                Invoke-ReleaseStep 'Cloudflare protected delivery verification' 'pwsh' ($setArgs + @('verify-deployment') + $configArgs)
+            }
+            'PostCheck' { Invoke-ReleaseStep 'Workspace checks after deployment' 'pnpm' @('check') }
+            'PostTest' { Invoke-ReleaseStep 'Workspace tests after deployment' 'pnpm' @('test') }
+            'Notes' {
+                $active = Get-Content -LiteralPath $settings.deploymentConfig -Raw | ConvertFrom-Json
+                $notes = Invoke-WebRequest -Uri "$($active.origin)/downloads" -Headers @{'Cache-Control'='no-cache'}
+                $anchor = 'version-' + $Version.Replace('.','-')
+                if ($notes.StatusCode -ne 200 -or -not $notes.Content.Contains(('id="{0}"' -f $anchor))) { throw 'Versioned public release notes are not live.' }
+                $record.siteNotes = "$($active.origin)/downloads#$anchor"
+            }
+            'GitHub' {
+                Invoke-ReleaseStep 'Verify tested package checksums before GitHub upload' 'pwsh' ($setArgs + @('publish') + $configArgs + @('-Plan'))
+                Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main')
+                Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin','main')
+                Invoke-ReleaseStep 'Reachable source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
+                Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot,$settings.outputRoot)
+            }
+            'VerifyGitHub' {
+                Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot,$settings.outputRoot)
+            }
+            'Finalize' {
+                Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main')
+                Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin','main')
+                Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
+                Copy-Item -LiteralPath (Join-Path $runRoot 'latest-release-set.json') -Destination (Join-Path $repository '.cloudflare-deploy/latest-release-set.json') -Force
+                $record.githubRelease = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/v$Version"
+            }
+        }
     }
     $record.status='passed'; Write-Output "Release workflow passed for $Version (plan: $([bool]$Plan))."
 } catch {$record.status='failed';$record.error=$_.Exception.Message;throw}
 finally {
     $record.finishedAt=[DateTime]::UtcNow.ToString('o')
     $record | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
-    if($env:GITHUB_STEP_SUMMARY){"127Vaults $Version — $($record.status). Source: $Revision. Private receipts: $runRoot" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY}
+    if($env:GITHUB_STEP_SUMMARY){"$receiptName`: 127Vaults $Version $($record.status). Source: $Revision." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY}
     Stop-Transcript | Out-Null
 }
