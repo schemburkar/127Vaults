@@ -1527,7 +1527,7 @@ function DesktopApp() {
                   {desktopInfo?.cloudVaultUrl && <p className="mt-1 break-all text-xs text-slate-400">{desktopInfo.cloudVaultUrl}</p>}
                   <p className="mb-4 mt-1 text-sm text-slate-400">
                     Enroll this computer as a trusted device. You’ll approve a
-                    one-time code after signing in on the web.
+                    one-time code from an existing trusted Desktop or CLI. A compatible web client can also approve it.
                   </p>
                   <Input
                     aria-label="Registered username"
@@ -1545,7 +1545,7 @@ function DesktopApp() {
                       ? "Waiting for web approval…"
                       : "Register this desktop"}
                   </Button>
-                  {approvalCode && <aside className="mt-4 rounded-xl border border-amber-300/30 p-4"><h3 className="font-bold">Approve this computer</h3><code className="block my-3 text-2xl">{approvalCode}</code><p className="text-sm">On an already trusted device, open your vault → Settings → Devices. Compare this code and the device details before approving. This browser does not need to be trusted if you use another device.</p></aside>}
+                  {approvalCode && <aside className="mt-4 rounded-xl border border-amber-300/30 p-4"><h3 className="font-bold">Approve this computer</h3><code className="block my-3 text-2xl">{approvalCode}</code><p className="text-sm">On an already trusted Desktop, open Settings → Devices, or use CLI device inspect and device approve. Compare this code and the device details before approving. This browser does not need to be trusted if you use another device.</p></aside>}
                   {approvalLink && <Button className="mt-2 w-full" variant="secondary" onClick={() => void openUrl(approvalLink).catch(() =>
                     setStatus("Open your web vault and enter the approval code under Settings → Devices."))}>Open browser approval</Button>}
                 </section>}

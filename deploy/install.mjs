@@ -276,7 +276,7 @@ export async function main(args, dependencies = {}) {
     await recovery(directory,{log});
     await operator('start');
     await operator('status');
-    log('Trust the generated CA certificate after confirming its fingerprint. Use install bootstrap for the first-owner code.');
+    log('Import the verified connection file in native Desktop/CLI. The default endpoint requires ML-DSA-65 certificates; browser CA import cannot add algorithm support. Use install bootstrap for the native first-owner code.');
   } else await operator(action);
   return 0;
 }

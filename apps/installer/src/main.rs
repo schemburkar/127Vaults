@@ -497,10 +497,9 @@ fn execute(mut args: Args) -> Result<()> {
                 .interact()?,
         };
         args.intent = Some(intent);
-        let existing_root = args
-            .directory
-            .clone()
-            .or_else(|| dirs::data_local_dir().map(|p| p.join("127Vaults/installer")));
+        let existing_root = args.directory.clone().or_else(|| {
+            dirs::data_local_dir().map(|p| active_installer_root(p.join("127Vaults/installer")))
+        });
         let existing = existing_root
             .map(|p| State::load(&p))
             .transpose()?
@@ -584,6 +583,9 @@ fn execute(mut args: Args) -> Result<()> {
         Product::Pwa => 4,
     });
     args.components.dedup();
+    if args.components.contains(&Product::Pwa) && !cfg!(feature = "classical-tls") {
+        return Err("The PWA requires browser support for the private endpoint's ML-DSA-65 certificates. This installer supports native Desktop/CLI for that endpoint; choose those apps instead. No browser trust workaround is available".into());
+    }
     if args.from.is_some() && !args.components.contains(&Product::Server) {
         return Err("--from applies to server installations; include --components server".into());
     }
@@ -938,7 +940,13 @@ fn execute(mut args: Args) -> Result<()> {
     state.selected_products = args.components.clone();
     state.save(&root)?;
     if args.directory.is_none() && root != base_root {
-        fs::write(base_root.join("active-setup"), setup_id.as_bytes())?;
+        let selected = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Invalid selected setup directory")?;
+        let mut pointer = AtomicWriteFile::open(base_root.join("active-setup"))?;
+        pointer.write_all(selected.as_bytes())?;
+        pointer.commit()?;
     }
     let has_server = args.components.contains(&Product::Server);
     let node = if has_server {
@@ -1795,7 +1803,7 @@ fn guide_server_owner(
             "Local administration",
             if operator_file.is_file() {
                 format!(
-                    "Open {admin_origin} on this computer after trusting the CA. Use your local operator credentials to manage users, invitations and devices. Share the vault address with your household."
+                    "Local Admin URL: {admin_origin} (on this computer only). This is separate from the vault address. The default endpoint requires ML-DSA-65 certificate support; browsers lacking it cannot use Admin and CA import cannot add it. Use local operator credentials only with a compatible, verified client."
                 )
             } else {
                 "To set up a local operator later, rerun the installer interactively and select Server.".to_owned()
