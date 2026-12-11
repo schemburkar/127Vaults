@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localAdminRequestAllowed, requestAllowed, sniAllowed, transportConfig, vaultTransports, pqTlsOptions } from '../src/transport.mjs';
 
-test('TLS requires hybrid PQ by default and classical groups require explicit operator compatibility', () => {
-  assert.deepEqual(pqTlsOptions(), { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768', ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' });
+test('browser-compatible TLS 1.3 defaults retain an explicit hybrid-only profile', () => {
+  assert.deepEqual(pqTlsOptions(), { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768:X25519:prime256v1:secp384r1', ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' });
+  assert.equal(pqTlsOptions({VAULTS_TLS_PROFILE:'pq-only'}).ecdhCurve,'X25519MLKEM768');
+  assert.equal(pqTlsOptions({VAULTS_CLASSICAL_TLS:'0'}).ecdhCurve,'X25519MLKEM768');
+  assert.throws(()=>pqTlsOptions({VAULTS_TLS_PROFILE:'unknown'}));
   assert.throws(() => pqTlsOptions({ VAULTS_TLS_GROUPS: 'X25519' }));
   assert.throws(() => pqTlsOptions({ VAULTS_CLASSICAL_TLS: 'yes' }));
   assert.throws(() => pqTlsOptions({ VAULTS_CLASSICAL_TLS: '1', VAULTS_TLS_GROUPS: 'unreviewed-group' }));

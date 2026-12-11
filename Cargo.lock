@@ -5686,6 +5686,7 @@ dependencies = [
 name = "vaults-desktop-poc"
 version = "0.0.0"
 dependencies = [
+ "atomic-write-file",
  "dirs",
  "gtk",
  "keyring",
@@ -5694,6 +5695,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "url",
+ "uuid",
  "vaults-cli",
  "windows",
  "zeroize",
@@ -5704,6 +5706,7 @@ name = "vaults-installer"
 version = "0.1.0"
 dependencies = [
  "atomic-write-file",
+ "base64 0.22.1",
  "clap",
  "cliclack",
  "dirs",

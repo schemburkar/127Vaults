@@ -19,6 +19,23 @@ pub fn http_builder() -> Result<reqwest::blocking::ClientBuilder, String> {
 /// # Errors
 /// Rejects oversized, malformed or empty CA bundles and unsupported TLS providers.
 pub fn pq_identity_http_builder(ca_pem: &[u8]) -> Result<reqwest::blocking::ClientBuilder, String> {
+    pinned_http_builder(ca_pem, true)
+}
+
+/// Pinned installation trust with hybrid PQ key exchange and supported conventional/PQ certificates.
+/// This does not claim PQ certificate authentication for a conventional CA.
+/// # Errors
+/// Rejects malformed/oversized CA bundles or unsupported TLS configuration.
+pub fn installation_http_builder(
+    ca_pem: &[u8],
+) -> Result<reqwest::blocking::ClientBuilder, String> {
+    pinned_http_builder(ca_pem, false)
+}
+
+fn pinned_http_builder(
+    ca_pem: &[u8],
+    strict_identity: bool,
+) -> Result<reqwest::blocking::ClientBuilder, String> {
     use rustls::pki_types::{CertificateDer, pem::PemObject};
     if ca_pem.is_empty() || ca_pem.len() > 131_072 {
         return Err("Invalid installation CA size".to_owned());
@@ -35,7 +52,16 @@ pub fn pq_identity_http_builder(ca_pem: &[u8]) -> Result<reqwest::blocking::Clie
     if roots.is_empty() {
         return Err("Installation CA is missing".to_owned());
     }
-    let provider = pq_identity_provider()?;
+    let provider = if strict_identity {
+        pq_identity_provider()?
+    } else {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768];
+        provider
+            .cipher_suites
+            .retain(|suite| native_tls_suite_allowed(suite.suite()));
+        provider
+    };
     let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|_| "Could not configure PQ TLS")?

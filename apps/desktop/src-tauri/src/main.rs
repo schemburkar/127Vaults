@@ -6,6 +6,7 @@ use tauri::{Emitter, Manager};
 mod clipboard;
 mod idle_lease;
 mod renderer_boundary;
+mod server_profiles;
 mod session_epoch;
 use std::{
     fs,
@@ -177,8 +178,10 @@ fn adopt_cli_profile(destination: &Path) -> Result<bool, String> {
 }
 
 fn config_directory() -> Result<PathBuf, String> {
-    let destination = vaults_cli::desktop_profile_directory()?;
-    if std::env::var_os("VAULTS_CONFIG_DIR").is_none() {
+    let base = vaults_cli::desktop_profile_directory()?;
+    let destination = server_profiles::active(&base)?;
+    vaults_cli::namespace::validate_profile(&destination)?;
+    if destination == base && std::env::var_os("VAULTS_CONFIG_DIR").is_none() {
         adopt_cli_profile(&destination)?;
     }
     Ok(destination)
@@ -281,13 +284,32 @@ fn initial_server_connection() -> Result<Option<String>, String> {
 
 #[tauri::command]
 async fn import_server_connection(
+    app: tauri::AppHandle,
     source: String,
     change_address: Option<bool>,
+    separate_profile: Option<bool>,
 ) -> Result<String, String> {
     let file = vaults_cli::server_connection::ServerConnection::parse(&source)?;
-    let directory = config_directory()?;
+    let base = vaults_cli::desktop_profile_directory()?;
+    let directory = if separate_profile == Some(true) {
+        server_profiles::destination(&base, &file.installation_id)?
+    } else {
+        config_directory()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        if change_address == Some(true) {
+        let state = app.state::<DesktopState>();
+        if separate_profile == Some(true) {
+            let guard = state
+                .session
+                .lock()
+                .map_err(|_| "Desktop state unavailable")?;
+            if guard.is_some() {
+                return Err("Lock the current vault before connecting a separate server".into());
+            }
+            let result = file.establish(&directory)?;
+            server_profiles::select(&base, &directory)?;
+            Ok(result)
+        } else if change_address == Some(true) {
             file.change_address(&directory)
         } else {
             file.establish(&directory)
@@ -428,6 +450,7 @@ fn desktop_info() -> Result<Value, String> {
         "configured": config.join("trust.conf").is_file() && config.join("device.conf").is_file(),
         "configurationPath": config,
         "serverAddress": origin,
+        "installationId": profile(&trust,"server_id"),
         "registrationUrl": origin.as_ref().map(|url| format!("{}/?register=1", url.trim_end_matches('/'))),
         "cloudVaultUrl": origin.filter(|_| cloud).map(|url| format!("{}/", url.trim_end_matches('/'))),
         "cachedUsername": cached_username(&config),

@@ -12,8 +12,8 @@ Local dev launchers keep their existing namespace rules. The websites-only workf
 
 For an already checksum-verified extracted installer blocked by quarantine, use
 `xattr -d com.apple.quarantine ./127vaults-install` on that file only, then run it.
-Do not disable Gatekeeper or recursively remove quarantine. Default private vault
-certificates require ML-DSA-65 support; Keychain import is not a workaround for a
-missing signature algorithm. Use Desktop's native first-owner form with the verified
+Do not disable Gatekeeper or recursively remove quarantine. New private vault certificates use conventional P-384 authentication for browser
+compatibility. Explicit strict PQ and older ML-DSA installations are preserved;
+Keychain import cannot add a missing signature algorithm. Use Desktop's native first-owner form with the verified
 connection file and the installer's local code. The standalone CLI is currently
 packaged for Windows/Linux; Mac users use the Desktop native ceremony.

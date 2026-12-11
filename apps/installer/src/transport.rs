@@ -97,7 +97,7 @@ pub(crate) fn private_client_builder(ca: &[u8]) -> Result<reqwest::blocking::Cli
     }
     #[cfg(not(feature = "classical-tls"))]
     {
-        Ok(vaults_transport::pq_identity_http_builder(ca)?)
+        Ok(vaults_transport::installation_http_builder(ca)?)
     }
 }
 

@@ -35,10 +35,11 @@ if (!['init', 'renew'].includes(action) || !targetArg) {
 if (argv.slice(3).some(flag => !['--local-admin','--pq-auth','--classical-certificates'].includes(flag))) throw Error('Unknown certificate option');
 const target = resolve(targetArg);
 if (argv.includes('--pq-auth') && argv.includes('--classical-certificates')) throw Error('Conflicting certificate policies');
-let pqAuthentication = !argv.includes('--classical-certificates');
+let pqAuthentication = argv.includes('--pq-auth');
 if (action === 'renew') {
   const existingCa = certificateKeySummary(readFileSync(resolve(target, 'ca/ca.crt')));
-  if (pqAuthentication && existingCa.algorithm !== 'ml-dsa-65') throw Error('PQ certificate authentication requires a separate ML-DSA CA; renewal never replaces the existing CA');
+  if (argv.includes('--pq-auth') && existingCa.algorithm !== 'ml-dsa-65') throw Error('PQ certificate authentication requires a separate ML-DSA CA; renewal never replaces the existing CA');
+  if (argv.includes('--classical-certificates') && existingCa.algorithm === 'ml-dsa-65') throw Error('Browser-compatible certificates require a separate conventional CA; renewal never replaces the existing CA');
   pqAuthentication = existingCa.algorithm === 'ml-dsa-65';
   if (existingCa.p256CA) console.warn('Existing P-256 CA: leaf renewal preserves this trust anchor. Plan a separate CA migration; this operation does not replace client trust.');
 }

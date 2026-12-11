@@ -56,7 +56,7 @@ pub(super) fn http_client(config_dir: &Path) -> Result<(Client, String, String, 
     Ok((client, origin, server_id, device_id))
 }
 
-pub(super) fn server_connection_error(error: &reqwest::Error) -> String {
+pub(crate) fn server_connection_error(error: &reqwest::Error) -> String {
     let mut source: Option<&dyn std::error::Error> = Some(&error);
     while let Some(current) = source {
         let detail = current.to_string().to_ascii_lowercase();

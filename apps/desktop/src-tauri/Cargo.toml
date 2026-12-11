@@ -9,6 +9,8 @@ publish = false
 tauri-build = { version = "2.5.6", features = [] }
 
 [dependencies]
+uuid = { version = "=1.18.1", features = ["v4"] }
+atomic-write-file = "=0.3.1"
 tauri = { version = "2.11.1", features = [] }
 serde_json = "=1.0.145"
 zeroize = "=1.8.2"

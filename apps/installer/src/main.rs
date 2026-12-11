@@ -583,9 +583,6 @@ fn execute(mut args: Args) -> Result<()> {
         Product::Pwa => 4,
     });
     args.components.dedup();
-    if args.components.contains(&Product::Pwa) && !cfg!(feature = "classical-tls") {
-        return Err("The PWA requires browser support for the private endpoint's ML-DSA-65 certificates. This installer supports native Desktop/CLI for that endpoint; choose those apps instead. No browser trust workaround is available".into());
-    }
     if args.from.is_some() && !args.components.contains(&Product::Server) {
         return Err("--from applies to server installations; include --components server".into());
     }
@@ -1803,7 +1800,7 @@ fn guide_server_owner(
             "Local administration",
             if operator_file.is_file() {
                 format!(
-                    "Local Admin URL: {admin_origin} (on this computer only). This is separate from the vault address. The default endpoint requires ML-DSA-65 certificate support; browsers lacking it cannot use Admin and CA import cannot add it. Use local operator credentials only with a compatible, verified client."
+                    "Local Admin URL: {admin_origin} (on this computer only). This is separate from the vault address. New installations use browser-compatible certificates. Verify and trust the exported CA on this Mac before opening Admin. Older PQ-certificate installations need an explicit certificate migration; do not bypass warnings."
                 )
             } else {
                 "To set up a local operator later, rerun the installer interactively and select Server.".to_owned()
@@ -1813,7 +1810,7 @@ fn guide_server_owner(
     cliclack::note(
         "Connect to your server",
         format!(
-            "Vault address (native Desktop/CLI): {origin}\n{installation}Pinned public CA certificate: {}\nCA file SHA-256: {fingerprint}\nImport the verified connection file into native Desktop/CLI. Browsers without ML-DSA-65 certificate support cannot use the private vault, even after CA import.",
+            "Vault address (native Desktop/CLI): {origin}\n{installation}Pinned public CA certificate: {}\nCA file SHA-256: {fingerprint}\nImport the verified connection file into native Desktop/CLI. New certificates support ordinary browsers after verified CA trust. Native clients retain hybrid PQ key exchange. Existing ML-DSA certificate installations are not silently changed.",
             ca.display()
         ),
     )?;

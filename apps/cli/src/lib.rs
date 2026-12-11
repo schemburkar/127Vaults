@@ -908,7 +908,7 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     let response = client
         .get(health)
         .send()
-        .map_err(|_| "pinned HTTPS endpoint is unavailable or untrusted".to_owned())?;
+        .map_err(|error| client::server_connection_error(&error))?;
     if response.status() != reqwest::StatusCode::OK {
         return Err("pinned HTTPS endpoint did not pass its liveness check".to_owned());
     }
@@ -918,7 +918,7 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     let response = client
         .get(identity)
         .send()
-        .map_err(|_| "pinned server identity is unavailable".to_owned())?
+        .map_err(|error| client::server_connection_error(&error))?
         .error_for_status()
         .map_err(|_| "pinned server identity was rejected".to_owned())?;
     let mut bytes = Vec::new();
@@ -1641,7 +1641,7 @@ fn private_http_builder(ca: &[u8]) -> Result<reqwest::blocking::ClientBuilder, S
     }
     #[cfg(not(feature = "classical-tls"))]
     {
-        vaults_transport::pq_identity_http_builder(ca)
+        vaults_transport::installation_http_builder(ca)
     }
 }
 

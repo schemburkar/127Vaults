@@ -12,7 +12,8 @@ use removal::{
     save_removal_journal, settings_after_archive, settings_after_move,
 };
 pub use transport::fetch_license_status;
-use transport::{http_client, post, server_connection_error, transport_unavailable};
+pub(crate) use transport::server_connection_error;
+use transport::{http_client, post, transport_unavailable};
 
 use std::fs::OpenOptions;
 use std::io::Write as _;

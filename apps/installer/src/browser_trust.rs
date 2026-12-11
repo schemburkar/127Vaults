@@ -61,10 +61,23 @@ pub fn guide(
     expected: &str,
     interactive: bool,
 ) -> Result<()> {
-    if !cfg!(feature = "classical-tls") {
+    // ML-DSA-65 AlgorithmIdentifier in certificate DER: OID 2.16.840.1.101.3.4.3.18.
+    // Detection is guidance only; native certificate verification still authenticates the endpoint.
+    let pem = fs::read_to_string(ca)?;
+    let encoded: String = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let der = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)?;
+    if der.windows(11).any(|value| {
+        value
+            == [
+                0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12,
+            ]
+    }) {
         cliclack::note(
             "PQ certificate authentication",
-            "The default private endpoint requires ML-DSA-65 certificates. Use native Desktop/CLI. Browsers without PQ certificate signature support are unsupported on this endpoint; adding its CA to a browser cannot supply the missing algorithm. Browser/OS trust was not changed.",
+            "This existing CA uses ML-DSA-65. Browsers without that signature algorithm cannot use it. Use native Desktop/CLI or explicitly migrate to browser-compatible certificates. No OS/browser trust was changed.",
         )?;
         return Ok(());
     }
@@ -136,15 +149,6 @@ pub fn guide(
 #[cfg(test)]
 mod export_tests {
     use super::*;
-    #[cfg(not(feature = "classical-tls"))]
-    #[test]
-    fn default_guide_never_opens_ca_files_or_offers_os_trust() {
-        let nonexistent =
-            std::env::temp_dir().join(format!("127v-unused-ca-{}", uuid::Uuid::new_v4()));
-        // An interactive call must return without a prompt, subprocess or file access.
-        guide(&nonexistent, &nonexistent, "https://127.0.0.1", "", true).unwrap();
-        assert!(!nonexistent.exists());
-    }
     #[test]
     fn exports_only_the_verified_public_certificate_and_is_safe_to_repeat() {
         let root = std::env::temp_dir().join(format!("127v-ca-export-{}", uuid::Uuid::new_v4()));

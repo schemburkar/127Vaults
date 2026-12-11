@@ -1,12 +1,15 @@
 import { isIP } from 'node:net';
 import { validServerHostname } from './hostname.mjs';
 
-// The compatibility switch belongs to operator configuration, never an HTTP
-// request. Unsupported PQ runtimes fail while creating their secure context.
+// Certificate identity and key exchange are separate. Browser-compatible TLS 1.3
+// is the default; strict hybrid-only policy remains an explicit operator choice.
 export function pqTlsOptions(env = {}) {
   if (env.VAULTS_CLASSICAL_TLS !== undefined && !['0', '1'].includes(env.VAULTS_CLASSICAL_TLS)) throw Error('Invalid classical TLS compatibility flag.');
+  if (env.VAULTS_TLS_PROFILE !== undefined && !['browser-compatible','pq-only'].includes(env.VAULTS_TLS_PROFILE)) throw Error('Invalid TLS profile.');
   const compatibility = env.VAULTS_CLASSICAL_TLS === '1';
-  let ecdhCurve = compatibility ? 'X25519MLKEM768:X25519:prime256v1:secp384r1' : 'X25519MLKEM768';
+  const browserCompatible = env.VAULTS_TLS_PROFILE ? env.VAULTS_TLS_PROFILE === 'browser-compatible' : env.VAULTS_CLASSICAL_TLS !== '0';
+  if (env.VAULTS_TLS_PROFILE === 'pq-only' && compatibility) throw Error('Conflicting TLS profiles.');
+  let ecdhCurve = browserCompatible ? 'X25519MLKEM768:X25519:prime256v1:secp384r1' : 'X25519MLKEM768';
   if (env.VAULTS_TLS_GROUPS !== undefined) {
     const offered = env.VAULTS_TLS_GROUPS;
     if (!compatibility || typeof offered !== 'string' || offered.length > 128 || !offered.length

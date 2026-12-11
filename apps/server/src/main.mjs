@@ -71,6 +71,10 @@ try {
   for (const alias of transports.values()) {
     if (alias !== transport && !certificate.checkIP(alias.endpoint)) fail('Certificate is missing a vault endpoint alias.');
   }
+  if(env.VAULTS_TLS_PROFILE==='pq-only'){
+    const ca=new X509Certificate(readFileSync('/run/secrets/ca.crt'));
+    if(certificate.publicKey.asymmetricKeyType!=='ml-dsa-65'||ca.publicKey.asymmetricKeyType!=='ml-dsa-65') throw Error('Strict PQ profile requires ML-DSA certificate identity');
+  }
   const policy = pqTlsOptions(env);
   const context = createSecureContext({ cert, key, ...policy });
   tls = { cert, key, ...policy, SNICallback(name, callback) {

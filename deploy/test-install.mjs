@@ -175,7 +175,9 @@ async function initialize() {
         throw Error('The container engine could not publish the selected home-network address. Choose Tailscale or this computer only, or use an engine that can bind that address. No installation identity or license was created.');
       }
     }
-    await run(process.execPath, ['server.mjs', 'tls', 'init', endpoint, privateDir, ...(localAdmin ? ['--local-admin'] : [])], { env: { ...process.env, VAULTS_ENGINE: engine } });
+    const tlsProfile = process.env.VAULTS_TLS_PROFILE ?? 'browser-compatible';
+    if (!['browser-compatible','pq-only'].includes(tlsProfile)) throw Error('Invalid TLS profile.');
+    await run(process.execPath, ['server.mjs', 'tls', 'init', endpoint, privateDir, ...(localAdmin ? ['--local-admin'] : []), ...(tlsProfile === 'pq-only' ? ['--pq-auth'] : [])], { env: { ...process.env, VAULTS_ENGINE: engine } });
     const runtime = join(privateDir, 'runtime');
     await mkdir(runtime, { recursive: true, mode: 0o700 });
     await mkdir(join(privateDir, 'output'), { recursive: true, mode: 0o700 });
@@ -195,6 +197,7 @@ async function initialize() {
   if (restoredId && !/^[0-9a-f-]{36}$/.test(restoredId)) throw Error('Restored installation ID is invalid.');
   const env = [
     ...(localAdmin ? ['VAULTS_LOCAL_ADMIN=1'] : []),
+    ...(!restoredIdentity ? [`VAULTS_TLS_PROFILE=${process.env.VAULTS_TLS_PROFILE ?? 'browser-compatible'}`] : []),
     `VAULTS_PROJECT=vaults-test-${randomBytes(6).toString('hex')}`,
     ...(restoredId ? [`VAULTS_RESTORE_ID=${restoredId}`, ...await restoredLicenseEnvironment({ runtimeDir: join(privateDir,'runtime'), installationId: restoredId })] : []),
     `VAULTS_BACKEND_SUBNET=172.28.${chosenOctet}.0/24`,

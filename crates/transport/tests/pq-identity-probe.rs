@@ -4,7 +4,12 @@
 fn pq_identity_probe() {
     let ca = std::fs::read(std::env::var_os("PQC_FIXTURE_CA").unwrap()).unwrap();
     let endpoint = std::env::var("PQC_FIXTURE_URL").unwrap();
-    let result = vaults_transport::pq_identity_http_builder(&ca)
+    let builder = if std::env::var("PQC_FIXTURE_POLICY").as_deref() == Ok("installation") {
+        vaults_transport::installation_http_builder(&ca)
+    } else {
+        vaults_transport::pq_identity_http_builder(&ca)
+    };
+    let result = builder
         .unwrap()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

@@ -63,6 +63,7 @@ type RemovalResult = { receipt: { choice?: string; itemCount?: number; restored?
 type UnlockResult = { extensionConnectorActive?: boolean; extensionConnectorError?: string | null; sessionEpoch: number; online: boolean; offlineReason: string | null; vaultId: string; vaults: VaultSummary[]; items: Summary[]; settings: VaultSettings; viewKind: string; collectionId: string | null; secretRemembered: boolean };
 type DesktopInfo = {
   configured: boolean;
+  installationId?: string;
   configurationPath: string;
   registrationUrl: string | null;
   serverAddress?: string;
@@ -1277,7 +1278,7 @@ function DesktopApp() {
     let cancelled = false;
     if (desktopInfo?.registrationUrl) void invoke<{ownerRequired:boolean}>("server_setup_status").then(result => { if (!cancelled) setOwnerRequired(result.ownerRequired); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [desktopInfo?.registrationUrl]);
+  }, [desktopInfo?.registrationUrl, desktopInfo?.installationId]);
   const exportConnectionReport = () => {
     const report = diagnosticReport("desktop", { error: status || offlineReason, trustConfigured: Boolean(desktopInfo?.registrationUrl), deviceEnrolled: Boolean(desktopInfo?.deviceId), networkReachable: online, unlocked });
     const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type:"application/json"}));
@@ -1307,11 +1308,14 @@ function DesktopApp() {
     setTrustBusy(true);
     setStatus("Verifying the server certificate…");
     try {
-      const changeAddress = Boolean(desktopInfo?.registrationUrl);
-      await invoke("import_server_connection", { source: serverConnection.source, changeAddress });
+      const separateProfile = Boolean(desktopInfo?.installationId && desktopInfo.installationId !== serverConnection.installationId);
+      if(separateProfile && !await confirmAction("This is a different server identity. Connect using a separate profile? Your previous encrypted vault and credentials will be preserved. Reimport its connection file to return to it.")) return;
+      const changeAddress = Boolean(desktopInfo?.registrationUrl) && !separateProfile;
+      await invoke("import_server_connection", { source: serverConnection.source, changeAddress, separateProfile });
+      if(separateProfile){setUsername("");setAccountSecret("");setMasterPassword("");setRegistrationUsername("");setRememberedSecret(false);}
       setDesktopInfo(await invoke<DesktopInfo>("desktop_info"));
       setServerConnection(null);
-      setStatus(changeAddress ? "Server address updated. Unlock online to check the connection." : "Server connection saved. Sign in with your vault account and register this desktop.");
+      setStatus(changeAddress ? "Server address updated. Unlock online to check the connection." : "Server connection saved. Create its first owner if needed, or register this desktop with an existing account.");
     } catch (error) { setStatus(friendlyError(error)); }
     finally { setTrustBusy(false); }
   };
@@ -1500,7 +1504,7 @@ function DesktopApp() {
                     <h3 className="font-bold">{serverConnection.serverName}</h3>
                     <p className="break-all">{serverConnection.serverUrl}</p>
                     <p className="mt-2 text-sm text-slate-400">Only continue if this file came from your administrator. Importing the file configures the server; you still need your own account and device approval.</p>
-                    <Button className="mt-3" disabled={trustBusy} onClick={() => void importServerConnection()}>{trustBusy ? "Checking server…" : "Verify and connect"}</Button>
+                    <Button className="mt-3" disabled={trustBusy} onClick={() => void importServerConnection()}>{trustBusy ? "Checking server…" : desktopInfo?.installationId && desktopInfo.installationId !== serverConnection.installationId ? "Verify and connect as a separate vault" : "Verify and connect"}</Button>
                     <Button className="ml-2 mt-3" variant="secondary" disabled={trustBusy} onClick={() => setServerConnection(null)}>Cancel</Button>
                   </section>}
                   {!desktopInfo?.registrationUrl && <details><summary className="mb-3 cursor-pointer">Enter connection details manually</summary>

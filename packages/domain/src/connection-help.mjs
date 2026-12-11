@@ -1,6 +1,6 @@
 /** @type {Array<[string, RegExp, string, string, string]>} */
 const cases=[
- ['identity',/fingerprint.*match|identity.*chang|trust profile.*different|checkpoint.*(differ|chang)|SERVER_IDENTITY_CHANGED/i,'Server identity changed','Keep the existing trust and local data. Ask your administrator to verify the original server identity before reconnecting.','Contact administrator'],
+ ['identity',/fingerprint.*match|identity.*chang|connection file must match|trust profile.*different|checkpoint.*(differ|chang)|SERVER_IDENTITY_CHANGED/i,'Server identity changed','Keep the existing trust and local data. Ask your administrator to verify the original server identity before reconnecting.','Contact administrator'],
  ['tailscale',/tailscale|tailnet peer/i,'Private network disconnected','Connect this computer to the correct Tailscale network, then retry.','Check network'],
  ['certificate',/certificate|pinned HTTPS.*untrusted|TLS/i,'Server certificate needs attention','Confirm the public certificate with your administrator. Desktop trust and browser trust are separate; do not bypass certificate validation.','Check certificate'],
  ['approval',/awaiting.*approval|pending.*approval|not enrolled|needs.*enrollment|device.*unavailable/i,'Device approval required','Register this device and approve its code from an already trusted vault session.','Approve device'],
