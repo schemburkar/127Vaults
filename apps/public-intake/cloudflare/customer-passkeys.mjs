@@ -1,16 +1,27 @@
 import { generateRegistrationOptions, verifyRegistrationResponse,
-  generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
+  generateAuthenticationOptions, verifyAuthenticationResponse, SettingsService } from '@simplewebauthn/server';
 import { base64url, from64, hash, token, seal, unseal, limitIdentity } from './crypto.mjs';
 import { rawBody, reject } from './dodo.mjs';
-import { SettingsService } from '@simplewebauthn/server';
 import { decodeCredentialPublicKey, cose } from '@simplewebauthn/server/helpers';
 
 // The maintained verifier owns algorithm implementation and runtime detection.
-export async function passkeyAlgorithms({ allowClassical = false } = {}) {
-  allowClassical = allowClassical === true;
+function availableAlgorithms(allowClassical) {
   const pq = SettingsService.runtimeSupportsPQC() ? [-49, -48, -50] : [];
-  if (!pq.length && !allowClassical) reject(503, 'pqc_passkeys_unavailable');
-  return [...pq, ...(allowClassical ? [-7, -257] : [])];
+  return [...pq, ...(allowClassical === true ? [-7, -257] : [])];
+}
+export async function passkeyAlgorithms({ allowClassical = false } = {}) {
+  const algorithms = availableAlgorithms(allowClassical);
+  if (!algorithms.length) reject(503, 'pqc_passkeys_unavailable');
+  return algorithms;
+}
+function storedCredential(value) {
+  if (typeof value !== 'string' || !value.length || value.length > 12000) throw Error('Invalid stored passkey');
+  const publicKey = from64(value);
+  return { publicKey, algorithm: decodeCredentialPublicKey(publicKey).get(cose.COSEKEYS.alg) };
+}
+function canSignIn(value, algorithms) {
+  try { return algorithms.includes(storedCredential(value).algorithm); }
+  catch { return false; }
 }
 
 const challengeCookie = '__Host-127v-passkey';
@@ -73,9 +84,7 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
     if (!row || row.value.origin !== origin || value.credential.response?.userHandle !== row.account) reject(403, 'invalid_passkey');
     let verified;
     try {
-      if (typeof row.value.publicKey !== 'string' || row.value.publicKey.length > 12000) reject(403, 'invalid_passkey');
-      const publicKey = from64(row.value.publicKey);
-      const algorithm = decodeCredentialPublicKey(publicKey).get(cose.COSEKEYS.alg);
+      const { publicKey, algorithm } = storedCredential(row.value.publicKey);
       if (!(await passkeyAlgorithms({ allowClassical })).includes(algorithm)) reject(403, 'unsupported_passkey_algorithm');
       verified = await verifyAuthenticationResponse({ response: value.credential, expectedChallenge: saved.challenge,
         expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
@@ -93,11 +102,14 @@ export async function handlePasskeys(request, env, store, now, principal, key, c
   if (principal?.kind !== 'email') reject(401, 'access_required');
   if (path === '/api/customer/passkeys' && request.method === 'GET') {
     const { results } = await store.db.prepare('SELECT * FROM customer_passkeys WHERE account = ? ORDER BY created_at, id').bind(account).all();
+    const algorithms = availableAlgorithms(allowClassical);
     const passkeys = await Promise.all(results.map(async row => {
       const value = await unseal(row.payload, key, `customer-passkey:${row.id}`);
-      return { id: row.id, name: value.name, createdAt: row.created_at, lastUsedAt: row.last_used_at, current: row.id === principal.passkeyId };
+      return { id: row.id, name: value.name, createdAt: row.created_at, lastUsedAt: row.last_used_at, current: row.id === principal.passkeyId,
+        canSignIn: canSignIn(value.publicKey, algorithms) };
     }));
-    return json(200, { passkeys, recentSignIn: recentAuthentication(principal, now) });
+    return json(200, { passkeys, recentSignIn: recentAuthentication(principal, now),
+      policy: { requiresPqc: !allowClassical, canRegister: algorithms.length > 0 } });
   }
   if (!recentAuthentication(principal, now)) reject(403, 'recent_sign_in_required');
   if (path === '/api/customer/passkeys/register/options' && request.method === 'POST') {

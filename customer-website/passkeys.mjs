@@ -1,5 +1,5 @@
 import {confirmManageAction} from './manage-shell.mjs';
-import { portalApi } from './portal-client.mjs';
+import { passkeyErrorMessage, portalApi } from './portal-client.mjs';
 const $ = id => document.getElementById(id);
 const encode = value => btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), character => character.charCodeAt(0));
@@ -18,13 +18,12 @@ async function authenticate() {
   if (!credential) throw Error('Passkey sign-in was cancelled.');
   await portalApi('passkeys/login/verify', { challengeId, credential: serialize(credential) });
 }
-async function run(work) {
+async function run(work, context) {
   const controls = [...document.querySelectorAll('[data-passkey-control]')];
   controls.forEach(button => { button.disabled = true; });
   try { $('passkey-status').textContent = ''; await work(); }
   catch (error) {
-    $('passkey-status').textContent = ['NotAllowedError', 'AbortError'].includes(error.name)
-      ? 'Passkey request cancelled. You can try again or use an email code.' : error.message;
+    $('passkey-status').textContent = passkeyErrorMessage(error, context);
   } finally { controls.forEach(button => { button.disabled = false; }); }
 }
 export async function renderPasskeys(emailSession) {
@@ -33,18 +32,26 @@ export async function renderPasskeys(emailSession) {
   const result = await portalApi('passkeys');
   let protection=$('pqc-device-settings');
   if(!protection){
-    protection=document.createElement('section');protection.id='pqc-device-settings';protection.className='access-card';
+    protection=document.createElement('section');protection.id='pqc-device-settings';protection.className='manage-browser-recovery';
     const heading=document.createElement('h3'),help=document.createElement('p'),button=document.createElement('button');
-    heading.textContent='Registered browser protection';help.textContent='Keep your recovery code outside this browser. Replacing it invalidates the previous code.';
-    button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace recovery code';button.dataset.passkeyControl='';
+    heading.textContent='Manage browser recovery';
+    help.textContent='Use this code after signing in to Manage to register a new browser if you lose access to this one. It does not recover your vault or replace your server. Replacing the code invalidates the previous one.';
+    button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace Manage recovery code';button.dataset.passkeyControl='';
     button.onclick=()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('manage');});
     const revoke=document.createElement('button');revoke.id='pqc-device-revoke';revoke.type='button';revoke.className='button secondary';revoke.textContent='Revoke this browser';revoke.dataset.passkeyControl='';
-    revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this browser? You will need your recovery code to register again.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('manage');location.reload();});
-    protection.append(heading,help,button,revoke);$('passkey-settings').append(protection);
+    revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this browser for Manage? You will need your Manage recovery code to register a browser again.'))return;const{revokeSiteDevice}=await import('./site-pqc-client.mjs');await revokeSiteDevice('manage');location.reload();});
+    const actions=document.createElement('div');actions.className='portal-table-actions';actions.append(button,revoke);
+    protection.append(heading,help,actions);$('passkey-settings').append(protection);
   }
   $('pqc-recovery-rotate').disabled=!result.recentSignIn;
   $('passkey-recent').hidden = result.recentSignIn;
-  $('passkey-add').hidden = !result.recentSignIn || !window.PublicKeyCredential || !window.isSecureContext;
+  const policy = $('passkey-policy');
+  policy.textContent = result.policy?.canRegister === false
+    ? 'Passkey setup is temporarily unavailable. You can keep signing in with email codes.'
+    : result.policy?.requiresPqc
+      ? 'Manage requires ML-DSA passkeys. If your current passkey provider doesn’t support ML-DSA, use email codes to sign in.' : '';
+  policy.hidden = !policy.textContent;
+  $('passkey-add').hidden = !result.recentSignIn || result.policy?.canRegister === false || !window.PublicKeyCredential || !window.isSecureContext;
   const list = $('passkey-list');
   list.replaceChildren();
   for (const passkey of result.passkeys) {
@@ -75,7 +82,13 @@ export async function renderPasskeys(emailSession) {
       else await renderPasskeys(true);
     }));
     form.append(label, save, remove);
-    row.append(form, dates); list.append(row);
+    row.append(form, dates);
+    if (passkey.canSignIn === false) {
+      const status = document.createElement('p');
+      status.textContent = 'This saved passkey can’t sign in under the current Manage policy.';
+      row.append(status);
+    }
+    list.append(row);
   }
   if (!result.passkeys.length) list.textContent = 'Add a passkey to sign in with your fingerprint, face, device PIN, or security key.';
 }
@@ -87,8 +100,10 @@ export function setupPasskeys(onSignedIn) {
   $('passkey-reauth').addEventListener('click', () => run(async () => { await authenticate(); await onSignedIn(); }));
   $('passkey-add').addEventListener('submit', event => {
     event.preventDefault();
+    const context = { operation: 'register' };
     run(async () => {
       const { challengeId, options } = await portalApi('passkeys/register/options', { name: $('passkey-name').value });
+      context.requiresPqc = options.pubKeyCredParams.every(({ alg }) => [-49, -48, -50].includes(alg));
       const credential = await navigator.credentials.create({ publicKey: { ...options,
         challenge: decode(options.challenge), user: { ...options.user, id: decode(options.user.id) },
         excludeCredentials: options.excludeCredentials.map(value => ({ ...value, id: decode(value.id) })) } });
@@ -97,6 +112,6 @@ export function setupPasskeys(onSignedIn) {
       $('passkey-name').value = '';
       await renderPasskeys(true);
       $('passkey-status').textContent = 'Passkey added. You can use it next time you sign in.';
-    });
+    }, context);
   });
 }

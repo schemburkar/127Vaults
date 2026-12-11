@@ -67,16 +67,28 @@ async function request(base,path,input){
  if(!response.ok){const error=Error(result.error==='recent_sign_in_required'?'Sign in again to finish device protection.':result.error==='invalid_recovery_code'?'The recovery code is invalid or has already been used.':'Device protection could not be completed.');error.code=result.error;error.status=response.status;throw error;}
  return result;
 }
+function nameRecoveryDialog(dialog,title,help,manage){
+ title.id='site-recovery-title';help.id='site-recovery-help';
+ dialog.setAttribute('aria-labelledby',title.id);dialog.setAttribute('aria-describedby',help.id);
+ if(manage)dialog.className='manage-confirm manage-recovery-dialog';
+}
 function recoveryPrompt(realm,label){return new Promise((resolve,reject)=>{
- const dialog=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('h2'),help=document.createElement('p'),input=document.createElement('input'),submit=document.createElement('button'),cancel=document.createElement('button');
- title.textContent='Recover device access';help.textContent=label+' requires a registered browser. Enter its recovery code to replace lost devices. '+(realm==='admin'?'Your operator sign-in is also required.':'Your email or passkey sign-in is also required.');input.type='password';input.setAttribute('aria-label','Recovery code');input.autocomplete='off';input.placeholder='127V-R1-…';input.required=true;input.maxLength=51;
- submit.textContent='Recover access';submit.type='submit';cancel.textContent='Cancel';cancel.type='button';form.append(title,help,input,submit,cancel);dialog.append(form);document.body.append(dialog);
+ const dialog=document.createElement('dialog'),form=document.createElement('form'),title=document.createElement('h2'),help=document.createElement('p'),input=document.createElement('input'),submit=document.createElement('button'),cancel=document.createElement('button'),actions=document.createElement('div');
+ const manage=realm==='manage';nameRecoveryDialog(dialog,title,help,manage);
+ title.textContent=manage?'Recover access to Manage':'Recover device access';
+ help.textContent=manage?'Enter your Manage recovery code to register this browser after signing in. It replaces your previously registered browsers. It does not recover your vault or replace your server.':label+' requires a registered browser. Enter its recovery code to replace lost devices. Your operator sign-in is also required.';
+ input.type='password';input.setAttribute('aria-label',manage?'Manage recovery code':'Recovery code');input.autocomplete='off';input.placeholder='127V-R1-...';input.required=true;input.maxLength=51;
+ submit.textContent='Recover access';submit.type='submit';submit.className='button primary';cancel.textContent='Cancel';cancel.type='button';cancel.className='button secondary';actions.className='portal-table-actions';actions.append(cancel,submit);form.append(title,help,input,actions);dialog.append(form);document.body.append(dialog);
  const close=()=>{dialog.close();dialog.remove();};cancel.onclick=()=>{close();reject(Error('Use a registered browser or your recovery code to continue.'));};dialog.oncancel=event=>{event.preventDefault();cancel.click();};form.onsubmit=event=>{event.preventDefault();const value=input.value.trim();input.value='';close();resolve(value);};dialog.showModal();
 });}
-function showRecoveryCode(code,label){
- const dialog=document.createElement('dialog'),title=document.createElement('h2'),help=document.createElement('p'),value=document.createElement('textarea'),save=document.createElement('button'),done=document.createElement('button');
- title.textContent='Save your recovery code';help.textContent=label+': Keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';value.value=code;value.readOnly=true;value.rows=3;value.setAttribute('aria-label','Recovery code');dialog.oncancel=event=>event.preventDefault();
- save.textContent='Download recovery code';save.onclick=()=>{const blob=new Blob([`127Vaults device recovery\n${label}\n${location.origin}\n${code}\n`],{type:'text/plain'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='127vaults-'+label.toLowerCase().replaceAll(' ','-')+'-recovery.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};done.textContent='I have saved it';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};dialog.append(title,help,value,save,done);document.body.append(dialog);dialog.showModal();
+function showRecoveryCode(code,label,realm){
+ const dialog=document.createElement('dialog'),title=document.createElement('h2'),help=document.createElement('p'),value=document.createElement('textarea'),save=document.createElement('button'),done=document.createElement('button'),actions=document.createElement('div');
+ const manage=realm==='manage';nameRecoveryDialog(dialog,title,help,manage);
+ title.textContent=manage?'Save your Manage recovery code':'Save your recovery code';
+ help.textContent=manage?'Save this code somewhere safe outside this browser. After signing in to Manage, use it to register a new browser if you lose access to this one. It does not recover your vault or replace your server.':label+': Keep this code somewhere safe outside this browser. It lets you replace lost registered devices after signing in. A recovery replaces the previous code.';
+ value.value=code;value.readOnly=true;value.rows=2;value.spellcheck=false;value.setAttribute('aria-label',manage?'Manage recovery code':'Recovery code');dialog.oncancel=event=>event.preventDefault();
+ save.type='button';save.className='button secondary';save.textContent='Download recovery code';save.onclick=()=>{const blob=new Blob([`127Vaults device recovery\n${label}\n${location.origin}\n${code}\n`],{type:'text/plain'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='127vaults-'+label.toLowerCase().replaceAll(' ','-')+'-recovery.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ done.type='button';done.className='button primary';done.textContent='I have saved it';done.onclick=()=>{value.value='';dialog.close();dialog.remove();};actions.className='portal-table-actions';actions.append(save,done);dialog.append(title,help,value,actions);document.body.append(dialog);dialog.showModal();
 }
 const pending=new Map();
 export function ensureSitePqc(realm='manage',options={}){
@@ -109,7 +121,7 @@ export function ensureSitePqc(realm='manage',options={}){
   if(result.authenticated!==true)throw Error('Device protection was not confirmed.');
   if(result.recoveryCode!==undefined&&!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(result.recoveryCode))throw Error('Invalid recovery response.');
   await clearPreviousRecord(storageId);
-  if(result.recoveryCode)showRecoveryCode(result.recoveryCode,label);
+  if(result.recoveryCode)showRecoveryCode(result.recoveryCode,label,realm);
  })().finally(()=>pending.delete(pendingId));pending.set(pendingId,work);return work;
 }
 
@@ -126,7 +138,7 @@ async function siteDeviceAction(realm,mode,options={}){
   return;
  }
  if(!result.authenticated||!/^127V-R1-[A-Za-z0-9_-]{43}$/.test(result.recoveryCode||''))throw Error('Recovery code replacement was not confirmed.');
- showRecoveryCode(result.recoveryCode,realm==='manage'?'Manage account':options.base?'Cloud tenant administration':'Admin workspace');
+ showRecoveryCode(result.recoveryCode,realm==='manage'?'Manage account':options.base?'Cloud tenant administration':'Admin workspace',realm);
 }
 
 export const renewSiteRecovery=(realm='manage',options={})=>siteDeviceAction(realm,'renew-recovery',options);

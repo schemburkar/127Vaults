@@ -10,6 +10,7 @@ export async function portalApi(path, value) {
       : value.error === 'invalid_passkey_name' ? 'Enter a passkey name between 1 and 80 characters.'
       : value.error === 'passkey_already_registered' ? 'That passkey is already registered.'
       : value.error === 'passkey_limit' ? 'You can register up to 20 passkeys. Remove one to add another.'
+      : value.error === 'pqc_passkeys_unavailable' ? 'Manage passkeys are temporarily unavailable. Use an email code to sign in.'
       : path.startsWith('passkeys') && response.status === 403 ? 'The passkey could not be verified. Try again or use an email code.'
       : response.status === 403 ? 'The code is invalid, expired, or already used. Request another code.'
       : response.status === 429 ? 'Too many attempts. Please try again later.' : response.status === 401 ? 'Sign in to the customer portal or reopen your invitation.' : 'Customer sign-in is temporarily unavailable.');
@@ -25,4 +26,17 @@ export function parseInvitation(value, origin = location.origin) {
   const match = /^([a-f0-9]{64})\.([A-Za-z0-9_-]{43})$/.exec(url.hash.slice(1));
   if (!match) throw Error('The invitation link is incomplete. Copy the complete original link.');
   return { requestId: match[1], token: match[2] };
+}
+
+export function passkeyErrorMessage(error, { operation, requiresPqc = false } = {}) {
+  if (operation === 'register') {
+    if (error.name === 'InvalidStateError') return 'That passkey is already registered. Choose another passkey provider to add a different one.';
+    if (error.name === 'NotSupportedError' || error.name === 'NotAllowedError') {
+      return requiresPqc
+        ? 'No passkey was added. Manage requires an ML-DSA passkey. Choose a provider that supports ML-DSA, or keep signing in with email codes.'
+        : 'No passkey was added. Try a different passkey provider, or keep signing in with email codes.';
+    }
+  }
+  if (['NotAllowedError', 'AbortError'].includes(error.name)) return 'Passkey request cancelled. You can try again or use an email code.';
+  return error.message;
 }
