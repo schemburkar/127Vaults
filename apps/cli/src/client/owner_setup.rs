@@ -1,5 +1,6 @@
 //! Native first-owner ceremony over the profile's pinned PQ transport.
 use super::*;
+use ed25519_dalek::{Signature, Verifier};
 use rand_core::{OsRng, RngCore};
 use std::io::Read;
 
@@ -27,7 +28,8 @@ pub fn create_owner(
     password: &[u8],
 ) -> Result<(), String> {
     crate::namespace::validate_profile(config)?;
-    if config.join("device.conf").exists() {
+    let pending = load_pending(config)?;
+    if config.join("device.conf").exists() && pending.is_none() {
         return Err("This profile already has a device; use a fresh client profile".into());
     }
     if username.is_empty()
@@ -71,8 +73,37 @@ pub fn create_owner(
         .as_str()
         .ok_or("Invalid ceremony response")?
         .to_owned();
-    let account_id = uuid::Uuid::new_v4();
-    let device_id = uuid::Uuid::new_v4();
+    if let Some(saved) = &pending {
+        if saved.origin != origin
+            || saved.server != server
+            || saved.username != username
+            || saved.email != email
+        {
+            return Err("Pending owner setup belongs to a different server or account; preserve this profile".into());
+        }
+        if super::unlock(config, username, secret_hex, password).is_ok_and(|session| session.online)
+        {
+            fs::remove_file(config.join("owner-setup-pending.json"))
+                .map_err(|_| "Could not clear confirmed owner setup")?;
+            return Ok(());
+        }
+    }
+    let account_id = pending
+        .as_ref()
+        .map(|saved| {
+            uuid::Uuid::parse_str(saved.candidate["accountId"].as_str().unwrap_or_default())
+        })
+        .transpose()
+        .map_err(|_| "Invalid pending owner account")?
+        .unwrap_or_else(uuid::Uuid::new_v4);
+    let device_id = pending
+        .as_ref()
+        .map(|saved| {
+            uuid::Uuid::parse_str(saved.candidate["deviceId"].as_str().unwrap_or_default())
+        })
+        .transpose()
+        .map_err(|_| "Invalid pending owner device")?
+        .unwrap_or_else(uuid::Uuid::new_v4);
     let started = opaque::client_registration_start(&secret[..], password)
         .map_err(|_| "Owner credential preparation failed")?;
     let begun = response(post(
@@ -109,19 +140,74 @@ pub fn create_owner(
         },
     )
     .map_err(|_| "Owner credential registration failed")?;
-    let (candidate, signing) = make_candidate(
-        tenant,
-        account,
-        device,
-        username,
-        email,
-        &upload,
-        &begun["registrationArtifact"],
-        password,
-        &secret[..],
-    )?;
-    // Protect the device key before committing remotely; an OS-store failure stops setup.
+    let (candidate, signing) = if let Some(saved) = &pending {
+        let signing = stored_signing_key(config, &server, &device_id.to_string(), true)?;
+        let mut candidate = saved.candidate.clone();
+        let descriptor = bytes(&candidate, "wrappedRootDescriptor")?;
+        let envelope = bytes(&candidate, "wrappedRootEnvelope")?;
+        let directory = bytes(&candidate, "privateDirectory")?;
+        let public = signing.verifying_key().to_bytes();
+        if bytes(&candidate, "signingPublicKey")? != public {
+            return Err("Pending owner device key changed".into());
+        }
+        let mut core = Core::new();
+        core.unwrap_root(&envelope, &descriptor, password, &secret[..])
+            .map_err(|_| "Use the same account secret and password to retry pending owner setup")?;
+        // The previous activation signature authenticates the saved encrypted root/directory.
+        let previous = activation_frame(
+            device,
+            public,
+            &bytes(&candidate, "opaqueUpload")?,
+            &descriptor,
+            &envelope,
+            &directory,
+        )?;
+        signing
+            .verifying_key()
+            .verify(
+                &previous,
+                &Signature::from_slice(&bytes(&candidate, "activationSignature")?)
+                    .map_err(|_| "Invalid pending activation")?,
+            )
+            .map_err(|_| "Pending owner setup changed")?;
+        let activation =
+            activation_frame(device, public, &upload, &descriptor, &envelope, &directory)?;
+        candidate["opaqueUpload"] = URL_SAFE_NO_PAD.encode(&upload).into();
+        candidate["registrationArtifact"] = begun["registrationArtifact"].clone();
+        candidate["activationSignature"] = URL_SAFE_NO_PAD
+            .encode(signing.sign(&activation).to_bytes())
+            .into();
+        (candidate, signing)
+    } else {
+        make_candidate(
+            tenant,
+            account,
+            device,
+            username,
+            email,
+            &upload,
+            &begun["registrationArtifact"],
+            password,
+            &secret[..],
+        )?
+    };
     crate::store_device_key(&server, &device_id.to_string(), signing.as_bytes())?;
+    let journal = PendingOwner {
+        version: 1,
+        origin: origin.clone(),
+        server: server.clone(),
+        username: username.into(),
+        email: email.into(),
+        candidate: candidate.clone(),
+    };
+    let mut file =
+        atomic_write_file::AtomicWriteFile::open(config.join("owner-setup-pending.json"))
+            .map_err(|_| "Could not save pending owner setup")?;
+    file.write_all(
+        &serde_json::to_vec(&journal).map_err(|_| "Could not encode pending owner setup")?,
+    )
+    .and_then(|()| file.commit())
+    .map_err(|_| "Could not persist pending owner setup")?;
     // Keep the protected device identity available if the server commits but its
     // response is lost. An unconfirmed result must be checked with normal login.
     let device_profile =
@@ -137,6 +223,8 @@ pub fn create_owner(
                 .into(),
         );
     }
+    fs::remove_file(config.join("owner-setup-pending.json"))
+        .map_err(|_| "Could not clear completed owner setup")?;
     Ok(())
 }
 
@@ -152,8 +240,6 @@ fn make_candidate(
     password: &[u8],
     secret: &[u8],
 ) -> Result<(Value, SigningKey), String> {
-    let opaque_record = opaque::server_registration_finish(upload)
-        .map_err(|_| "Invalid owner registration record")?;
     let mut template = [0u8; 77];
     template[0] = 1;
     template[1..17].copy_from_slice(&tenant);
@@ -173,13 +259,14 @@ fn make_candidate(
         .map_err(|_| "Device entropy unavailable")?;
     let signing = SigningKey::from_bytes(&seed);
     let public = signing.verifying_key().to_bytes();
-    let mut activation = b"127Vaults/first-device-activation/1\0".to_vec();
-    activation.extend(device);
-    activation.extend(public);
-    activation.extend(Sha512::digest(&opaque_record));
-    activation.extend(Sha512::digest(wrapped.context));
-    activation.extend(Sha512::digest(&wrapped.envelope));
-    activation.extend(Sha512::digest(&directory));
+    let activation = activation_frame(
+        device,
+        public,
+        upload,
+        &wrapped.context,
+        &wrapped.envelope,
+        &directory,
+    )?;
     let candidate = json!({"accountId":uuid::Uuid::from_bytes(account),"deviceId":uuid::Uuid::from_bytes(device),"username":username,"displayName":username,"email":email,
         "signingPublicKey":URL_SAFE_NO_PAD.encode(public),"opaqueUpload":URL_SAFE_NO_PAD.encode(upload),
         "registrationArtifact":artifact,"activationSignature":URL_SAFE_NO_PAD.encode(signing.sign(&activation).to_bytes()),
@@ -187,10 +274,93 @@ fn make_candidate(
     Ok((candidate, signing))
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingOwner {
+    version: u8,
+    origin: String,
+    server: String,
+    username: String,
+    email: String,
+    candidate: Value,
+}
+fn load_pending(config: &Path) -> Result<Option<PendingOwner>, String> {
+    let file = match fs::File::open(config.join("owner-setup-pending.json")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Pending owner setup unavailable".into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(32769)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read pending owner setup")?;
+    if bytes.len() > 32768 {
+        return Err("Pending owner setup too large".into());
+    }
+    let saved: PendingOwner =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid pending owner setup")?;
+    let fields = [
+        "accountId",
+        "activationSignature",
+        "deviceId",
+        "displayName",
+        "email",
+        "opaqueUpload",
+        "privateDirectory",
+        "registrationArtifact",
+        "signingPublicKey",
+        "username",
+        "wrappedRootDescriptor",
+        "wrappedRootEnvelope",
+    ];
+    if saved.version != 1
+        || saved.candidate.as_object().is_none_or(|value| {
+            value.len() != fields.len() || fields.iter().any(|field| !value.contains_key(*field))
+        })
+        || saved.candidate["username"] != saved.username
+        || saved.candidate["email"] != saved.email
+    {
+        return Err("Invalid pending owner setup".into());
+    }
+    Ok(Some(saved))
+}
+fn activation_frame(
+    device: [u8; 16],
+    public: [u8; 32],
+    upload: &[u8],
+    descriptor: &[u8],
+    envelope: &[u8],
+    directory: &[u8],
+) -> Result<Vec<u8>, String> {
+    let record = opaque::server_registration_finish(upload)
+        .map_err(|_| "Invalid owner registration record")?;
+    let mut frame = b"127Vaults/first-device-activation/1\0".to_vec();
+    frame.extend(device);
+    frame.extend(public);
+    for value in [&record[..], descriptor, envelope, directory] {
+        frame.extend(Sha512::digest(value));
+    }
+    Ok(frame)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signature, Verifier};
+    #[test]
+    fn pending_owner_input_is_bounded_and_never_accepts_unknown_wrapper_fields() {
+        let root = crate::test_support::temp_dir()
+            .join(format!("127v-owner-pending-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("owner-setup-pending.json");
+        assert!(load_pending(&root).unwrap().is_none());
+        fs::write(&path, vec![b' '; 32769]).unwrap();
+        assert!(load_pending(&root).unwrap_err().contains("too large"));
+        fs::write(&path, br#"{"version":1,"unexpected":true}"#).unwrap();
+        assert!(load_pending(&root).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn native_owner_candidate_roundtrip_uses_reviewed_crypto_and_matches_server_activation_frame() {
         let tenant = *uuid::Uuid::new_v4().as_bytes();
