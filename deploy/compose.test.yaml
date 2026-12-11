@@ -95,6 +95,7 @@ services:
     networks:
       backend:
         ipv4_address: ${VAULTS_SERVER_IP:?Set VAULTS_SERVER_IP}
+      egress: {}
   relay:
     image: localhost/127vaults-server:test
     command: [node, apps/server/src/entry.mjs, relay]
@@ -130,6 +131,9 @@ services:
       retries: 3
 networks:
   ingress: {}
+  # Server needs outbound HTTPS licence validation and configured SMTP. Its TLS
+  # listeners still bind only the backend address; no server ports are published.
+  egress: {}
   backend:
     internal: true
     ipam:

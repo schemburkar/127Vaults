@@ -279,7 +279,7 @@ pub fn check_existing_runtime(directory: &Path, engine: &str) -> Result<()> {
     Ok(())
 }
 
-fn server_status(directory: &Path, engine: &str) -> Result<Value> {
+pub fn server_status(directory: &Path, engine: &str) -> Result<Value> {
     let server = running_service(directory, engine, "server")?;
     let output = Command::new(engine)
         .args([

@@ -185,3 +185,24 @@ nodeTest('ML-DSA renewal and lease survive restart offline and expire without ex
   assert.equal((await offline(f.now + 86400000)).validationState,'current');
   assert.equal((await offline(f.now + 31 * 86400000)).validationState,'overdue');
 });
+
+
+test('failed initial validation exposes a safe reason and supports retry without new credentials',async t=>{
+ const f=await fixture(t);let calls=0;
+ const outage=async()=>{calls++;throw new TypeError('must never persist provider details',{cause:{code:'EAI_AGAIN'}});};
+ const failed=await subscriptionLicense({...f,fetcher:outage});
+ assert.equal(failed.validationState,'overdue');assert.equal(failed.lastError,'license_dns_unavailable');
+ await subscriptionLicense({...f,now:f.now+1000,fetcher:outage});assert.equal(calls,1);
+ const retried=await subscriptionLicense({...f,now:f.now+60001,fetcher:async()=>Response.json(f.positive(f.first.license,f.now+60001))});
+ assert.equal(retried.validationState,'current');assert.equal(retried.lastError,null);
+ const saved=await readFile(f.stateFile,'utf8');assert.ok(!saved.includes(f.refreshToken));assert.ok(!saved.includes('provider details'));
+});
+
+test('host-local explicit retry bypasses failed scheduling but cannot bypass signed validation',async t=>{
+ const f=await fixture(t);
+ await subscriptionLicense({...f,fetcher:async()=>new Response('',{status:503})});
+ const failed=await subscriptionLicense({...f,force:true,fetcher:async()=>Response.json({license:f.first.license})});
+ assert.equal(failed.validationState,'overdue');
+ const accepted=await subscriptionLicense({...f,force:true,fetcher:async()=>Response.json(f.positive())});
+ assert.equal(accepted.validationState,'current');
+});

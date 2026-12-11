@@ -1,5 +1,7 @@
 #![allow(clippy::missing_errors_doc, clippy::must_use_candidate)]
 mod credential_rotation;
+mod owner_setup;
+pub use owner_setup::create_owner;
 mod peer_trust;
 mod pqc;
 mod removal;

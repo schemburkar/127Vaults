@@ -156,7 +156,7 @@ For unattended extension setup, provide `--extension-ids ID` (comma-separated fo
 
 Run the installer interactively and paste your setup link when prompted. Select **Server** on the computer that will host your vault. The installer saves only the public CA certificate under Downloads/127Vaults (or 127Vaults in your home folder when Downloads is unavailable), then displays its exact path and SHA-256. It configures local administration before guiding first-owner creation. Verify and trust the CA on each device before opening the server.
 
-Choose to set up local administration, then create a local operator username and password. Use these credentials at the installer’s `/admin/` address. On a fresh LAN or Tailscale installation, open `https://127.0.0.1:12781/admin/` on the server computer. Household members use the separate vault address and trust the same public CA. Choose first-owner setup to generate a private link that expires after 60 minutes. Open it after trusting the CA, then create your separate vault credentials. If the browser asks for a code, use the one shown alongside the link. To request a new code, rerun the installer interactively and select **Server**.
+Choose to set up local administration, then create a local operator username and password. Use these credentials at the installer’s `/admin/` address. On a fresh LAN or Tailscale installation, open `https://127.0.0.1:12781/admin/` on the server computer. Household members use the separate vault address and trust the same public CA. Choose first-owner setup to generate a local code that expires after 60 minutes. Import the verified public connection file in native Desktop, choose **Create first owner account**, enter the code, generate and save an account secret, and choose a master password. This creates the owner and enrolls Desktop over its pinned PQ connection. Windows/Linux CLI can instead use `127vaults create-owner USERNAME --email EMAIL`. A browser without ML-DSA-65 certificate support cannot authenticate the default private endpoint; CA import cannot add that algorithm. To retry validation or request a new code without reinstalling, rerun `127vaults-install server setup` with the same installer state. A fresh setup link is not needed.
 
 Choose home-network setup only when the container engine can publish the selected private address. A Windows Podman machine using its own NAT address may be unable to bind the Windows Wi-Fi address. Tailscale uses loopback publication and requires Tailscale on the server and each connecting device.
 
@@ -321,3 +321,19 @@ The user reviews the server address and exact public PEM file SHA-256 through a 
 Restart the browser and confirm the exact address has no certificate warning. An online login and offline app readiness are separate: service-worker installation and complete cached files are needed for the latter, followed by unlock/sync for the encrypted vault copy. Desktop/CLI app-specific pinning does not configure browser trust. Firefox may follow OS roots or managed policy; Linux browser/distribution differences use guided manual import. See the public setup guide's `#browser-trust` section for platform steps and removal guidance.
 
 Tests use the helper's check-only path and never add a root to the developer's real trust store. Clean-host browser acceptance and an explicitly approved real import remain release checks.
+
+
+Fresh Manage links are validated before choosing local state. When old installer state
+exists, normal setup offers a separate setup directory selected automatically from
+a labelled hash of the grant identity. Each fresh server receives separate identity
+and Compose volumes. The default state records the active setup so ordinary server
+commands resume it. A running old server is never adopted for an unbound fresh link;
+the error identifies its Compose project and an explicit stop command. Nothing is
+stopped, upgraded or deleted automatically. Bound-link update handling is retained.
+
+Server Compose includes outbound networking for Manage HTTPS validation and configured
+SMTP. The database stays on the internal backend; server listeners remain bound to
+the backend address and only relay ports are published. Failed initial validation
+reports a fixed diagnostic code and retries after one minute. Successful validation
+keeps the seven-day check / thirty-day signed offline allowance. Rerunning owner
+bootstrap explicitly retries overdue validation without rotating credentials.

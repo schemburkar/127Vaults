@@ -8,19 +8,19 @@ import { loadLicenseStatus } from './license-status.mjs';
 import { LicenseClock } from './license-clock.mjs';
 import { readSeatUsage } from './license-seats.mjs';
 
-async function inspectLicense(installationId) {
+async function inspectLicense(installationId, force = false) {
   if (process.env.VAULTS_LICENSE_FILE && !process.env.VAULTS_LICENSE_CLOCK_FILE) throw Error('license_clock_unavailable');
   const clock = process.env.VAULTS_LICENSE_CLOCK_FILE ? new LicenseClock(process.env.VAULTS_LICENSE_CLOCK_FILE) : null;
   return loadLicenseStatus({ licenseFile: process.env.VAULTS_LICENSE_FILE,
     publicKeyFile: process.env.VAULTS_LICENSE_PUBLIC_KEYS_FILE,
-    revocationFile: process.env.VAULTS_LICENSE_REVOCATION_FILE, installationId, clock });
+    revocationFile: process.env.VAULTS_LICENSE_REVOCATION_FILE, installationId, clock, force });
 }
 
 // Host-local installation and single-use owner bootstrap capability generation.
 export async function runProvision(action) {
 const reject = message => { throw new Error(message); };
 if (process.env.VAULTS_EXPERIMENTAL !== '1') reject('Experimental opt-in required.');
-if (!['initialize', 'create-bootstrap-token', 'status'].includes(action)) {
+if (!['initialize', 'create-bootstrap-token', 'status', 'retry-license-validation'].includes(action)) {
   reject('Choose initialize, create-bootstrap-token, or status.');
 }
 const input = {};
@@ -61,7 +61,7 @@ try {
   if (!installationId) reject('Installation record missing.');
   const counts = (await client.query("SELECT count(*)::int AS pending_accounts, count(*) FILTER (WHERE server_role='owner')::int AS provisional_owners FROM vaults.accounts")).rows[0];
   const invitations = (await client.query('SELECT count(*) FILTER (WHERE expires_at > now())::int AS unexpired_invitation_records, count(*) FILTER (WHERE expires_at <= now())::int AS expired_invitation_records FROM vaults.invitation_records')).rows[0];
-  const seatUsage = action === 'status' ? await readSeatUsage(client, installationId, new Date()) : null;
+  const seatUsage = ['status','retry-license-validation'].includes(action) ? await readSeatUsage(client, installationId, new Date()) : null;
   await client.query('COMMIT');
   if (bootstrapPlaintext) await writeFile(input.bootstrapOutputPath,`${bootstrapPlaintext}\n`,{encoding:'ascii',mode:0o600,flag:'w'});
   if (action === 'status' && process.env.VAULTS_BOOTSTRAP_OUTPUT) {
@@ -78,7 +78,7 @@ try {
     ...(seatUsage ? { seatUsage, license: { mode: license.mode, plan: license.plan ?? null,
       maxActiveUsers: license.maxActiveUsers ?? null, expiresAt: license.expiresAt ?? null,
       readOnlyUntil: license.readOnlyUntil ?? null, revokedAt: license.revokedAt ?? null,
-      clockState: license.clockState ?? 'not_applicable' } } : {}),
+      clockState: license.clockState ?? 'not_applicable', validation: license.validation ?? null } } : {}),
     authenticationAvailable: true, bootstrapTokenWritten: Boolean(bootstrapPlaintext), nextStep: counts.provisional_owners === 0
       ? 'Retrieve the restricted bootstrap file locally and complete HTTPS onboarding within 60 minutes.'
       : 'Use authenticated owner invitation creation.' }));

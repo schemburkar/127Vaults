@@ -48,7 +48,7 @@ export function nextSetupStep({ bootstrapRequired, license, seatUsage }, smtpCon
   if (license.mode === 'revoked') return 'Next: obtain and install a new signed license for this installation.';
   if (license.mode === 'read-only' || license.mode === 'locked') return 'Next: renew the signed license to restore vault writes.';
   if (!['active', 'read-only', 'locked', 'revoked'].includes(license.mode)) return 'Next: install a signed license for this installation.';
-  if (bootstrapRequired) return 'Next: run install bootstrap, then create the first owner in the HTTPS web client.';
+  if (bootstrapRequired) return 'Next: run install bootstrap, then create the first owner in native Desktop with the pinned connection file.';
   if (!smtpConfigured) return 'Next: configure and verify SMTP before inviting users.';
   if (seatUsage && seatUsage.activeUsers + seatUsage.reservedSeats >= license.maxActiveUsers) {
     return 'Next: request a signed license with a higher user cap before inviting more users.';
@@ -368,6 +368,7 @@ else {
       console.log(`Signed license configured: ${hasLicense ? 'yes' : 'no'}`);
       console.log(`Signed revocation configured: ${hasRevocation ? 'yes' : 'no'}`);
       console.log(`License state: ${license.mode}${license.plan ? ` (${license.plan})` : ''}`);
+      if (license.validation) console.log(`Online validation: ${license.validation.state}; failure: ${license.validation.lastError ?? 'none'}; retry: ${license.validation.nextCheckAt ?? 'none'}`);
       if (license.expiresAt) console.log(`License expires: ${license.expiresAt}`);
       if (license.readOnlyUntil) console.log(`Read-only grace ends: ${license.readOnlyUntil}`);
       if (license.clockState && license.clockState !== 'not_applicable') console.log(`Clock state: ${license.clockState}`);

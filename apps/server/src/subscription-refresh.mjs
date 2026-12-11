@@ -3,6 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { LICENSE_CHECK_INTERVAL_MS } from './license-validation-policy.mjs';
 
 const pending = new Map();
+const INITIAL_RETRY_MS = 60000;
+// Only fixed diagnostic codes are persisted; never record URLs, credentials or provider bodies.
+function refreshFailure(error) {
+  if (/^subscription_http_[1-5][0-9]{2}$/.test(error.message)) return error.message;
+  if (['EAI_AGAIN','ENOTFOUND'].includes(error.cause?.code)) return 'license_dns_unavailable';
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'license_request_timeout';
+  return 'license_validation_failed';
+}
 const validTime = value => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000000;
 async function boundedFile(path, maximum) {
   const file = await open(path, 'r');
@@ -39,7 +47,7 @@ async function persist(path, value) {
 // One network request per seven days, shared across requests and durable restarts.
 // Signed leases bound offline use; local retry timestamps never grant validity.
 export async function subscriptionLicense({ configFile, stateFile, installationId, keys, original,
-  verify, verifyRevocation, verifyValidation, now = Date.now(), fetcher = fetch }) {
+  verify, verifyRevocation, verifyValidation, now = Date.now(), fetcher = fetch, force = false }) {
   if (!validTime(now)) throw Error('invalid_license_clock');
   const identity = `${configFile}:${stateFile}:${installationId}:${original}`;
   if (pending.has(identity)) return pending.get(identity);
@@ -81,7 +89,8 @@ export async function subscriptionLicense({ configFile, stateFile, installationI
     try { saved = await boundedFile(stateFile, 24576); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (saved !== undefined && (!saved || typeof saved !== 'object' || Array.isArray(saved)
-      || Object.keys(saved).some(key => !['license', 'revocation', 'validation', 'attemptedAt', 'checkedAt', 'credentialHash'].includes(key))
+      || Object.keys(saved).some(key => !['license', 'revocation', 'validation', 'attemptedAt', 'checkedAt', 'credentialHash', 'lastError'].includes(key))
+      || saved.lastError !== undefined && (typeof saved.lastError !== 'string' || !/^(license_dns_unavailable|license_request_timeout|license_validation_failed|subscription_http_[1-5][0-9]{2})$/.test(saved.lastError))
       || typeof saved.license !== 'string' || saved.attemptedAt !== undefined && !validTime(saved.attemptedAt)
       || saved.revocation != null && typeof saved.revocation !== 'string'
       || saved.validation != null && typeof saved.validation !== 'string'
@@ -104,21 +113,23 @@ export async function subscriptionLicense({ configFile, stateFile, installationI
       if (saved.license === current) lease = previous; else validation = null;
     }
     let knownRevocation = revocation && verifyRevocation(revocation, keys, installationId).licenseId === verify(current, keys, installationId).licenseId;
+    const retryInterval = () => lease ? LICENSE_CHECK_INTERVAL_MS : INITIAL_RETRY_MS;
     const status = () => ({ license: current, revocation,
       validationState: lease && Date.parse(lease.checkedAt) <= now && now < Date.parse(lease.validUntil) ? 'current' : 'overdue',
+      lastError: saved?.lastError ?? null,
       lastCheckedAt: lease?.checkedAt ?? null,
       nextCheckAt: knownRevocation ? null : new Date(Math.max(Date.parse(lease?.nextCheckAt) || 0,
         saved?.license === current && saved?.credentialHash === credentialHash && validTime(saved?.attemptedAt)
-          ? saved.attemptedAt + LICENSE_CHECK_INTERVAL_MS : now)).toISOString(),
+          ? saved.attemptedAt + retryInterval() : now)).toISOString(),
       offlineUntil: lease?.validUntil ?? null });
-    if (knownRevocation || !network || lease && now < Date.parse(lease.nextCheckAt)
+    if (knownRevocation || !network || !force && (lease && now < Date.parse(lease.nextCheckAt)
       || saved?.license === current && saved?.credentialHash === credentialHash && validTime(saved?.attemptedAt)
-        && saved.attemptedAt <= now && now - saved.attemptedAt < LICENSE_CHECK_INTERVAL_MS) return status();
+        && saved.attemptedAt <= now && now - saved.attemptedAt < retryInterval())) return status();
     let next;
     try {
       const response = await fetcher(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { Authorization: `Bearer ${config.refreshToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ installationId }) });
-      if (!response.ok) throw Error('subscription_refresh_unavailable');
+      if (!response.ok) throw Error(`subscription_http_${response.status}`);
       const result = await boundedResponse(response);
       const accepted = verify(result.license, keys, installationId), prior = verify(current, keys, installationId);
       if (accepted.sequence < prior.sequence || accepted.sequence === prior.sequence && result.license !== current) throw Error('subscription_rollback');
@@ -129,9 +140,9 @@ export async function subscriptionLicense({ configFile, stateFile, installationI
           || lease && Date.parse(candidate.checkedAt) < Date.parse(lease.checkedAt)) throw Error('subscription_validation_rollback');
       }
       next = { license: result.license, revocation: result.revocation ?? null, validation: result.validation ?? null, attemptedAt: now, credentialHash };
-    } catch {
-      // Failure never refreshes a signed lease. Retries use the same seven-day cache.
-      saved = { license: current, revocation, validation, attemptedAt: now, credentialHash };
+    } catch (error) {
+      // A server without a lease retries after one minute, without granting writes.
+      saved = { license: current, revocation, validation, attemptedAt: now, credentialHash, lastError: refreshFailure(error) };
       await persist(stateFile, saved);
       return status();
     }

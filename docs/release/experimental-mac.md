@@ -9,3 +9,11 @@ The packages target Intel Macs with macOS 13 or newer. Find installation, checks
 Build locally on an Intel Mac with the pinned Node, pnpm and Rust tools using `node scripts/release/experimental-mac.mjs X.Y.Z /absolute/output/root`. The output root must be outside the checkout and separate from the release cache. Verify downloaded packages with `node scripts/release/experimental-mac.mjs verify /absolute/output/root X.Y.Z SOURCE_COMMIT`.
 
 Local dev launchers keep their existing namespace rules. The websites-only workflow keeps its existing commands and has no dependency on Mac builds. CodeQL results for all configured languages at the exact release source must pass the publication gate, with open findings reviewed and resolved before publication. Receipts remain in the release run directory and the verified Mac release manifests.
+
+For an already checksum-verified extracted installer blocked by quarantine, use
+`xattr -d com.apple.quarantine ./127vaults-install` on that file only, then run it.
+Do not disable Gatekeeper or recursively remove quarantine. Default private vault
+certificates require ML-DSA-65 support; Keychain import is not a workaround for a
+missing signature algorithm. Use Desktop's native first-owner form with the verified
+connection file and the installer's local code. The standalone CLI is currently
+packaged for Windows/Linux; Mac users use the Desktop native ceremony.

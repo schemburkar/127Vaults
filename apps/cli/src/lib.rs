@@ -14,6 +14,13 @@ pub mod native_passkeys;
 mod passkeys;
 use generator::generate_command;
 pub use generator::{GenerateCommand, generate_secret};
+/// Generates an account secret with the reviewed fallible OS entropy helper.
+///
+/// # Errors
+/// Returns an error if secure operating-system randomness is unavailable.
+pub fn generate_account_secret() -> Result<String, String> {
+    generator::generate_command(GenerateCommand::AccountSecret)
+}
 pub mod client;
 mod credentials;
 pub mod entitlement;
@@ -281,6 +288,14 @@ pub enum AccountSecretCommand {
 }
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Create the first owner using a pinned native PQ connection. Secrets are prompted, never arguments.
+    CreateOwner {
+        username: String,
+        #[arg(long)]
+        email: String,
+        #[arg(long, default_value_os_t = namespace::default_cli_directory())]
+        config_dir: PathBuf,
+    },
     /// Show this build's namespace and resource locations (no secrets).
     Namespace,
     /// Preview isolated profile credential removal; confirmed removal is controlled by namespace cleanup.
@@ -2109,6 +2124,40 @@ pub fn run(cli: Cli) -> Result<String, String> {
         _ => {}
     }
     match cli.command {
+        Command::CreateOwner {
+            username,
+            email,
+            config_dir,
+        } => {
+            let token = zeroize::Zeroizing::new(
+                rpassword::prompt_password("First-owner setup code: ")
+                    .map_err(|_| "Could not read setup code")?,
+            );
+            let secret = zeroize::Zeroizing::new(
+                rpassword::prompt_password("Account secret (64 hex characters, saved securely): ")
+                    .map_err(|_| "Could not read account secret")?,
+            );
+            let password = zeroize::Zeroizing::new(
+                rpassword::prompt_password("Master password (20+ characters): ")
+                    .map_err(|_| "Could not read password")?,
+            );
+            let confirmation = zeroize::Zeroizing::new(
+                rpassword::prompt_password("Confirm master password: ")
+                    .map_err(|_| "Could not confirm password")?,
+            );
+            if *password != *confirmation {
+                return Err("Master passwords differ".into());
+            }
+            client::create_owner(
+                &config_dir,
+                &username,
+                &email,
+                &token,
+                &secret,
+                password.as_bytes(),
+            )?;
+            Ok("First owner created on this trusted native device. Use login to unlock; approve Desktop with device inspect and device approve.".into())
+        }
         Command::Namespace => {
             let n = namespace::Namespace::current()?;
             Ok(serde_json::json!({"namespace":n.id(),"name":n.name(),"root":n.root()?,"nativeHost":n.native_host(),"profile":effective_config_dir(&namespace::default_cli_directory())?}).to_string())

@@ -131,6 +131,7 @@ function DesktopApp() {
   const [enrolling, setEnrolling] = useState(false);
   const [registrationSuccess, setRegistrationSuccess] = useState(false);
   const [ownerRequired, setOwnerRequired] = useState(false);
+  const [ownerEmail, setOwnerEmail] = useState(""), [ownerCode, setOwnerCode] = useState(""), [ownerConfirm, setOwnerConfirm] = useState(""), [ownerSecretSaved, setOwnerSecretSaved] = useState(false);
   const [approvalCode, setApprovalCode] = useState<string | null>(null);
   const [memberInvitation, setMemberInvitation] = useState("");
   const [approvalLink, setApprovalLink] = useState<string | null>(null);
@@ -482,6 +483,18 @@ function DesktopApp() {
     setConflict(null);
     void save(merged, conflict.operationId ?? null, conflict.vaultId);
   };
+  const createFirstOwner = async () => {
+    if (busy || masterPassword !== ownerConfirm || !ownerSecretSaved) return;
+    setBusy(true); setStatus("Creating the first owner over the verified native connection…");
+    try {
+      await invoke("create_first_owner", {username, email:ownerEmail, setupCode:ownerCode, accountSecret, masterPassword});
+      setOwnerRequired(false); setOwnerCode(""); setOwnerConfirm(""); setMasterPassword("");
+      setDesktopInfo(await invoke<DesktopInfo>("desktop_info")); setRegistrationOpen(false);
+      setStatus("First owner created. Unlock this Desktop with your saved account secret and master password.");
+    } catch(error) { setStatus(String(error)); }
+    finally { setBusy(false); }
+  };
+
   const unlock = async () => {
     if (busy) return false;
     const wasUnlocked = unlocked;
@@ -1543,25 +1556,18 @@ function DesktopApp() {
                     Create the first owner account using the server’s secure
                     setup ceremony.
                   </p>
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    disabled={!desktopInfo?.registrationUrl || enrolling}
-                    onClick={() =>
-                      desktopInfo?.registrationUrl &&
-                      void openUrl(desktopInfo.registrationUrl).catch((e) =>
-                        setStatus(
-                          `Setup page could not be opened: ${String(e)}`,
-                        ),
-                      )
-                    }
-                  >
-                    Create first owner account
-                  </Button>
-                  <p className="mt-3 text-xs text-slate-500">
-                    Account creation currently completes in the server-hosted
-                    setup screen; return here afterward to enroll this desktop.
-                  </p>
+                  <form className="grid gap-3" onSubmit={event => {event.preventDefault();void createFirstOwner();}}>
+                    <Input aria-label="New owner username" autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required maxLength={128} placeholder="Username" />
+                    <Input aria-label="Owner email" type="email" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} required maxLength={254} placeholder="Email" />
+                    <Input aria-label="First-owner setup code" type="password" autoComplete="off" value={ownerCode} onChange={e=>setOwnerCode(e.target.value)} required maxLength={51} placeholder="Code from your installer" />
+                    <Button type="button" variant="secondary" disabled={busy} onClick={()=>void invoke<string>("generate_owner_secret").then(secret=>{setAccountSecret(secret);setOwnerSecretSaved(false);}).catch(error=>setStatus(String(error)))}>Generate account secret</Button>
+                    <Input aria-label="New owner account secret" value={accountSecret} onChange={e=>{setAccountSecret(e.target.value);setOwnerSecretSaved(false);}} required pattern="[a-fA-F0-9]{64}" autoComplete="off" spellCheck={false} placeholder="Save this 64-character account secret securely" />
+                    <label className="text-sm"><input type="checkbox" checked={ownerSecretSaved} onChange={e=>setOwnerSecretSaved(e.target.checked)} required /> I saved my account secret outside this app</label>
+                    <Input aria-label="New owner master password" type="password" autoComplete="new-password" value={masterPassword} onChange={e=>setMasterPassword(e.target.value)} required minLength={20} maxLength={1024} placeholder="Master password (20+ characters)" />
+                    <Input aria-label="Confirm owner master password" type="password" autoComplete="new-password" value={ownerConfirm} onChange={e=>setOwnerConfirm(e.target.value)} required placeholder="Confirm master password" />
+                    <Button type="submit" disabled={busy || !ownerSecretSaved || masterPassword!==ownerConfirm}>{busy?"Creating owner…":"Create first owner account"}</Button>
+                  </form>
+                  <p className="mt-3 text-xs text-slate-400">Setup uses this app’s pinned native connection. No browser or operating-system CA import is required. Your account secret and master password are needed to unlock your vault.</p>
                 </section>}
               </div>
               <Button variant="ghost" className="mt-4" onClick={exportConnectionReport}>Save redacted connection report</Button>

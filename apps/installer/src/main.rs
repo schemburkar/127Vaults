@@ -17,6 +17,7 @@ use atomic_write_file::AtomicWriteFile;
 use clap::Parser;
 use discovery::BoundedOutput;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{IsTerminal, Write},
@@ -344,7 +345,10 @@ fn execute(mut args: Args) -> Result<()> {
         let root = args
             .directory
             .clone()
-            .or_else(|| dirs::data_local_dir().map(|path| path.join("127Vaults/installer")))
+            .or_else(|| {
+                dirs::data_local_dir()
+                    .map(|path| active_installer_root(path.join("127Vaults/installer")))
+            })
             .ok_or("Local installation directory unavailable")?;
         if root.join("installer.lock").exists() {
             return Err("Finish the running installation before reviewing its checklist".into());
@@ -593,19 +597,71 @@ fn execute(mut args: Args) -> Result<()> {
         }
         None => return Err("Get a setup link from Manage → Downloads and license, then provide VAULTS_INSTALL_SETUP_LINK or --setup-link".into()),
     };
+    if invitation.client_only && args.components.contains(&Product::Server) {
+        return Err(
+            "This joining link downloads clients only. Use the operator's setup link for Server"
+                .into(),
+        );
+    }
+    // Validate entitlement before inspecting or choosing any existing installation.
+    let setup_id = hex::encode(Sha256::digest(
+        format!(
+            "127Vaults installer setup state v1\0{}:{}",
+            invitation.id, invitation.token
+        )
+        .as_bytes(),
+    ));
+    let api = transport::Api::new(invitation)?;
+    let release: Release = api.request("installer", None)?.json()?;
+    if release.protocol_version != 1 || release.source_revision.len() < 40 {
+        return Err("Invalid release metadata".into());
+    }
     let root = args.directory.clone().unwrap_or(
         dirs::data_local_dir()
             .ok_or("Cannot locate local data directory")?
             .join("127Vaults/installer"),
     );
-    let root = std::path::absolute(root)?;
+    let base_root = std::path::absolute(root)?;
+    let fresh_link = release.installation_id.is_none()
+        && args.components.contains(&Product::Server)
+        && args.from.is_none()
+        && !args.keep_existing_license;
+    let root = setup_root(&base_root, &setup_id, fresh_link, args.directory.is_none());
+    if fresh_link && root != base_root && !root.join("installation.json").is_file() {
+        if interactive && !args.yes && !cliclack::confirm(
+            "This link permits a fresh server. Install separately and preserve the previous installation?"
+        ).initial_value(true).interact()? {
+            return Err("Fresh setup cancelled; previous installation preserved".into());
+        }
+        cliclack::log::info(format!(
+            "Separate fresh setup: {}. Previous state, identity and volumes are preserved",
+            root.display()
+        ))?;
+    }
     let initial_state = fs::read(root.join("installation.json")).ok();
     let mut state = State::load(&root)?;
     if let Some(path) = &state.pending_upgrade {
         return Err(format!("Interrupted upgrade needs recovery. Inspect {} and the previous server; reconcile installation.json only after verifying identity, data, license and health", path.display()).into());
     }
     if args.components.contains(&Product::Server) && args.from.is_none() {
-        reconcile_server(&mut args, &mut state)?;
+        if fresh_link
+            && !state
+                .records
+                .iter()
+                .any(|r| r.product == Product::Server && r.complete)
+        {
+            let servers = discovery::discover(args.engine.as_deref())?;
+            if !servers.is_empty() {
+                let conflicts = servers.iter().map(|server| format!(
+                    "{} project {} at {}. To stop it explicitly: {} compose --project-name {} --project-directory \"{}\" stop",
+                    server.engine, server.project, server.directory.display(), server.engine, server.project, server.directory.display()
+                )).collect::<Vec<_>>().join("\n");
+                return Err(format!("Fresh setup cannot use occupied port 12780. No server was stopped or adopted:\n{conflicts}\nStop the intended old project yourself, then rerun the same setup link").into());
+            }
+            discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
+        } else {
+            reconcile_server(&mut args, &mut state)?;
+        }
     }
     if interactive
         && !args.yes
@@ -665,14 +721,6 @@ fn execute(mut args: Args) -> Result<()> {
             &record.directory,
             record.engine.as_deref().unwrap_or_default(),
         )?;
-    }
-    if invitation.client_only && args.components.contains(&Product::Server) {
-        return Err("This joining link downloads clients only. The server operator uses their own setup link.".into());
-    }
-    let api = transport::Api::new(invitation)?;
-    let release: Release = api.request("installer", None)?.json()?;
-    if release.protocol_version != 1 || release.source_revision.len() < 40 {
-        return Err("Invalid release metadata".into());
     }
     if args.components.contains(&Product::Server) {
         let binding = verify_invitation_binding(
@@ -889,6 +937,9 @@ fn execute(mut args: Args) -> Result<()> {
     }
     state.selected_products = args.components.clone();
     state.save(&root)?;
+    if args.directory.is_none() && root != base_root {
+        fs::write(base_root.join("active-setup"), setup_id.as_bytes())?;
+    }
     let has_server = args.components.contains(&Product::Server);
     let node = if has_server {
         Some(prerequisites::node(&root, !args.no_install_prerequisites)?)
@@ -1565,6 +1616,31 @@ fn existing_identity_options(command: &mut Command, directory: &Path) -> Result<
     Ok(())
 }
 
+fn setup_root(base: &Path, setup_id: &str, fresh: bool, use_active: bool) -> PathBuf {
+    let separate = base.join("setups").join(setup_id);
+    if separate.join("installation.json").is_file()
+        || fresh && base.join("installation.json").is_file()
+    {
+        separate
+    } else if !fresh && use_active {
+        active_installer_root(base.to_path_buf())
+    } else {
+        base.to_path_buf()
+    }
+}
+
+fn active_installer_root(base: PathBuf) -> PathBuf {
+    // Only a fixed-length setup ID can select a child; no arbitrary paths/symlinks in the pointer.
+    let id = fs::read_to_string(base.join("active-setup")).unwrap_or_default();
+    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let selected = base.join("setups").join(id);
+        if selected.join("installation.json").is_file() {
+            return selected;
+        }
+    }
+    base
+}
+
 fn local_installer_root(args: &Args) -> Result<PathBuf> {
     args.directory
         .clone()
@@ -1729,7 +1805,7 @@ fn guide_server_owner(
     cliclack::note(
         "Connect to your server",
         format!(
-            "Server address: {origin}\n{installation}Public CA certificate: {}\nCA file SHA-256: {fingerprint}\nVerify this file and add it to your operating system or browser trust store. Open the server address after your browser trusts it.",
+            "Vault address (native Desktop/CLI): {origin}\n{installation}Pinned public CA certificate: {}\nCA file SHA-256: {fingerprint}\nImport the verified connection file into native Desktop/CLI. Browsers without ML-DSA-65 certificate support cannot use the private vault, even after CA import.",
             ca.display()
         ),
     )?;
@@ -1766,7 +1842,7 @@ fn guide_owner_enrollment(
     args: &Args,
     engine: &str,
     interactive: bool,
-    origin: &url::Url,
+    _origin: &url::Url,
     ca: &Path,
 ) -> Result<bool> {
     if !discovery::owner_setup_required(directory, engine)? {
@@ -1798,37 +1874,40 @@ fn guide_owner_enrollment(
                 return Ok(true);
             }
             if let Some(code) = owner_setup_code(&text) {
-                let mut setup_url = origin.clone();
-                setup_url.set_fragment(Some(&format!("ownerSetup={code}")));
                 cliclack::note(
                     "Create your vault owner",
                     format!(
-                        "Public CA certificate: {}\nAfter trusting that certificate, open this private setup link within 60 minutes:\n{setup_url}\nIf the vault asks for a setup or invitation code, enter {code}. Use this local code for owner registration. The Manage link is for the installer. Keep both private.",
+                        "Pinned public CA certificate: {}\nOpen native Desktop, import the verified server connection file and choose Create first owner account. CLI alternative: 127vaults create-owner YOUR_USERNAME --email YOUR_EMAIL\nAt its private prompt enter this one-time code within 60 minutes: {code}\nGenerate and save an account secret in Desktop and choose a master password. No browser or OS CA import is needed. The native app used for creation is your first trusted device. Keep the code and account secret private.",
                         ca.display()
                     ),
                 )?;
                 let complete = cliclack::confirm(
-                    "Have you finished creating your first owner in the browser?",
+                    "Have you finished creating your first owner in native Desktop or CLI?",
                 )
                 .initial_value(false)
                 .interact()?;
                 if !complete {
                     cliclack::log::info(
-                        "Finish your first owner in the browser. Additional-user email setup can wait; return with 127vaults-install --local-server setup",
+                        "Finish your first owner in native Desktop or CLI. Additional-user email setup can wait; return with 127vaults-install --local-server setup",
                     )?;
                 }
                 if complete && discovery::owner_setup_required(directory, engine)? {
                     cliclack::log::warning(
-                        "The server still needs its first owner. Finish registration in the browser before setting up additional users",
+                        "The server still needs its first owner. Finish native owner registration before setting up additional users",
                     )?;
                     return Ok(false);
                 }
                 return Ok(complete);
             }
         }
-        cliclack::log::warning(
-            "Owner setup code was unavailable. Check that the server is running and the license is active.",
-        )?;
+        let info = discovery::server_status(directory, engine)?;
+        let mode = info["license"]["mode"].as_str().unwrap_or("unavailable");
+        let reason = info["license"]["validation"]["lastError"]
+            .as_str()
+            .unwrap_or("none reported");
+        cliclack::log::warning(format!(
+            "Owner setup is blocked. License: {mode}; online validation: {reason}. Check outbound HTTPS/DNS, then rerun server setup to retry validation with the same identity. No new Manage link or reinstall is needed"
+        ))?;
     }
     cliclack::note(
         "Finish first-owner setup later",
@@ -1949,6 +2028,29 @@ fn replace_staged(staged: &Path, previous: &Path, root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fresh_grants_preserve_stopped_old_state_and_resume_separate_setups() {
+        let base = std::env::temp_dir().join(format!("127v-fresh-state-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("installation.json"), b"preserved old state").unwrap();
+        let first_id = "a".repeat(64);
+        let first = setup_root(&base, &first_id, true, true);
+        assert_ne!(first, base);
+        assert_eq!(
+            fs::read(base.join("installation.json")).unwrap(),
+            b"preserved old state"
+        );
+        fs::create_dir_all(&first).unwrap();
+        fs::write(first.join("installation.json"), b"new setup").unwrap();
+        assert_eq!(setup_root(&base, &first_id, false, true), first);
+        fs::write(base.join("active-setup"), &first_id).unwrap();
+        assert_eq!(setup_root(&base, &"b".repeat(64), false, true), first);
+        assert_ne!(setup_root(&base, &"b".repeat(64), true, true), first);
+        fs::write(base.join("active-setup"), "../../outside").unwrap();
+        assert_eq!(active_installer_root(base.clone()), base);
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn replacement_preparation_conflicts_with_retaining_or_adopting_an_installation() {
         assert!(

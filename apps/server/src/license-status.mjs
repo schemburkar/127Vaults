@@ -112,7 +112,7 @@ export function verifyLicenseValidationFile(file, publicKeys, installationId, li
 }
 
 export async function loadLicenseStatus({ licenseFile, publicKeyFile, revocationFile, installationId, now = new Date(), clock,
-  subscriptionFile = process.env.VAULTS_SUBSCRIPTION_FILE, fetcher }) {
+  subscriptionFile = process.env.VAULTS_SUBSCRIPTION_FILE, fetcher, force = false }) {
   if (!licenseFile && !publicKeyFile) {
     if (revocationFile) fail();
     return licenseStatus(null, now);
@@ -126,7 +126,7 @@ export async function loadLicenseStatus({ licenseFile, publicKeyFile, revocation
   if (!keys || typeof keys !== 'object' || Array.isArray(keys)) fail();
   const effective = subscriptionFile ? await subscriptionLicense({ configFile: subscriptionFile,
     stateFile: join(dirname(clock?.path ?? licenseFile), 'subscription-license.json'), installationId,
-    keys, original: file, verify: verifyLicenseFile, verifyRevocation: verifyLicenseRevocationFile, verifyValidation: verifyLicenseValidationFile, now: observed.now.getTime(), fetcher }) : { license: file };
+    keys, original: file, verify: verifyLicenseFile, verifyRevocation: verifyLicenseRevocationFile, verifyValidation: verifyLicenseValidationFile, now: observed.now.getTime(), fetcher, force }) : { license: file };
   const license = verifyLicenseFile(effective.license, keys, installationId);
   const status = licenseStatus(license, observed.now);
   const revocation = [effective.revocation, revocationSource].filter(Boolean)
@@ -135,6 +135,6 @@ export async function loadLicenseStatus({ licenseFile, publicKeyFile, revocation
   const revoked = Boolean(revocation);
   return { ...status, mode: observed.clockState === 'rollback_detected' || status.mode === 'locked' ? 'locked' : revoked ? 'revoked'
     : effective.validationState === 'overdue' && status.mode === 'active' ? 'read-only' : status.mode,
-    validation: effective.validationState ? { state: effective.validationState, lastCheckedAt: effective.lastCheckedAt, nextCheckAt: effective.nextCheckAt, offlineUntil: effective.offlineUntil } : null,
+    validation: effective.validationState ? { state: effective.validationState, lastError: effective.lastError ?? null, lastCheckedAt: effective.lastCheckedAt, nextCheckAt: effective.nextCheckAt, offlineUntil: effective.offlineUntil } : null,
     revokedAt: revoked ? revocation.revokedAt : null, clockState: observed.clockState };
 }

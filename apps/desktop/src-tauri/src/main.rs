@@ -388,6 +388,37 @@ fn remember_account_secret(_config: &Path, _username: &str, _secret: &str) -> Re
 }
 
 #[tauri::command]
+fn generate_owner_secret() -> Result<String, String> {
+    vaults_cli::generate_account_secret()
+}
+
+#[tauri::command]
+async fn create_first_owner(
+    username: String,
+    email: String,
+    setup_code: String,
+    account_secret: String,
+    master_password: String,
+) -> Result<(), String> {
+    let config = config_directory()?;
+    let setup_code = zeroize::Zeroizing::new(setup_code);
+    let account_secret = zeroize::Zeroizing::new(account_secret);
+    let master_password = zeroize::Zeroizing::new(master_password);
+    tauri::async_runtime::spawn_blocking(move || {
+        vaults_cli::client::create_owner(
+            &config,
+            &username,
+            &email,
+            &setup_code,
+            &account_secret,
+            master_password.as_bytes(),
+        )
+    })
+    .await
+    .map_err(|_| "Native owner setup did not complete".to_owned())?
+}
+
+#[tauri::command]
 fn desktop_info() -> Result<Value, String> {
     let config = config_directory()?;
     let trust = config.join("trust.conf");
@@ -1394,6 +1425,8 @@ fn main() {
             clipboard_copy,
             native_passkey_provider,
             desktop_info,
+            generate_owner_secret,
+            create_first_owner,
             unlock,
             session_activity,
             item_list,
