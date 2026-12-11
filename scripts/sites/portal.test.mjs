@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createLocalSites } from './local.mjs';
 import { readLocalMail } from './mail.mjs';
-import { encryptionKey, unseal, seal } from '../../apps/public-intake/cloudflare/crypto.mjs';
-import { generateKeyPairSync, createHash, randomBytes, sign } from 'node:crypto';
+import { encryptionKey, unseal, seal, limiterKey, limitIdentity } from '../../apps/public-intake/cloudflare/crypto.mjs';
+import { generateKeyPairSync, createHash, randomBytes, randomUUID, sign } from 'node:crypto';
+import {verifyLicenseFile,verifyLicenseValidationFile} from '../../apps/server/src/license-status.mjs';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 
 async function fixture(t) {
@@ -193,4 +194,55 @@ test('Manage passkeys verify signatures, support names and multiple devices, and
   await f.local.database.prepare('UPDATE customer_sessions SET principal = ? WHERE id = ?')
     .bind(await seal(stale, portalKey, 'customer-session:' + sessionID), sessionID).run();
   assert.equal((await post('/register/options', { name: 'Late' })).status, 403);
+});
+
+
+for(const algorithm of [-7,-257])test(`retained v0.1.27 passkey ${algorithm} completes retirement, fresh download, activation and signed validation`,async t=>{
+ const f=await fixture(t),email='retained_'+randomBytes(5).toString('hex')+'@example.invalid';
+ const requestId=await f.submit(email),invitation=await f.approve(requestId),base='/api/trials/'+requestId;
+ const initialToken=invitation.link.split('.').at(-1),oldId=randomUUID();
+ const call=(path,value,bearer,cookie)=>f.local.testRequest('customer',path,{method:value===undefined?'GET':'POST',headers:{Origin:f.local.origins.customer,'Content-Type':'application/json','X-127Vaults-Installer-Version':'0.1.28',...(bearer?{Authorization:'Bearer '+bearer}:{}),...(cookie?{Cookie:cookie}:{})},...(value===undefined?{}:{body:JSON.stringify(value)})});
+ assert.equal((await call(base+'/activate',{installationId:oldId},initialToken)).status,200);
+ const original=await (await call(base,undefined,initialToken)).json();
+ const origin=f.local.origins.customer,rpID=new URL(origin).hostname;
+ const intake=(await readFile(join(f.directory,'intake-key'),'utf8')).trim();
+ const account=await limitIdentity(await limiterKey(intake),`passkey-account:${origin}:${email}`);
+ const pair=algorithm===-7?generateKeyPairSync('ec',{namedCurve:'prime256v1'}):generateKeyPairSync('rsa',{modulusLength:2048});
+ const jwk=pair.publicKey.export({format:'jwk'}),decode=v=>Buffer.from(v,'base64url');
+ const publicKey=isoCBOR.encode(algorithm===-7?new Map([[1,2],[3,-7],[-1,1],[-2,decode(jwk.x)],[-3,decode(jwk.y)]]):new Map([[1,3],[3,-257],[-1,decode(jwk.n)],[-2,decode(jwk.e)]]));
+ const credentialID=randomBytes(32).toString('base64url'),id=createHash('sha256').update(credentialID).digest('hex');
+ // Seed the unchanged v0.1.27 encrypted row shape, rather than registering a new passkey.
+ const payload=await seal({email,origin,name:'Retained v0.1.27 credential',credentialID,publicKey:Buffer.from(publicKey).toString('base64url'),transports:['internal']},await encryptionKey(intake,'customer-portal'),'customer-passkey:'+id);
+ await f.local.database.prepare('INSERT INTO customer_passkeys (id,account,payload,counter,created_at) VALUES (?,?,?,?,?)').bind(id,account,payload,0,Date.now()).run();
+ let counter=0;
+ async function signIn(){
+  const started=await call('/api/customer/passkeys/login/options',{}),challenge=await started.json();assert.equal(started.status,200);
+  const clientData=Buffer.from(JSON.stringify({type:'webauthn.get',challenge:challenge.options.challenge,origin,crossOrigin:false}));
+  const count=Buffer.alloc(4);count.writeUInt32BE(++counter);
+  const authData=Buffer.concat([createHash('sha256').update(rpID).digest(),Buffer.from([5]),count]);
+  const signature=sign('sha256',Buffer.concat([authData,createHash('sha256').update(clientData).digest()]),pair.privateKey);
+  const credential={id:credentialID,rawId:credentialID,type:'public-key',clientExtensionResults:{},response:{clientDataJSON:clientData.toString('base64url'),authenticatorData:authData.toString('base64url'),signature:signature.toString('base64url'),userHandle:account}};
+  const signed=await f.protect(await call('/api/customer/passkeys/login/verify',{challengeId:challenge.challengeId,credential},undefined,started.headers.get('set-cookie').split(';')[0]));
+  assert.equal(signed.status,200,await signed.clone().text());return signed.headers.get('set-cookie').split(';')[0];
+ }
+ const cookie=await signIn();assert.equal((await f.get('/api/customer/me',cookie)).status,200);
+ const before=await (await call('/api/customer/installer-link',{requestId},undefined,cookie)).json();const oldGrant=before.link.split('.').at(-1);
+ const retire=()=>call(base+'/retire-installation',{installationId:oldId,retired:true},undefined,cookie);
+ const retired=await retire();assert.equal(retired.status,200,await retired.clone().text());assert.equal((await retired.json()).replacementReady,true);assert.equal((await retire()).status,200);
+ for(const token of [initialToken,oldGrant])assert.equal((await call(base+'/installer',undefined,token)).status,401,'old setup grants are invalidated');
+ const generated=await call('/api/customer/installer-link',{requestId},undefined,cookie);assert.equal(generated.status,200);
+ const grant=(await generated.json()).link.split('.').at(-1),metadataResponse=await call(base+'/installer',undefined,grant);assert.equal(metadataResponse.status,200);
+ const metadata=await metadataResponse.json();assert.equal(metadata.installationId,null);assert.equal(metadata.licenseExpiresAt,original.expiresAt);
+ const asset=metadata.artifacts.find(v=>v.id==='server');assert.ok(asset);
+ const downloaded=await call(base+'/artifacts/'+asset.id,undefined,grant);assert.equal(downloaded.status,200);
+ const bytes=Buffer.from(await downloaded.arrayBuffer());assert.equal(bytes.length,asset.sizeBytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),asset.sha256);
+ const installationId=randomUUID();assert.equal((await call(base+'/activate',{installationId},grant)).status,200);
+ const license=await (await call(base+'/license',undefined,grant)).text(),keys=await (await call(base+'/public-keys',undefined,grant)).json();
+ const claims=verifyLicenseFile(license,keys,installationId);assert.equal(claims.expiresAt,original.expiresAt);assert.equal(claims.maxActiveUsers,original.maxUsers);
+ const config=await (await call(base+'/subscription',undefined,grant)).json();
+ const checked=await call(new URL(config.refreshUrl).pathname,{installationId},config.refreshToken);assert.equal(checked.status,200,await checked.clone().text());
+ const result=await checked.json();verifyLicenseValidationFile(result.validation,keys,installationId,verifyLicenseFile(result.license,keys,installationId));
+ assert.equal((await call(base+'/retire-installation',{installationId,retired:true},undefined,cookie)).status,200,'a failed replacement can be retired again without JSON');
+ assert.equal((await call(base+'/installer',undefined,grant)).status,401);
+ assert.equal((await f.get('/api/customer/me',await signIn())).status,200,'the retained passkey still signs in after repeat retirement');
 });

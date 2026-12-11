@@ -1292,16 +1292,24 @@ test('operator session opens release review and downloads without creating or ac
 
 
 async function manageReplacementFixture(t) {
-  const f = await fixture(t, { bindings: { CUSTOMER_PORTAL_ENABLED: '1' } });
+  const f = await fixture(t, { bindings: { CUSTOMER_PORTAL_ENABLED: '1', CUSTOMER_MANUAL_MAIL: '1' } });
   const id = await f.submit(), a = await f.approve(id), previousInstallationId = randomUUID();
   await f.post(a.base + '/activate', { installationId: previousInstallationId }, a.token);
   const original = verifyLicenseFile(await (await f.get(a.base + '/license', a.token)).text(), f.publicKeys, previousInstallationId);
-  const entered = await f.post('/api/customer/invitation', { requestId: id, token: a.token });
+  const challenge = await (await f.post('/api/customer/start', { email: f.requestInput.email })).json();
+  const message = await f.db.prepare('SELECT payload FROM customer_manual_mail WHERE id = ?').bind(challenge.challengeId).first();
+  const mail = await unseal(message.payload, await encryptionKey(f.intakeKey, 'customer-portal'), 'manual-customer-mail:' + challenge.challengeId);
+  const code = /code is (\d{6})/.exec(mail.text)[1];
+  const entered = await protectWorkerTestSession(f, await f.post('/api/customer/complete', { challengeId: challenge.challengeId, code }));
   assert.equal(entered.status, 200);
   const cookie = entered.headers.get('set-cookie').split(';')[0];
   const post = (path, body, selectedCookie = cookie) => f.mf.dispatchFetch(origin + path, { method: 'POST',
     headers: { Cookie: selectedCookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return { ...f, id, a, previousInstallationId, original, cookie, managePost: post,
+    freshSetupToken: async () => {
+      const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
+      return /#.*\.([A-Za-z0-9_-]+)/.exec((await store.get(id)).trial.invitation.text)[1];
+    },
     retire: (input = { installationId: previousInstallationId, retired: true }) => post(a.base + '/retire-installation', input) };
 }
 
@@ -1433,13 +1441,14 @@ test('Manage retirement enables ordinary fresh activation without renewing the e
   assert.equal(state.retiredInstallationId, previousInstallationId); assert.equal(state.expiresAt, original.expiresAt);
   assert.equal(state.retiredInstallations.length, 1);
   assert.equal((await f.retire()).status, 200, 'retry must retain the same retired record');
-  const metadataResponse = await f.mf.dispatchFetch(origin + a.base + '/installer', { headers: { Authorization: 'Bearer ' + a.token, 'X-127Vaults-Installer-Version': '0.1.26' } });
+  assert.equal((await f.get(a.base + '/installer', a.token)).status, 401, 'original invitation is invalidated');
+  const generated = await f.managePost('/api/customer/installer-link', { requestId: f.id });
+  assert.equal(generated.status, 200); const grant = (await generated.json()).link.split('.').at(-1);
+  const metadataResponse = await f.mf.dispatchFetch(origin + a.base + '/installer', { headers: { Authorization: 'Bearer ' + grant, 'X-127Vaults-Installer-Version': '0.1.28' } });
   assert.equal(metadataResponse.status, 200); const metadata = await metadataResponse.json();
   assert.equal(metadata.installationId, null); assert.equal(metadata.licenseExpiresAt, original.expiresAt);
   assert.deepEqual(metadata.retiredInstallationIds, [previousInstallationId]);
-  assert.equal((await f.post(a.base + '/activate', { installationId: previousInstallationId }, a.token)).status, 409);
-  const generated = await f.managePost('/api/customer/installer-link', { requestId: f.id });
-  assert.equal(generated.status, 200); const grant = (await generated.json()).link.split('.').at(-1);
+  assert.equal((await f.post(a.base + '/activate', { installationId: previousInstallationId }, grant)).status, 409);
   const installationId = randomUUID();
   const activated = await f.post(a.base + '/activate', { installationId }, grant);
   assert.equal(activated.status, 200, await activated.clone().text());
@@ -1475,6 +1484,7 @@ test('Manage retirement invalidates installer-only authority and client grants',
 test('lost pending replacement state cannot issue a fresh trial', async t => {
   const f = await manageReplacementFixture(t), { a } = f;
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
   const row = await store.get(f.id), incomplete = { ...row.trial };
   delete incomplete.replacementActivation;
@@ -1487,6 +1497,7 @@ test('Manage retirement can supersede a legacy pending request and never restart
   const f = await manageReplacementFixture(t), { a, previousInstallationId, original } = f;
   assert.equal((await f.post(a.base + '/replacement-request', { installationId: randomUUID(), retired: true, reason: 'Lost host' }, a.token)).status, 202);
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   const future = Date.parse(original.expiresAt) + 1000;
   const expired = await f.direct(new Request(origin + a.base + '/activate', { method: 'POST',
     headers: { Authorization: 'Bearer ' + a.token, Origin: origin, 'Content-Type': 'application/json' },
@@ -1505,6 +1516,7 @@ test('Manage retirement clears paid-server grants while retaining retirement-onl
     billing: { mode: 'live_mode', status: 'active', paidThrough: row.trial.expiresAt, lastPayment: { status: 'succeeded', amount: 1 },
       refreshToken: oldToken, refreshHash: await hash(oldToken) } });
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   let current = await store.get(f.id); assert.equal(current.trial.billing.refreshHash, undefined); assert.equal(current.trial.billing.refreshToken, undefined);
   assert.equal(current.trial.conversionInstallationId, null);
   const deliveryPath = '/api/billing/' + f.id + '/refresh';
@@ -1523,6 +1535,7 @@ test('Manage retirement clears paid-server grants while retaining retirement-onl
 test('concurrent ordinary activations after Manage retirement bind only one new server', async t => {
   const f = await manageReplacementFixture(t), { a } = f;
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   const inputs = [randomUUID(), randomUUID()].map(installationId => ({ installationId }));
   const results = await Promise.all(inputs.map(input => f.post(a.base + '/activate', input, a.token)));
   assert.deepEqual(results.map(response => response.status).sort(), [200, 409]);
@@ -1539,6 +1552,7 @@ test('a Personal trial retains its original activation and expiry through Manage
     installationId: previousInstallationId, plan: 'personal', majorVersion: 0, maxActiveUsers: 5, sequence: 1, expiresAt });
   await store.save(row, { ...row.trial, kind: 'personal-trial', license, expiresAt, trialCheckout: { mode: 'live_mode' } });
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   const installationId = randomUUID(), activated = await f.post(a.base + '/activate', { installationId }, a.token);
   assert.equal(activated.status, 200);
   const state = await activated.json(); assert.equal(state.activatedAt, row.trial.activatedAt);
@@ -1735,6 +1749,7 @@ test('retired monitor and legacy billing credentials can retrieve only their own
   const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
   const config = await (await f.get(a.base + '/subscription', a.token)).json(), path = new URL(config.refreshUrl).pathname;
   assert.equal((await f.retire()).status, 200);
+  a.token = await f.freshSetupToken();
   const newId = randomUUID();
   assert.equal((await f.post(a.base + '/activate', { installationId: newId }, a.token)).status, 200);
   const revoked = await f.post(path, { installationId: previousInstallationId }, config.refreshToken);

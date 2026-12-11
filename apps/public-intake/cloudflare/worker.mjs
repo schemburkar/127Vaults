@@ -617,7 +617,11 @@ async function dispatch(request, env, now, schedule) {
       refreshHashes: [...new Set([record.licenseMonitor?.refreshHash, record.billing?.refreshHash].filter(Boolean))],
       revokedAt: record.replacementRequest?.requestedAt ?? retiredAt, replacedAt: null, revocation: record.revocation,
       reason: 'Owner retired the lost server in Manage' };
+    const freshToken = token();
+    const freshLink = `${customerOrigin}/trial?open=1#${id}.${freshToken}`;
     record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: record.revocation,
+      tokenHash: await hash(freshToken), linkExpiresAt: new Date(at + 30 * day).toISOString(),
+      invitation: { subject: 'Fresh 127Vaults setup is ready', text: `Your previous installation binding has been retired. Use a fresh setup link:\n${freshLink}\n\nOriginal expiry and seat limits are unchanged. This does not stop a running offline server or migrate vault data.` },
       replacementActivation: { installationId: previous, licenseId: old.licenseId, retiredAt },
       replacementHistory: [...(record.replacementHistory ?? []), history], ticketHash: null, ticketUntil: 0, clientDownloads: [] };
     delete record.revocation; delete record.replacementRequest;
