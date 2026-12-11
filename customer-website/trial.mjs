@@ -24,7 +24,9 @@ async function api(action = '', value) {
     const error = await response.json().catch(() => ({}));
     throw Error(error.error === 'manage_sign_in_required' ? 'Sign in to Manage with your account to replace this server. An installer setup link cannot authorize retirement.' : error.error === 'installation_changed' ? 'The installation changed. Reload this page before replacing a server.' : error.error === 'replace_in_manage' ? 'Choose Replace server in Manage, then run the installer normally.' : error.error === 'replacement_pending' ? 'Your replacement request is pending. Contact your inviter for the new license.' : error.error === 'license_expired' ? 'Your license has expired. Replacement cannot renew it.' : error.error === 'already_bound' ? 'This trial is already bound to another installation. Contact your inviter.'
       : error.error === 'licensed_major_unavailable' ? 'Downloads for your licensed major version are temporarily unavailable. Contact your inviter.'
-        : 'This action is unavailable. Reopen your invitation email or contact your inviter.');
+      : error.error === 'license_issuer_changed' ? 'Manage cannot verify this installation’s licence with the current release. A licence from a previous release cannot be reused for setup here. This request did not retire your server. Contact your inviter for a fresh setup link for the current release.'
+      : error.error === 'access_required' && !token ? 'Sign in to Manage and reopen Downloads and setup, or open your complete invitation link.'
+      : 'This action is unavailable. Reopen your invitation email or contact your inviter.');
   }
   return response;
 }

@@ -84,6 +84,15 @@ test('a former operator-review URL never enables admin behavior on the customer 
   assert.ok(!source.includes('/api/access-admin/'));
 });
 
+test('a previous-release licence explains why retirement is blocked instead of asking for an old invitation', async () => {
+  const start = source.indexOf('async function api(');
+  const api = source.slice(start, source.indexOf('function showInstaller(', start));
+  const context = vm.createContext({ base: '/api/trials/current', token: undefined,
+    fetch: async () => new Response(JSON.stringify({ error: 'license_issuer_changed' }), { status: 409 }) });
+  await assert.rejects(vm.runInContext(api + '\napi();', context),
+    /licence from a previous release.*This request did not retire your server.*fresh setup link for the current release/);
+});
+
 test('Manage replacement submits the current server identity without requiring a new server UUID', async () => {
   const match = source.match(/\$\('replacement-request'\)\.addEventListener\('submit', ([\s\S]*?)\n\}\);/);
   assert.ok(match);

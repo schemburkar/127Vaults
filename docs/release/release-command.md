@@ -29,7 +29,12 @@ workflow resolves these paths before copying the private release configuration.
 The new catalogue and licence service must use the same new public key.
 Existing licences signed by a replaced issuer are not new-issuer licences;
 issue fresh licences for fresh installations. This procedure does not claim an
-existing licence migration or require deleting Manage records.
+existing licence migration or require deleting Manage records. A Manage
+entitlement bound to a retired issuer cannot use **Replace server** to move to
+the new issuer. Reopening its invitation cannot change its issuer. For a clean
+test, use a separately approved, unbound entitlement on the current catalogue;
+keep the old entitlement record and do not enable classical verification in
+the active release as a workaround.
 
 ## Required process for every package publication
 

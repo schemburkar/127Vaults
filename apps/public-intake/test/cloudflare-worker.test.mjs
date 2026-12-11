@@ -1299,6 +1299,43 @@ async function manageReplacementFixture(t) {
     retire: (input = { installationId: previousInstallationId, retired: true }) => post(a.base + '/retire-installation', input) };
 }
 
+test('an authenticated Manage owner receives the legacy issuer error without retiring the server', async t => {
+  const f = await fixture(t, { bindings: { CUSTOMER_PORTAL_ENABLED: '1', CUSTOMER_MANUAL_MAIL: '1' } });
+  const id = await f.submit(), a = await f.approve(id), installationId = randomUUID();
+  assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
+  const challenge = await (await f.post('/api/customer/start', { email: f.requestInput.email })).json();
+  const message = await f.db.prepare('SELECT payload FROM customer_manual_mail WHERE id = ?').bind(challenge.challengeId).first();
+  const mail = await unseal(message.payload, await encryptionKey(f.intakeKey, 'customer-portal'), 'manual-customer-mail:' + challenge.challengeId);
+  const code = /code is (\d{6})/.exec(mail.text)[1];
+  const signedIn = await f.post('/api/customer/complete', { challengeId: challenge.challengeId, code });
+  assert.equal(signedIn.status, 200);
+  const cookie = (await protectWorkerTestSession(f, signedIn)).headers.get('set-cookie').split(';')[0];
+  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'), () => Date.now(), await limiterKey(f.intakeKey));
+  const row = await store.get(id);
+  const legacy = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const { license } = issueSelfHostedLicense({ privateKeyPem: legacy, keyId: 'trial', installationId,
+    plan: 'commercial', maxActiveUsers: row.trial.maxUsers, sequence: 1, expiresAt: row.trial.expiresAt, allowClassicalIssuer: true });
+  await store.save(row, { ...row.trial, license });
+
+  const account = await (await f.get('/api/customer/me', undefined, cookie)).json();
+  assert.ok(account.requests.some(request => request.id === id && request.installationId === installationId));
+  const publicResponse = await f.get(a.base);
+  assert.equal(publicResponse.status, 401);
+  assert.equal((await publicResponse.json()).error, 'access_required');
+  const load = await f.get(a.base, undefined, cookie);
+  assert.equal(load.status, 409);
+  assert.equal((await load.json()).error, 'license_issuer_changed');
+  const retire = await f.mf.dispatchFetch(origin + a.base + '/retire-installation', { method: 'POST',
+    headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ installationId, retired: true }) });
+  assert.equal(retire.status, 409);
+  assert.equal((await retire.json()).error, 'license_issuer_changed');
+  const unchanged = await store.get(id);
+  assert.equal(unchanged.version, row.version);
+  assert.equal(unchanged.trial.license, license);
+  assert.equal(unchanged.trial.installationId, installationId);
+});
+
 test('Manage retirement enables ordinary fresh activation without renewing the entitlement', async t => {
   const f = await manageReplacementFixture(t), { a, previousInstallationId, original } = f;
   assert.equal((await f.post(a.base + '/retire-installation', { installationId: previousInstallationId, retired: true }, a.token)).status, 403);

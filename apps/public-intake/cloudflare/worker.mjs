@@ -510,15 +510,19 @@ async function dispatch(request, env, now, schedule) {
   const portalAuthorized = await customerCanAccess(request, env, store, row, at);
   const installerGrant = env.CUSTOMER_PORTAL_ENABLED === '1' && await customerInstallerGrant(row, bearer, at);
   if (!record || record.state !== 'approved' || (!portalAuthorized && !installerGrant && at >= Date.parse(record.linkExpiresAt)) || !row.contact || !retained(row,at)) fail(404, 'link_unavailable');
-  const personalPurchase = record.kind === 'personal-purchase';
-  const personalTrial = record.kind === 'personal-trial';
-  if (personalPurchase && !paidPersonalAccess(record, at)) fail(403, 'payment_required');
-  if (personalTrial && !personalTrialAccess(record, env, at)) fail(403, 'payment_required');
-  const { catalogue, publicKey, signingKey } = await entitledRelease(env, record);
   const cookie = request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith('__Secure-127v-trial='))?.slice('__Secure-127v-trial='.length);
   const ticketValid = action?.startsWith('artifacts/') && ['GET', 'HEAD'].includes(request.method) && record.ticketHash
     && at < record.ticketUntil && await equal(await hash(cookie ?? ''), record.ticketHash);
   if (!ticketValid && !portalAuthorized && !installerGrant && (!bearer || !await equal(await hash(bearer), record.tokenHash))) fail(401, 'access_required');
+  if (action === 'retire-installation' && request.method === 'POST'
+    && (!portalAuthorized || !await customerCanAccess(request, env, store, row, at, 'billing'))) fail(403, 'manage_sign_in_required');
+  const personalPurchase = record.kind === 'personal-purchase';
+  const personalTrial = record.kind === 'personal-trial';
+  if (personalPurchase && !paidPersonalAccess(record, at)) fail(403, 'payment_required');
+  if (personalTrial && !personalTrialAccess(record, env, at)) fail(403, 'payment_required');
+  // License compatibility may reveal the state of a prior installation. Only
+  // examine and report it once the request has proven access to this record.
+  const { catalogue, publicKey, signingKey } = await entitledRelease(env, record);
   const installerVersion = request.headers.get('X-127Vaults-Installer-Version');
   if ((action === 'installer' || installerVersion !== null)
     && !installerPolicy(installerVersion, env.INSTALLER_MIN_VERSION ?? '0.1.0')) fail(426, 'installer_update_required');
@@ -542,7 +546,6 @@ async function dispatch(request, env, now, schedule) {
     return attachment('replaced-license-revocation.json', record.revocation ?? record.previousRevocation);
   }
   if (action === 'retire-installation' && request.method === 'POST') {
-    if (!portalAuthorized || !await customerCanAccess(request, env, store, row, at, 'billing')) fail(403, 'manage_sign_in_required');
     if (Object.keys(input).sort().join(',') !== 'installationId,retired' || input.retired !== true
       || typeof input.installationId !== 'string' || !installationUuid.test(input.installationId)) fail(400, 'invalid_request');
     const previous = input.installationId.toLowerCase();
