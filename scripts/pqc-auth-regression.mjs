@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../',import.meta.url)),engine=process.env.VAUL
 if(!['podman','docker'].includes(engine))throw Error('Unsupported container engine');
 const extended=process.argv.includes('--extended');
 const files=['apps/server/test/privileged-channel.test.mjs','apps/public-intake/test/site-pqc.test.mjs','apps/public-intake/test/cloud-admin.test.mjs','apps/public-intake/test/operator-session.test.mjs','apps/web/test/pqc-trust.test.mjs','apps/web/test/peer-trust.test.mjs','apps/web/test/signed-sync.test.mjs','apps/server/test/pqc-sync.test.mjs','scripts/sites/pqc-assets.test.mjs'];
-files.push('scripts/release/authentication-review.test.mjs','scripts/release/security-inventory.test.mjs');
+files.push('scripts/release/authentication-review.test.mjs','scripts/release/security-inventory.test.mjs','scripts/ops/admin-session.test.mjs');
 if(extended){
  for(const directory of ['apps/web/test','customer-website','public-website'])for(const file of await readdir(resolve(root,directory)))if(file.endsWith('.test.mjs')&&!files.includes(directory+'/'+file))files.push(directory+'/'+file);
 

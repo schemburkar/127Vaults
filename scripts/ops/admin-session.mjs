@@ -8,6 +8,9 @@ import {generateIssuerMaterial} from './issuer-key.mjs';
 import {pqcPublicKey,signPqcSignature} from '../../packages/sync/src/pqc.mjs';
 import {rawBody} from '../../apps/public-intake/cloudflare/dodo.mjs';
 import {protectedDirectory,saveJson} from '../cloudflare/config.mjs';
+// The server owns the five-minute, one-use expiry. Allow a small clock lead in
+// the client's maximum-lifetime sanity check without accepting expired bindings.
+const challengeLifetimeMs=300000,serverClockLeadMs=30000;
 export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers={}}={}){
  const origin=config.sites?.adminOrigin??config.origin;
  if(!config.secretsDirectory)throw Error('A protected operator device directory is required');
@@ -31,7 +34,8 @@ export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers=
  const mode=state.devices?.includes(id)?'login':state.registered?'recover':'enroll';
  if(mode==='recover'&&!device.recoveryCode)throw Error('Operator device needs approved recovery; provide its recovery code in the protected device record. No primary-only fallback is allowed.');
  const binding=await call('pqc/start',{mode,keyId:device.keyId,publicKey:device.publicKey,...(mode==='recover'?{recoveryCode:device.recoveryCode}:{})});
- if(binding.version!==1||Object.keys(binding).length!==8||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||binding.origin!==origin||binding.account!==state.account||binding.keyId!==device.keyId||binding.publicKey!==device.publicKey||binding.purpose!=='admin-pqc-'+mode||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=Date.now()||binding.expiresAt>Date.now()+300000)throw Error('Invalid operator PQ binding');
+ const receivedAt=Date.now();
+ if(binding.version!==1||Object.keys(binding).length!==8||!/^[-A-Za-z0-9_]{43}$/.test(binding.challengeId||'')||binding.origin!==origin||binding.account!==state.account||binding.keyId!==device.keyId||binding.publicKey!==device.publicKey||binding.purpose!=='admin-pqc-'+mode||!Number.isSafeInteger(binding.expiresAt)||binding.expiresAt<=receivedAt||binding.expiresAt>receivedAt+challengeLifetimeMs+serverClockLeadMs)throw Error('Invalid operator PQ binding');
  const signature=signPqcSignature(createPrivateKey(device.privateKeyPem),mode==='login'?1:8,Buffer.from(JSON.stringify(binding,Object.keys(binding).sort()))).toString('base64url');
  const completed=await call('pqc/complete',{challengeId:binding.challengeId,signature});if(completed.authenticated!==true)throw Error('Operator PQ sign-in not confirmed');
  device.account=state.account;
