@@ -4,7 +4,7 @@ import {resolve,join,dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 import {loadConfig,protectedDirectory} from '../cloudflare/config.mjs';
 import {adminSessionHeaders} from './admin-session.mjs';
-const args=process.argv.slice(2),value=name=>args[args.indexOf(name)+1];
+const args=process.argv.slice(2),value=name=>args.includes(name)?args[args.indexOf(name)+1]:undefined;
 if(!args.includes('--request')||args.some(v=>v.startsWith('--')&&!['--request','--config','--output','--confirm'].includes(v)))throw Error('Use --request PUBLIC-REQUEST.json [--confirm --output PRIVATE-APPROVAL.json] [--config CONFIG.json]');
 const path=resolve(value('--request')),info=await lstat(path);
 if(!info.isFile()||info.isSymbolicLink()||info.size>4096)throw Error('Browser request must be a regular JSON file, at most 4096 bytes');
@@ -14,8 +14,10 @@ if(Object.keys(request).sort().join(',')!=='keyId,publicKey'||!/^[-A-Za-z0-9_]{4
 console.log('Review browser key ID: '+request.keyId+'; public-key SHA-256: '+createHash('sha256').update(Buffer.from(request.publicKey,'base64url')).digest('hex'));
 if(args.includes('--confirm')){
  if(!args.includes('--output'))throw Error('Confirmed approval requires --output');
- const output=resolve(value('--output'));await protectedDirectory(dirname(output));
+ const output=resolve(value('--output'));
  const config=await loadConfig(value('--config')||'.cloudflare-deploy/config.json');
+ if(dirname(output)!==resolve(config.secretsDirectory))throw Error('Approval output must be a file in the configured protected secretsDirectory');
+ await protectedDirectory(config.secretsDirectory);
  const token=(await readFile(join(config.secretsDirectory,'operator-token'),'utf8')).trim();
  const result=await adminSessionHeaders(config,token,{approveDevice:request});
  await writeFile(output,JSON.stringify(result)+'\n',{flag:'wx',mode:0o600});

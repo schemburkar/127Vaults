@@ -33,7 +33,7 @@ export function passkeyErrorMessage(error, { operation, requiresPqc = false } = 
     if (error.name === 'InvalidStateError') return 'That passkey is already registered. Choose another passkey provider to add a different one.';
     if (error.name === 'NotSupportedError' || error.name === 'NotAllowedError') {
       return requiresPqc
-        ? 'No passkey was added. Manage requires an ML-DSA passkey. Choose a provider that supports ML-DSA, or keep signing in with email codes.'
+        ? 'No passkey was added. The selected ML-DSA passkey needs a compatible provider. Choose Legacy browser/device for older providers, or keep signing in with email codes.'
         : 'No passkey was added. Try a different passkey provider, or keep signing in with email codes.';
     }
   }
