@@ -119,3 +119,60 @@ Windows, Linux, and Intel Mac installer runs, OS root trust changes, native
 Desktop owner onboarding, and real provider services remain outside the
 verified set. Review the branch locally and run packaged OS checks before
 a release.
+
+## Follow-up backlog
+
+1. [x] Manage next steps. Distinguish download access, license binding, and
+   operation in Downloads and setup. On retirement, clear the old grant and
+   move focus to the supported fresh-install or manual path. Keep a route to
+   manual license and renewal downloads after activation.
+2. [x] Operator next steps. Lead the request drawer to the relevant existing
+   action for review, invitation, verified rollover, replacement, or local
+   verification. Keep action permissions and confirmation in the existing desk.
+3. [x] Try the repository's Linux native dependencies in a disposable container.
+   Keep signed Windows and Mac acceptance separate. Transfer a verified bundle
+   through the supported attachment mechanism.
+
+### Follow-up verification
+
+The Manage overview uses the current access record to choose its setup action.
+Downloads and setup uses the available package platforms and displays a next
+step for fresh access, a verified binding, conversion, retirement, and expiry.
+After retirement, it discards the old displayed grant, disregards earlier
+in-flight reads, and focuses the installer or manual setup heading. The customer
+still generates the fresh link. A retired conversion can use the installer or
+enter the new installation ID manually. The manual license and renewal files
+are visible from the bound installation's recovery section.
+
+Global Admin suggests an existing desk action where the evidence supports one.
+The same desk handler and confirmation own approval, replacement, and rollover.
+The revocation button requires an available signed revocation on current
+Worker responses. Local Server Admin uses the existing license, owner, email
+configuration and seat counts to show which prerequisite the operator should
+check before enrolling people.
+
+The Chromium run exercised fresh setup and the full replacement confirmation
+and setup-link transition against synthetic browser responses at 1440, 390 and
+320 pixels. Cloudflare integration verified actual retirement authorization,
+old grant invalidation, preview rollover, fresh activation, and the difference
+between a signed revocation and a retired preview binding. A targeted fixture
+covers the conversion-to-manual transition and an in-flight old-link read.
+Server Admin's browser fixture covers available, fully reserved, and
+unavailable license or seat evidence through the real local handler.
+
+The Linux dependency retry used Ubuntu 24.04 in a disposable Docker container,
+the native dependency list from `.github/workflows/desktop.yml`, the pinned
+Rust 1.98.1 toolchain, and the checked workspace's generated Desktop frontend.
+The native check passed with `cargo check --locked --manifest-path
+apps/desktop/src-tauri/Cargo.toml`. Signed Windows and Mac acceptance, OS trust
+prompts, and native first-owner setup on a real installation are separate
+from this Linux compile check.
+
+The Git bundle is incremental from pushed main. In a Git checkout containing
+the recorded base, verify and import the extracted bundle with these commands.
+
+```sh
+git bundle verify 127Vaults-admin-onboarding.bundle
+git fetch ./127Vaults-admin-onboarding.bundle \
+  refs/heads/admin-onboarding-revamp:refs/heads/admin-onboarding-revamp
+```
