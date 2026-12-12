@@ -891,18 +891,12 @@ pub fn establish_trust(args: &TrustArgs) -> Result<String, String> {
     save_verified_trust(args, false)
 }
 
-fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String, String> {
-    namespace::Namespace::current()?.prepare_profile(&args.config_dir)?;
-    let validation = validate_trust(args)?;
-    let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
-    let client = private_http_builder(&ca)?
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(3))
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|_| "could not initialize the pinned HTTPS client".to_owned())?;
-    let health = Url::parse(&args.url)
+fn check_private_server(
+    client: &reqwest::blocking::Client,
+    origin: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let health = Url::parse(origin)
         .and_then(|url| url.join("health/live"))
         .map_err(|_| "invalid endpoint".to_owned())?;
     let response = client
@@ -912,7 +906,7 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
     if response.status() != reqwest::StatusCode::OK {
         return Err("pinned HTTPS endpoint did not pass its liveness check".to_owned());
     }
-    let identity = Url::parse(&args.url)
+    let identity = Url::parse(origin)
         .and_then(|url| url.join("api/v1/server-identity"))
         .map_err(|_| "invalid endpoint".to_owned())?;
     let response = client
@@ -926,7 +920,79 @@ fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String,
         .take(4097)
         .read_to_end(&mut bytes)
         .map_err(|_| "could not read server identity")?;
-    server_connection::verify_server_identity(&bytes, &args.server_id)?;
+    server_connection::verify_server_identity(&bytes, expected)
+}
+
+/// Read-only connectivity and identity check for the Desktop's saved profile.
+///
+/// # Errors
+/// Returns a fixed diagnostic code if the saved server could not be verified.
+pub fn check_saved_server(config: &std::path::Path) -> Result<(), &'static str> {
+    let origin = profile_value(config, "url").map_err(|_| "unconfigured")?;
+    let expected = profile_value(config, "server_id").map_err(|_| "unconfigured")?;
+    let cloud = configured_cloud_trust(config).map_err(|_| "unverified")?;
+    if cloud.is_none() && !configured(config) {
+        return Err("certificate-not-trusted");
+    }
+    let client = trusted_http_builder(config)
+        .map_err(|_| "unverified")?
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|_| "unverified")?;
+    if let Some(saved) = cloud {
+        let origin = cloud_endpoint(&origin).map_err(|_| "unverified")?;
+        let response = client
+            .get(format!("{origin}/api/v1/cloud/discovery"))
+            .send()
+            .map_err(|error| connection_result(&client::server_connection_error(&error)))?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("unverified");
+        }
+        let mut bytes = Vec::new();
+        response
+            .take(8193)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "unverified")?;
+        if bytes.len() > 8192 {
+            return Err("unverified");
+        }
+        let value = serde_json::from_slice(&bytes).map_err(|_| "unverified")?;
+        let discovered = parse_cloud_discovery(&value, &origin).map_err(|_| "unverified")?;
+        if discovered != saved {
+            return Err("wrong-installation");
+        }
+        return Ok(());
+    }
+    let url = Url::parse(&origin).map_err(|_| "unverified")?;
+    let host = url.host_str().ok_or("unverified")?;
+    validate_private_url(&origin, Some(host), true).map_err(|_| "unverified")?;
+    check_private_server(&client, &origin, &expected).map_err(|error| connection_result(&error))
+}
+
+/// Turn the existing native transport diagnostics into fixed, public result codes.
+#[must_use]
+pub fn connection_result(error: &str) -> &'static str {
+    match error {
+        "server TLS certificate is not trusted by this device" => "certificate-not-trusted",
+        "Server installation identity mismatch; trust was not saved" => "wrong-installation",
+        "server connection failed" | "server request timed out" => "unreachable",
+        "server rejected request (401)" => "sign-in-needed",
+        _ => "unverified",
+    }
+}
+
+fn save_verified_trust(args: &TrustArgs, change_address: bool) -> Result<String, String> {
+    namespace::Namespace::current()?.prepare_profile(&args.config_dir)?;
+    let validation = validate_trust(args)?;
+    let ca = fs::read(&args.ca).map_err(|_| "could not read CA certificate".to_owned())?;
+    let client = private_http_builder(&ca)?
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|_| "could not initialize the pinned HTTPS client".to_owned())?;
+    check_private_server(&client, &args.url, &args.server_id)?;
     fs::create_dir_all(&args.config_dir)
         .map_err(|_| "could not create trust profile directory".to_owned())?;
     let profile = trust_profile(args, &ca)?;

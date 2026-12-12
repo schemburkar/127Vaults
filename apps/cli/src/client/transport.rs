@@ -1,7 +1,7 @@
 use super::profile;
 use reqwest::blocking::Client;
 use serde_json::Value;
-use std::path::Path;
+use std::{io::Read, path::Path};
 
 /// Receives an authenticated license response away from the desktop command thread.
 pub fn fetch_license_status(request: reqwest::blocking::RequestBuilder) -> Result<Value, String> {
@@ -14,9 +14,35 @@ pub fn fetch_license_status(request: reqwest::blocking::RequestBuilder) -> Resul
             response.status().as_u16()
         ));
     }
+    let mut bytes = Vec::new();
     response
-        .json()
-        .map_err(|_| "invalid server response".to_owned())
+        .take(16385)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "invalid server response".to_owned())?;
+    if bytes.len() > 16384 {
+        return Err("invalid server response".to_owned());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "invalid server response".to_owned())
+}
+
+/// Check only the authenticated response status. The device list is discarded.
+///
+/// # Errors
+/// Returns a transport diagnostic or the HTTP status when the session is rejected.
+pub fn fetch_connection_session_status(
+    request: reqwest::blocking::RequestBuilder,
+) -> Result<(), String> {
+    let response = request
+        .send()
+        .map_err(|error| server_connection_error(&error))?;
+    if response.status() == reqwest::StatusCode::OK {
+        Ok(())
+    } else {
+        Err(format!(
+            "server rejected request ({})",
+            response.status().as_u16()
+        ))
+    }
 }
 
 pub(super) fn post(

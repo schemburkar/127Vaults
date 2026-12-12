@@ -15,7 +15,10 @@ pub(crate) fn verify_server_identity(bytes: &[u8], expected: &str) -> Result<(),
         return Err("Server identity response too large".into());
     }
     let value: Identity = serde_json::from_slice(bytes).map_err(|_| "Invalid server identity")?;
-    if value.protocol_version != 1 || value.installation_id.to_string() != expected {
+    if value.protocol_version != 1 {
+        return Err("Unsupported server identity protocol".into());
+    }
+    if value.installation_id.to_string() != expected {
         return Err("Server installation identity mismatch; trust was not saved".into());
     }
     Ok(())

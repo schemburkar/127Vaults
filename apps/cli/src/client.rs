@@ -11,8 +11,8 @@ use removal::{
     ItemMoveMapping, VaultRemovalJournal, load_removal_journal, removal_journal_path,
     save_removal_journal, settings_after_archive, settings_after_move,
 };
-pub use transport::fetch_license_status;
 pub(crate) use transport::server_connection_error;
+pub use transport::{fetch_connection_session_status, fetch_license_status};
 use transport::{http_client, post, transport_unavailable};
 
 use std::fs::OpenOptions;
@@ -2896,6 +2896,20 @@ impl Session {
             .get(format!("{}/api/v1/license", self.origin))
             .header("Cookie", &self.cookie))
     }
+
+    /// The session may only check the profile and endpoint it was opened against.
+    #[must_use]
+    pub fn matches_server_profile(&self, directory: &Path, origin: &str) -> bool {
+        self.profile_dir == directory && self.origin == origin.trim_end_matches('/')
+    }
+
+    /// An existing authenticated endpoint for servers without a usable license response.
+    pub fn connection_session_request(&self) -> reqwest::blocking::RequestBuilder {
+        self.client
+            .get(format!("{}/api/v1/devices", self.origin))
+            .header("Cookie", &self.cookie)
+    }
+
     fn post_auth(
         &self,
         path: &str,

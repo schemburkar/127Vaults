@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager};
 mod clipboard;
+mod connection_check;
 mod idle_lease;
 mod renderer_boundary;
 mod server_profiles;
@@ -438,6 +439,96 @@ async fn create_first_owner(
     })
     .await
     .map_err(|_| "Native owner setup did not complete".to_owned())?
+}
+
+#[tauri::command]
+async fn check_server_connection(state: tauri::State<'_, DesktopState>) -> Result<Value, String> {
+    let directory = config_directory()?;
+    let trust = directory.join("trust.conf");
+    let (Some(address), Some(installation)) =
+        (profile(&trust, "url"), profile(&trust, "server_id"))
+    else {
+        return Ok(json!({"result":"unconfigured","lastSuccessful":null,"readOnly":null}));
+    };
+    let epoch = state.epoch.current();
+    let request = with_session(&state, |session| {
+        if session.is_online() && session.matches_server_profile(&directory, &address) {
+            let timeout = std::time::Duration::from_secs(5);
+            Ok(Some((
+                session.license_status_request()?.timeout(timeout),
+                session.connection_session_request().timeout(timeout),
+            )))
+        } else {
+            Ok(None)
+        }
+    });
+    let address_for_check = address.clone();
+    let installation_for_check = installation.clone();
+    let profile_for_check = directory.clone();
+    let (result, read_only, verified) = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(result) = vaults_cli::check_saved_server(&profile_for_check) {
+            return (result, None, false);
+        }
+        if profile(&trust, "url").as_ref() != Some(&address_for_check)
+            || profile(&trust, "server_id").as_ref() != Some(&installation_for_check)
+        {
+            return ("unverified", None, false);
+        }
+        match request {
+            Ok(Some((license, session))) => match vaults_cli::client::fetch_license_status(license)
+            {
+                Ok(status) if status.is_object() => (
+                    "connected",
+                    connection_check::license_read_only(&status),
+                    true,
+                ),
+                Ok(_) => ("unverified", None, true),
+                Err(error)
+                    if matches!(
+                        error.as_str(),
+                        "server rejected request (404)"
+                            | "server rejected request (405)"
+                            | "server rejected request (503)"
+                    ) =>
+                {
+                    match vaults_cli::client::fetch_connection_session_status(session) {
+                        Ok(()) => ("connected", None, true),
+                        Err(error) => (vaults_cli::connection_result(&error), None, true),
+                    }
+                }
+                Err(error) => (vaults_cli::connection_result(&error), None, true),
+            },
+            Ok(None) => ("sign-in-needed", None, true),
+            Err(error) if error == "vault is locked" => ("sign-in-needed", None, true),
+            Err(_) => ("unverified", None, true),
+        }
+    })
+    .await
+    .map_err(|_| "Connection check did not complete")?;
+    let trust = directory.join("trust.conf");
+    if config_directory()? != directory
+        || profile(&trust, "url").as_ref() != Some(&address)
+        || profile(&trust, "server_id").as_ref() != Some(&installation)
+    {
+        return Err("Server profile changed during the check".into());
+    }
+    let namespace = vaults_cli::namespace::Namespace::current()?;
+    let last_successful = if verified {
+        Some(connection_check::record_success(
+            &namespace,
+            &directory,
+            &address,
+            &installation,
+        ))
+    } else {
+        connection_check::last_success(&namespace, &directory, &address, &installation)
+    };
+    if verified && state.epoch.current() != epoch {
+        return Ok(
+            json!({"result":"sign-in-needed","lastSuccessful":last_successful,"readOnly":null}),
+        );
+    }
+    Ok(json!({"result":result,"lastSuccessful":last_successful,"readOnly":read_only}))
 }
 
 #[tauri::command]
@@ -1448,6 +1539,7 @@ fn main() {
             clipboard_copy,
             native_passkey_provider,
             desktop_info,
+            check_server_connection,
             generate_owner_secret,
             create_first_owner,
             unlock,
