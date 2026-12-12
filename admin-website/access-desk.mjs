@@ -1,5 +1,5 @@
 import { invitationStatus } from './invitation-status.mjs';
-import { loadRequests, billingModeLabel } from './request-data.mjs';
+import { loadRequests, billingModeLabel, compareRequestTimes, requestJourney, requestTime } from './request-data.mjs';
 import { adminFetch } from './admin-shell.mjs';
 export function mountAccessDesk(root, { selected = null, embedded = false, onChange = async () => {} } = {}) {
 const $ = id => root.querySelector('#' + id);
@@ -94,11 +94,26 @@ async function refresh() {
   $('requests').replaceChildren();
   const view = $('request-view').value;
   const selected = selectedRequest;
+  root.querySelector('.request-journey')?.remove();
+  const selectedRow = selected && data.requests.find(row => row.id === selected);
+  if (embedded && selectedRow) {
+    const journey = requestJourney(selectedRow);
+    const section = document.createElement('section'); section.className = 'request-journey';
+    const heading = document.createElement('h3'); heading.textContent = 'Request journey';
+    const summary = document.createElement('p'); summary.textContent = journey.label;
+    const list = document.createElement('ul');
+    for (const { label, at } of journey.events) {
+      const entry = document.createElement('li'); entry.append(label + ' · ', requestTime(at)); list.append(entry);
+    }
+    const note = document.createElement('p');
+    note.textContent = 'Installation start is unreported. License activation records an issuer binding. Check local Server Admin for operating status.';
+    section.append(heading, summary, list, note); $('inbox').before(section);
+  }
   if (selected && !embedded) {
     const all = document.createElement('a'); all.href = '/access-admin'; all.textContent = 'Show all requests';
     $('customer-email-status').append(document.createTextNode(' '), all);
   }
-  const rows = data.requests.filter(row => (!selected || row.id === selected)).filter(row => selected || view === 'all' || (view === 'archived' ? Boolean(row.archivedAt) : !row.archivedAt)).reverse();
+  const rows = data.requests.filter(row => (!selected || row.id === selected)).filter(row => selected || view === 'all' || (view === 'archived' ? Boolean(row.archivedAt) : !row.archivedAt)).sort((a,b)=>compareRequestTimes(a.receivedAt,b.receivedAt,-1));
   if (!embedded) status(`Operator access - ${rows.length} request${rows.length === 1 ? '' : 's'}`);
   if (!rows.length) {
     const empty = document.createElement('tr'), cell = document.createElement('td'); cell.colSpan = 9;
@@ -114,8 +129,7 @@ async function refresh() {
     if (row.contactName) { const name = document.createElement('small'); name.textContent = row.contactName; email.append(name); }
     if (row.requestAlertState) { const note = document.createElement('small'); note.textContent = ({ sending: 'Email alert pending', accepted: 'Email alert submitted', unconfirmed: 'Email alert unconfirmed' })[row.requestAlertState] || 'Email alert unconfirmed'; email.append(note); }
     cell(row.message ?? (row.organization || '—')); cell(row.plan.charAt(0).toUpperCase() + row.plan.slice(1));
-    const requested = cell(''); const time = document.createElement('time'); time.dateTime = row.receivedAt;
-    time.textContent = new Date(row.receivedAt).toLocaleString(); requested.append(time);
+    const requested = cell(''); requested.append(requestTime(row.receivedAt));
     cell(row.requestedSeats ?? '—');
     const usersCell = cell(row.maxUsers ?? '—');
     const state = cell(''); const badge = document.createElement('span'); badge.className = 'request-state';

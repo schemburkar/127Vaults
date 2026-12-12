@@ -140,7 +140,7 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
     tabs.replaceChildren();
     for(const item of views) {const count=rows.filter(item.test).length;const button=actionButton(`${item.label}  ${count}`,()=>{view=item.id;page=0;render();});button.setAttribute('aria-pressed',String(view===item.id));tabs.append(button);}
     const selected=views.find(item=>item.id===view);let filtered=matchRecords(selected?rows.filter(selected.test):rows,query,searchText);
-    if(sortKey) {const column=columns.find(item=>item.key===sortKey); filtered=[...filtered].sort((a,b)=>String(column.value?.(a)??a[sortKey]??'').localeCompare(String(column.value?.(b)??b[sortKey]??''),undefined,{numeric:true})*direction);}
+    if(sortKey) {const column=columns.find(item=>item.key===sortKey); filtered=[...filtered].sort((a,b)=>column.compare ? column.compare(a,b,direction) : String(column.value?.(a)??a[sortKey]??'').localeCompare(String(column.value?.(b)??b[sortKey]??''),undefined,{numeric:true})*direction);}
     page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1)));
     body.replaceChildren();
     for(const row of filtered.slice(page*size,(page+1)*size)) {

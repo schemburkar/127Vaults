@@ -60,3 +60,7 @@ body .button.danger { color:#ffbcc6; border-color:#8f3e51; background:#38202d; }
 .record-history-table { width:100%; border-collapse:collapse; margin-top:18px; font-size:11px; }
 .record-history-table th,.record-history-table td { padding:10px 8px; border-bottom:1px solid var(--border); text-align:left; }
 .record-history-table th { color:var(--muted); font-weight:600; }
+
+.request-journey { margin-block: 0 1rem; overflow-wrap: anywhere; }
+.request-journey ul { padding-inline-start: 1.3rem; }
+.request-journey li + li { margin-block-start: .4rem; }

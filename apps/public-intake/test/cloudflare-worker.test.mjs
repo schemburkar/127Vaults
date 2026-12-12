@@ -915,7 +915,14 @@ for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval
   assert.equal(readiness.status, 200, await readiness.clone().text());
   assert.equal((await readiness.json()).ready, true);
   assert.equal((await f.post('/api/waitlist', f.requestInput, null, 'https://evil.example')).status, 403);
-  const id = await f.submit(), a = await f.approve(id);
+  const id = await f.submit();
+  const listRow = async () => (await (await f.get(admin, f.operatorToken)).json()).requests.find(row => row.id === id);
+  const stored = await f.db.prepare('SELECT received_at FROM access_requests WHERE id = ?').bind(id).first();
+  assert.equal((await listRow()).receivedAt, stored.received_at);
+  assert.equal((await listRow()).state, 'requested');
+  const a = await f.approve(id);
+  assert.equal((await listRow()).invitationIssuedAt, (await listRow()).approvedAt);
+  assert.equal((await listRow()).setupLinkRecorded, false);
   assert.equal((await f.post(`${admin}/${id}/approve`, { maxUsers: 5 }, f.operatorToken)).status, 409);
   assert.equal((await f.get(a.base)).status, 401);
   const view = await (await f.get(a.base, a.token)).json();

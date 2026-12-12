@@ -10,3 +10,79 @@ export async function loadRequests(fetcher) {
   return data;
 }
 export const billingModeLabel = row => row.billingMode === 'test_mode' ? 'Dodo test mode' : row.billingMode === 'live_mode' ? 'Dodo live mode' : 'Billing mode unverified';
+
+// D1 uses Unix milliseconds. Legacy intake and lifecycle metadata use ISO text.
+export function requestInstant(value) {
+  if (typeof value === 'string') {
+    const input = value.trim();
+    if (/^-?\d{1,16}$/.test(input)) value = Number(input);
+    else {
+      const iso = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(input);
+      if (!iso) return null;
+      const calendar = new Date(iso[1] + '-' + iso[2] + '-' + iso[3] + 'T00:00:00Z');
+      if (!Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== input.slice(0, 10)) return null;
+      value = Date.parse(input);
+    }
+  }
+  return Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime()) ? value : null;
+}
+
+export function compareRequestTimes(a, b, direction = 1) {
+  const first = requestInstant(a), second = requestInstant(b);
+  if (first === null) return second === null ? 0 : 1;
+  if (second === null) return -1;
+  return (first - second) * direction;
+}
+
+export function requestTime(value, { dateOnly = false } = {}) {
+  const instant = requestInstant(value);
+  if (instant === null) return value == null || value === '' ? 'Time unavailable' : 'Invalid timestamp';
+  const date = new Date(instant), time = document.createElement('time');
+  time.dateTime = date.toISOString();
+  time.textContent = dateOnly ? date.toLocaleDateString() : date.toLocaleString();
+  if (dateOnly) time.title = date.toLocaleString();
+  return time;
+}
+
+export function requestJourney(row, now = Date.now()) {
+  const events = [];
+  const add = (label, at) => events.push({ label, at });
+  const expired = value => requestInstant(value) !== null && requestInstant(value) <= now;
+  const bound = Boolean(row.installationId) && requestInstant(row.activatedAt) !== null;
+  const installerIssued = row.setupLinkIssuedAt != null || row.setupLinkRecorded === true;
+  const invitationIssued = row.invitationIssuedAt != null || row.canPreviewInvitation;
+  const retired = row.retiredInstallations ?? [];
+  const replacing = row.replacementRequest || row.replacementReady;
+  const installationHistory = bound || row.activatedAt != null || retired.length || row.retiredInstallationId;
+
+  add('Request received', row.receivedAt);
+  if (row.approvedAt != null || row.state === 'approved') add('Access approved', row.approvedAt);
+  if (invitationIssued) add('Access invitation issued', row.invitationIssuedAt);
+  if (installerIssued) add('Installer setup link issued', row.setupLinkIssuedAt);
+  if (bound || (installationHistory && row.activatedAt != null)) add('Initial license activation recorded', row.activatedAt);
+  if (row.replacementRequest) add('Replacement requested', row.replacementRequest.requestedAt);
+  for (const item of retired) {
+    add('Installation retired', item.retiredAt);
+    if (item.replacedAt != null) add('Replacement license activated', item.replacedAt);
+  }
+  if (row.replacementReady && !retired.length) add('Installation retired', null);
+  if (row.state === 'closed' || row.state === 'rejected') add(row.state === 'rejected' ? 'Request declined' : 'Access closed', row.closedAt);
+  if (expired(row.expiresAt)) add('License expired', row.expiresAt);
+  if (invitationIssued && expired(row.linkExpiresAt)) add('Access invitation expired', row.linkExpiresAt);
+  if (installerIssued && expired(row.setupLinkExpiresAt)) add('Installer setup link expired', row.setupLinkExpiresAt);
+  if (row.archivedAt) add('Request archived', row.archivedAt);
+
+  let label = 'Journey status unknown';
+  let tone = '';
+  if (row.state === 'rejected' || row.state === 'closed') { label = row.state === 'rejected' ? 'Declined' : 'Closed'; tone = 'warning'; }
+  else if (replacing) { label = row.replacementReady ? 'Retired · replacement pending' : 'Replacement requested'; tone = 'warning'; }
+  else if (expired(row.expiresAt)) { label = 'License expired'; tone = 'warning'; }
+  else if (bound) { label = 'License activated'; tone = 'success'; }
+  else if (installationHistory || row.installationId) label = 'Activation details incomplete';
+  else if (installerIssued) { label = expired(row.setupLinkExpiresAt) ? 'Setup link expired' : 'Setup link issued'; tone = expired(row.setupLinkExpiresAt) ? 'warning' : ''; }
+  else if (invitationIssued) label = expired(row.linkExpiresAt) ? 'Access invitation expired' : 'Access invitation issued';
+  else if (row.state === 'approved') label = 'Approved';
+  else if (row.state === 'requested') label = 'Request received';
+  else if (row.state === 'trial_pending') label = 'Checkout pending';
+  return { label, tone, events: events.sort((a, b) => compareRequestTimes(a.at, b.at)) };
+}

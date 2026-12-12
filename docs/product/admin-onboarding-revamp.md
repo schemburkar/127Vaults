@@ -5,7 +5,7 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
 
 ## Prioritized backlog
 
-1. [ ] Access Requests chronology and journey. The Cloud Worker currently returns
+1. [x] Access Requests chronology and journey. The Cloud Worker currently returns
    the optional encrypted contact's timestamp, even though D1 stores the canonical
    receipt time. The Node intake stores ISO text. Sort by parsed instants and keep
    unknown times explicit. Expose lifecycle metadata through the authorized list
@@ -29,3 +29,7 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
 The global list has no installation-start receipt or proof that a server is
 currently running. Downloads and link issuance provide no such evidence. Local
 Server Admin observes its own API and database and keeps device evidence local.
+
+Access Requests verification passed for the timestamp and journey unit cases and
+both Cloudflare request→activation integration fixtures. No installer-start
+event is emitted by these flows. Older saved links may have no issuance time.

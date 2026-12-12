@@ -204,7 +204,7 @@ export async function handleCustomerPortal(request, env, store, now) {
     if (!entitled) reject(403, 'payment_required');
     const value = token(), expiresAt = Math.min(now + 3600000, principal.kind === 'invitation' ? principal.sessionExpiresAt : Infinity);
     const portalInstallerSealed = await seal(value, await portalKey(env), label);
-    await store.save(row, { ...row.trial, portalInstallerSealed, portalInstallerHash: await hash(value), portalInstallerUntil: expiresAt, portalInstallerParent: row.trial.tokenHash });
+    await store.save(row, { ...row.trial, portalInstallerSealed, portalInstallerHash: await hash(value), portalInstallerUntil: expiresAt, portalInstallerIssuedAt: new Date(now).toISOString(), portalInstallerParent: row.trial.tokenHash });
     return json(200, describe(value, expiresAt, false));
   }
   if (path === '/api/customer/me' && request.method === 'GET') {

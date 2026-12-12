@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compareRequestTimes, requestInstant, requestJourney } from '../../../admin-website/request-data.mjs';
+
+const at = '2026-11-09T15:00:00.000Z';
+const later = '2026-11-09T16:00:00.000Z';
+
+test('request instants support canonical and legacy wire forms with chronological ordering', () => {
+  const epoch = Date.parse(at);
+  for (const value of [epoch, String(epoch), at, '2026-11-09T10:00:00-05:00', '2026-11-09T15:00Z']) assert.equal(requestInstant(value), epoch);
+  for (const value of [null, false, '', 'n/a', '2026-02-30T01:00Z', '2026-01-01', '2026-11-09T15:00:00', 9e15, {}, 1.5]) assert.equal(requestInstant(value), null);
+  for (const direction of [1, -1]) {
+    const ordered = [later, null, String(epoch), 'broken'].sort((a, b) => compareRequestTimes(a, b, direction));
+    assert.deepEqual(ordered, [...(direction === 1 ? [String(epoch), later] : [later, String(epoch)]), null, 'broken']);
+  }
+});
+
+test('journey reports separate evidence, keeps unrecorded steps out, and handles alternate states', () => {
+  const pending = { state: 'requested', receivedAt: at };
+  assert.equal(requestJourney(pending).label, 'Request received');
+  const approved = { ...pending, state: 'approved', approvedAt: later };
+  assert.equal(requestJourney(approved).label, 'Approved');
+  const linked = { ...approved, setupLinkRecorded: true, setupLinkIssuedAt: later, canPreviewInvitation: true };
+  assert.equal(requestJourney(linked).label, 'Setup link issued');
+  assert.deepEqual(requestJourney(linked).events.map(e => e.label), [
+    'Request received', 'Access approved', 'Installer setup link issued', 'Access invitation issued',
+  ]);
+  assert.equal(requestJourney({ ...linked, setupLinkExpiresAt: later }, Date.parse(later)).label, 'Setup link expired');
+  const bound = { ...linked, installationId: 'synthetic', activatedAt: later };
+  assert.equal(requestJourney(bound).label, 'License activated');
+  assert.equal(requestJourney({ ...bound, activatedAt: 'bad' }).label, 'Activation details incomplete');
+  assert.equal(requestJourney({ ...bound, state: 'closed', closedAt: later }).label, 'Closed');
+  assert.equal(requestJourney({ ...pending, state: 'rejected' }).label, 'Declined');
+  assert.equal(requestJourney({ ...bound, expiresAt: later }, Date.parse(later)).label, 'License expired');
+  assert.equal(requestJourney({ ...bound, installationId: null, replacementReady: true }).label, 'Retired · replacement pending');
+  assert.ok(requestJourney({ ...bound, retiredInstallations: [{ retiredAt: later, replacedAt: later }] }).events.some(e => e.label === 'Replacement license activated'));
+});
