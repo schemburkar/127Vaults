@@ -817,6 +817,34 @@ fn device_list(state: tauri::State<'_, DesktopState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn device_inspect_enrollment(app: tauri::AppHandle, code: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_session(&app.state::<DesktopState>(), |session| {
+            session.inspect_device_code(&code)
+        })
+    })
+    .await
+    .map_err(|_| "Device review did not complete".to_owned())?
+}
+
+#[tauri::command]
+async fn device_approve_enrollment(
+    app: tauri::AppHandle,
+    code: String,
+    enrollment_id: String,
+    device_id: String,
+    fingerprint: String,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_session(&app.state::<DesktopState>(), |session| {
+            session.approve_reviewed_device(&code, &enrollment_id, &device_id, &fingerprint)
+        })
+    })
+    .await
+    .map_err(|_| "Device approval did not complete".to_owned())?
+}
+
+#[tauri::command]
 fn license_access_status(state: tauri::State<'_, DesktopState>) -> Result<Value, String> {
     with_session(&state, |session| session.entitlement_status())
 }
@@ -1549,6 +1577,8 @@ fn main() {
             vault_list,
             vault_create,
             device_list,
+            device_inspect_enrollment,
+            device_approve_enrollment,
             license_status,
             license_access_status,
             device_revoke,
