@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.VAULTS_PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({ headless: true, ...(process.env.VAULTS_BROWSER_EXECUTABLE ? { executablePath: process.env.VAULTS_BROWSER_EXECUTABLE } : {}) });
+let vite;
 try {
+  let origin = 'http://127.0.0.1:1421';
+  if (process.argv.includes('--isolated')) {
+    const root = fileURLToPath(new URL('../../../apps/desktop/', import.meta.url));
+    const modulePath = require.resolve('vite', { paths: [root] });
+    const { createServer } = await import(pathToFileURL(modulePath).href);
+    vite = await createServer({
+      root,
+      envFile: false,
+      logLevel: 'warn',
+      server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, open: false },
+    });
+    await vite.listen();
+    const address = vite.httpServer.address();
+    assert.equal(address.address, '127.0.0.1');
+    origin = 'http://127.0.0.1:' + address.port;
+  }
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-  await context.addInitScript(() => {
+  // Share one generated value across the synthetic items to exercise reuse.
+  const repeatedPassword = randomBytes(20).toString('hex');
+  const unlockPassword = randomBytes(24).toString('hex');
+  await context.addInitScript(({ repeatedPassword }) => {
     const items = Array.from({ length: 80 }, (_, i) => i === 0 ? 'Alpha' : i === 1 ? 'Beta' : `Fixture ${i}`).map((title, i) => ({ title, itemId: `item-${i}`, vaultId: 'private', code: '', website: 'https://example.invalid', username: 'fixture-user', customFields: [] }));
+    for (const item of items) item.itemType = 'login';
+    items[70].website = '';
+    items[71].website = 'https://login.example.invalid';
+    items[72].title = 'Repeated account';
+    items[73].title = 'Repeated account';
+    items[74].favorite = true;
+    items[75].itemType = 'note';
     let next = 0; const callbacks = new Map(), listeners = new Map();
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     window.__TAURI_INTERNALS__ = {
@@ -18,9 +47,14 @@ try {
         if (cmd === 'unlock') return { sessionEpoch: 1, online: false, vaultId: 'private', vaults: [{ vaultId: 'private', name: 'Private', code: '' }], items, settings: { collections: [], defaultView: null }, viewKind: 'single', secretRemembered: true };
         if (cmd === 'license_status' || cmd === 'license_access_status') return { mode: 'active', plan: 'synthetic', expiresAt: new Date(Date.now() + 86400000).toISOString(), enforcement: 'active' };
         if (cmd === 'item_get') return items.find(item => item.itemId === args.itemId);
-        if (cmd === 'item_secret') return 'fixture-password';
+        if (cmd === 'item_secret') return repeatedPassword;
         if (cmd === 'item_list') return items;
-        if (cmd === 'replica_status') return { pending: 0, conflicts: 0 };
+        if (cmd === 'replica_status') return {
+          pending: 0, conflicts: 0, online: false, vaultCount: 1, activeVaultCount: 1,
+          syncErrors: 0, unverifiedAcknowledgements: 0, peerTrustRequired: false,
+          offlineRecordPresent: true, lastVerifiedSyncAt: Math.floor(Date.now() / 1000) - 3600,
+        };
+        if (cmd === 'sync_review') return { items: [], settingsPending: false, settingsConflict: false, unverifiedAcknowledgements: 0 };
         if (cmd === 'plugin:event|listen') { listeners.set(args.event, args.handler); return ++next; }
         if (cmd === 'plugin:event|emit') { callbacks.get(listeners.get(args.event))?.({ payload: args.payload }); }
         if (cmd === 'plugin:window|get_all_windows') return [];
@@ -28,12 +62,50 @@ try {
         return null;
       },
     };
-  });
+  }, { repeatedPassword });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  await page.goto('http://127.0.0.1:1421');
-  await page.getByLabel('Master password', { exact: true }).fill('fixture-password-long-enough');
+  await page.goto(origin);
+  await page.getByLabel('Master password', { exact: true }).fill(unlockPassword);
   await page.getByRole('button', { name: 'Unlock encrypted replica' }).click();
+  const search = page.getByRole('textbox', { name: 'Search items and actions' });
+  const rows = page.locator('[data-desktop-item]');
+  const filters = page.locator('#item-filters');
+  const openFilters = page.locator('[aria-controls="item-filters"]');
+  const reset = page.locator('.desktop-filter-summary').getByRole('button', { name: 'Reset' });
+  await openFilters.click();
+  await search.fill('invalid ALPHA');
+  assert.equal(await rows.count(), 1);
+  await filters.getByLabel('Search in').selectOption('title');
+  assert.equal(await rows.count(), 0);
+  await filters.getByLabel('Search in').selectOption('host');
+  await search.fill('login.example.invalid');
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /Fixture 71/);
+  await reset.click();
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  await filters.getByLabel('Review').selectOption('missing');
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /Fixture 70/);
+  await filters.getByLabel('Review').selectOption('repeated');
+  assert.equal(await rows.count(), 2);
+  await reset.click();
+  await filters.getByLabel('Order').selectOption('favorites');
+  assert.match(await rows.first().innerText(), /Fixture 74/);
+  await filters.getByLabel('Order').selectOption('website');
+  assert.equal(await page.locator('.desktop-group-heading').count(), 3);
+  await reset.click();
+  await filters.getByLabel('Filter by item type').selectOption('note');
+  assert.equal(await rows.count(), 1);
+  await reset.click();
+  await openFilters.click();
+  await page.getByRole('button', { name: 'Review sync', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review changes waiting to sync' });
+  await review.getByText('Before going offline').waitFor();
+  await review.getByText('Reconnect to receive changes from other devices.').waitFor();
+  assert.ok(!(await review.innerText()).includes(repeatedPassword));
+  await review.getByRole('button', { name: 'Close' }).click();
+  await review.waitFor({ state: 'hidden' });
   // Real wheel input must still scroll after the periodic replica refresh.
   for (const mode of ['List view', 'Grid view']) {
     await page.getByRole('button', { name: mode, exact: true }).click();
@@ -92,6 +164,11 @@ try {
   assert.equal(await page.getByRole('dialog', { name: 'Password health' }).count(), 0);
   assert(await page.locator('.desktop-list').isVisible());
   assert(await page.locator('.desktop-detail .password-health table').isVisible());
+  const healthSearch = page.getByRole('searchbox', { name: 'Search findings' });
+  await healthSearch.fill('ALPHA example');
+  assert.equal(await page.locator('.password-health table tbody tr').count(), 1);
+  assert.ok(!(await page.locator('.password-health').innerText()).includes(repeatedPassword));
+  await page.getByRole('button', { name: 'Reset review' }).click();
   await page.getByRole('button', { name: 'Short (0)', exact: true }).click();
   await page.getByText('No issues found in this category.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Reused (80)', exact: true }).click();
@@ -140,23 +217,36 @@ try {
   await page.setViewportSize({width:1600,height:900});
 
   await page.getByLabel('Title', { exact: true }).fill('Unsaved change');
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('tab', { name: 'Beta' }).click();
+  const decision = page.getByRole('dialog', { name: 'Confirm action' });
+  await search.fill('create item');
+  await page.getByRole('button', { name: /Create item Add a new login/ }).click();
+  await decision.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Unsaved change');
-  page.once('dialog', dialog => dialog.accept());
+  await search.fill('edit selected');
+  await page.getByRole('button', { name: /Edit selected item/ }).click();
+  assert.ok(await page.getByLabel('Title', { exact: true }).evaluate(input => document.activeElement === input));
+  await page.getByRole('tab', { name: 'Beta' }).click();
+  await decision.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Unsaved change');
+  await search.fill('create item');
+  await page.getByRole('button', { name: /Create item Add a new login/ }).click();
+  await decision.getByRole('button', { name: 'Confirm' }).click();
+  await page.getByRole('heading', { name: 'Create item', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), '');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('tab', { name: 'Alpha' }).click();
   await page.getByRole('button', { name: 'Open in window' }).click();
   const options = await page.evaluate(() => window.__createdWindow);
   assert.ok(options.url.includes('detail=item-0&vault=private'));
-  assert.ok(!JSON.stringify(options).includes('fixture-password'));
+  assert.ok(!JSON.stringify(options).includes(repeatedPassword));
   const child = await context.newPage();
-  await child.goto(`http://127.0.0.1:1421/${options.url}`);
+  await child.goto(new URL(options.url, origin + '/').href);
   await child.getByRole('heading', { name: 'Alpha', exact: true }).waitFor();
   await child.getByRole('button', { name: 'Reveal Password', exact: true }).click();
-  await child.getByText('fixture-password', { exact: true }).waitFor();
+  await child.getByText(repeatedPassword, { exact: true }).waitFor();
   await child.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'vaults-locked' }));
   await child.getByText('Vault locked.', { exact: false }).waitFor();
-  assert.equal(await child.getByText('fixture-password', { exact: true }).count(), 0);
+  assert.equal(await child.getByText(repeatedPassword, { exact: true }).count(), 0);
   console.log('Original workspace checks passed; checking many tabs.');
   await child.close();
   await page.bringToFront();
@@ -228,7 +318,7 @@ try {
   const savedWidth = await detailWidth();
   assert.equal(Number(await page.evaluate(() => localStorage.getItem('127vaults:desktop-detail-width'))), Math.round(savedWidth));
   await page.reload();
-  await page.getByLabel('Master password', { exact: true }).fill('fixture-password-long-enough');
+  await page.getByLabel('Master password', { exact: true }).fill(unlockPassword);
   await page.getByRole('button', { name: 'Unlock encrypted replica' }).click();
   await page.locator('[data-desktop-item]').first().click();
   await page.waitForFunction(width => Math.abs(document.querySelector('.desktop-detail').getBoundingClientRect().width - width) < 2, savedWidth);
@@ -246,4 +336,4 @@ try {
   await page.getByRole('heading', { name: 'Unlock 127Vaults' }).waitFor();
   assert.equal(await page.getByRole('tab').count(), 0);
   console.log('Desktop workspace smoke passed: tabs, unsaved edits, independent sidebar/layout, popout routing and lock clearing.');
-} finally { await browser.close(); }
+} finally { await browser.close(); await vite?.close(); }

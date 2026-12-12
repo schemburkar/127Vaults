@@ -1,3 +1,6 @@
+import { OfflineReview } from "./components/offline-review";
+import { offlineSnapshot, type OfflineSnapshot } from "./offline-review";
+import { defaultFilters, filterIndex, websiteGroups, type ItemFilters } from "./item-filters";
 import { ownerSetupCode } from "./owner-code.mjs";
 import { accountInvitation } from "./onboarding.mjs";
 import { connectionHelp, diagnosticReport } from '../../../packages/domain/src/connection-help.mjs';
@@ -106,6 +109,8 @@ function DesktopApp() {
     [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [filters, setFilters] = useState<ItemFilters>(defaultFilters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
   const [healthTabOpen, setHealthTabOpen] = useState(false);
@@ -127,6 +132,9 @@ function DesktopApp() {
   const [syncState, setSyncState] = useState<"idle" | "syncing" | "error">("idle");
   const [syncFailure, setSyncFailure] = useState<string | null>(null);
   const [syncReview, setSyncReview] = useState<SyncReview | null>(null);
+  const [offlineEvidence, setOfflineEvidence] = useState<OfflineSnapshot | null>(null);
+  const [readingSyncStatus, setReadingSyncStatus] = useState(false);
+  const syncStatusRequest = useRef(0);
   const [syncReviewOpen, setSyncReviewOpen] = useState(false);
   const syncInFlight = useRef(false);
   const syncReviewGeneration = useRef(0);
@@ -337,6 +345,9 @@ function DesktopApp() {
     cancelConfirmation();
     sessionRevocation.current.lock();
     syncReviewGeneration.current += 1;
+    syncStatusRequest.current++;
+    setOfflineEvidence(null);
+    setReadingSyncStatus(false);
     setSaving(false);
     window.dispatchEvent(new Event("vaults:clear-generator"));
     openRequest.current++;
@@ -355,6 +366,8 @@ function DesktopApp() {
     setSyncReviewOpen(false);
     setLastSynced(null);
     setLastLocalChange(null);
+    resetItemFilters();
+    setFiltersOpen(false);
     setUnlocked(false);
     setLicenseStatus(null);
     setVaults([]);
@@ -593,6 +606,10 @@ function DesktopApp() {
     if (nextVaultId === vaultId && viewMode === "single") return;
     try {
       const nextItems = await invoke<Summary[]>("item_list", { vaultId: nextVaultId });
+      if (filters.search === "vault") {
+        setQuery("");
+        setFilters(current => ({ ...current, search: "any" }));
+      }
       setVaultId(nextVaultId);
       setItemVaultId(nextVaultId);
       setViewMode("single");
@@ -1161,21 +1178,37 @@ function DesktopApp() {
   }, []);
   const refreshSyncStatus = async () => {
     const generation = syncReviewGeneration.current;
+    const ticket = ++syncStatusRequest.current;
+    const current = () => generation === syncReviewGeneration.current && ticket === syncStatusRequest.current;
     try {
       const result = await invoke<{ pending: number; conflicts: number; lastVerifiedSyncAt: number | null; online?: boolean; offlineReason?: string | null }>("replica_status");
-      if (generation !== syncReviewGeneration.current) return;
+      if (!current()) return;
+      setOfflineEvidence(offlineSnapshot(result));
       setPendingChanges(result.pending);
       setSyncConflicts(result.conflicts);
       if (typeof result.online === "boolean") { setOnline(result.online); setOfflineReason(result.offlineReason ?? null); }
-      if (result.lastVerifiedSyncAt) setLastSynced(new Date(result.lastVerifiedSyncAt * 1000));
-      else setLastSynced(null);
+      setLastSynced(result.lastVerifiedSyncAt ? new Date(result.lastVerifiedSyncAt * 1000) : null);
       try {
         const review = await invoke<SyncReview>("sync_review");
-        if (generation === syncReviewGeneration.current) setSyncReview(review);
+        if (current()) setSyncReview(review);
+      } catch {
+        if (current()) setSyncReview(null);
       }
-      catch { if (generation === syncReviewGeneration.current) setSyncReview(null); }
+    } catch {
+      if (current()) {
+        setPendingChanges(null);
+        setLastSynced(null);
+        setSyncReview(null);
+        setOfflineEvidence(null);
+      }
+    } finally {
+      if (current()) setReadingSyncStatus(false);
     }
-    catch { if (generation === syncReviewGeneration.current) setPendingChanges(null); }
+  };
+  const openSyncReview = () => {
+    setSyncReviewOpen(true);
+    setReadingSyncStatus(true);
+    void refreshSyncStatus();
   };
   const reviewQueuedItem = async (row: SyncReviewItem) => {
     if (!row.conflict || !(await confirmDiscard())) return;
@@ -1392,22 +1425,29 @@ function DesktopApp() {
       setEnrolling(false);
     }
   };
-  const filtered = useMemo(
-    () =>
-      items
-        .filter((x) =>
-          `${x.title} ${x.website}`.toLowerCase().includes(query.toLowerCase()),
-        )
-        .sort(
-          (a, b) =>
-            a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }) ||
-            a.website.localeCompare(b.website, undefined, { sensitivity: "base", numeric: true }),
-        ),
-    [items, query],
+  const visibleItems = useMemo(
+    () => filterIndex(items, new Map(vaults.map(vault => [vault.vaultId, vault.name])),
+      query, filters.search === "vault" && viewMode === "single" ? { ...filters, search: "any" } : filters,
+      typeFilter, favoritesOnly),
+    [items, vaults, query, filters, viewMode, typeFilter, favoritesOnly],
   );
-  const visibleItems = filtered.filter(item => (!favoritesOnly || item.favorite) && (!(itemLayout === "grid" && wide && typeFilter !== "all") || item.itemType === typeFilter));
+  const groupMode = itemLayout === "grid" && wide ? browseMode : "all";
+  const itemGroups = useMemo(() => filters.order === "website"
+    ? websiteGroups(visibleItems)
+    : browseGroups(visibleItems, groupMode, (item) => item), [visibleItems, groupMode, filters.order]);
+  const activeSearch = filters.search === "vault" && viewMode === "single" ? "any" : filters.search;
+  const hasFilters = !!query || activeSearch !== "any" || filters.review !== "all" ||
+    filters.order !== "title" || typeFilter !== "all" || groupMode !== "all";
+  function resetItemFilters() {
+    setQuery("");
+    setFilters(defaultFilters);
+    setTypeFilter("all");
+    setBrowseMode("all");
+    setSearchActionsDismissed(true);
+  }
+
   const omniActions = useMemo(() => {
-    if (!query.trim()) return [];
+    if (!query.trim() || activeSearch !== "any") return [];
     const actions = [
       {
         id: "create-item",
@@ -1420,6 +1460,12 @@ function DesktopApp() {
         label: "Edit selected item",
         detail: selected ? selected.title : "Select an item first",
         terms: "edit modify selected item",
+      },
+      {
+        id: "offline-review",
+        label: "Prepare for offline access",
+        detail: "Review local copies before travelling or changing devices",
+        terms: "travel switch devices offline status",
       },
       {
         id: "sync",
@@ -1440,24 +1486,20 @@ function DesktopApp() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [query, selected]);
+  }, [query, selected, activeSearch]);
   const runOmniAction = async (id: string) => {
     setQuery("");
     if (id === "create-item") {
-      setItemVaultId(viewMode === "single" ? vaultId : "");
-      setSelected({
-        itemId: "",
-        title: "",
-        website: "",
-        username: "",
-        password: "",
-        customFields: [],
-      });
-      setEditOriginal(null);
-      beginDraft();
+      await beginNewItem();
+      return;
     }
-    if (id === "edit-item" && selected) beginEditing();
+    if (id === "edit-item" && selected) {
+      if (editing) document.querySelector<HTMLInputElement>("[data-editor-title]")?.focus();
+      else beginEditing();
+      return;
+    }
     if (id === "sync") void synchronize();
+    if (id === "offline-review") openSyncReview();
     if (id === "lock" && (await confirmDiscard())) void lock();
   };
 
@@ -1774,11 +1816,15 @@ function DesktopApp() {
             />
             <Input
               ref={searchRef}
+              maxLength={256}
+              autoComplete="off"
+              spellCheck={false}
               value={query}
               onChange={(e) => { setQuery(e.target.value); setSearchActionsDismissed(false); }}
               onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setSearchActionsDismissed(true); } }}
               className="pl-10"
-              placeholder="Search items or run an action…"
+              placeholder={activeSearch === "host" ? "Exact host, e.g. example.com" :
+                activeSearch === "title" ? "Search titles" : activeSearch === "vault" ? "Search vault names" : "Search items or run an action..."}
               aria-label="Search items and actions"
             />
           </div>
@@ -1818,12 +1864,53 @@ function DesktopApp() {
           </Button>
           </div>
         </div>
-        <div className="desktop-browse-controls" role="group" aria-label="Filter and group items">{([ ["all", "All"], ["updated", "Updated"], ["created", "Created"], ["type", "Item type"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={browseMode === mode} className={browseMode === mode ? "active" : ""} onClick={() => setBrowseMode(mode)}>{label}</button>)}<label className="desktop-type-filter">Type <select aria-label="Filter by item type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as "all" | ItemType)}><option value="all">All types</option>{(Object.keys(ITEM_TYPES) as ItemType[]).map((type) => <option key={type} value={type}>{ITEM_TYPES[type].label}</option>)}</select></label></div>
+        <div className="desktop-filter-bar">
+          <div className="desktop-filter-summary">
+            <button type="button" aria-expanded={filtersOpen} aria-controls="item-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+              {filtersOpen ? "Hide filters" : hasFilters ? "Edit filters" : "Filters"}
+            </button>
+            <span role="status">{visibleItems.length} {visibleItems.length === 1 ? "item" : "items"}</span>
+            {hasFilters && <button type="button" onClick={() => { resetItemFilters(); searchRef.current?.focus(); }}>Reset</button>}
+          </div>
+          <div id="item-filters" hidden={!filtersOpen}>
+            <label>Search in
+              <select value={activeSearch} onChange={event => setFilters({ ...filters, search: event.target.value as ItemFilters["search"] })}>
+                <option value="any">Title and website</option>
+                <option value="title">Title only</option>
+                <option value="host">Exact website host</option>
+                {viewMode !== "single" && <option value="vault">Vault name</option>}
+              </select>
+            </label>
+            <label className="desktop-type-filter">Type <select aria-label="Filter by item type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as "all" | ItemType)}><option value="all">All types</option>{(Object.keys(ITEM_TYPES) as ItemType[]).map((type) => <option key={type} value={type}>{ITEM_TYPES[type].label}</option>)}</select></label>
+            <label>Review
+              <select value={filters.review} onChange={event => {
+                const review = event.target.value as ItemFilters["review"];
+                setFilters({ ...filters, review });
+                if (review === "missing") setTypeFilter("all");
+              }}>
+                <option value="all">All matches</option>
+                <option value="repeated">Repeated titles</option>
+                <option value="missing">Logins without a website</option>
+              </select>
+            </label>
+            <label>Order
+              <select value={filters.order} onChange={event => {
+                setFilters({ ...filters, order: event.target.value as ItemFilters["order"] });
+                setBrowseMode("all");
+              }}>
+                <option value="title">Title</option>
+                <option value="website">Group by website</option>
+                <option value="favorites">Favorites first</option>
+              </select>
+            </label>
+          </div>
+        <div className="desktop-browse-controls" role="group" aria-label="Filter and group items">{([ ["all", "All"], ["updated", "Updated"], ["created", "Created"], ["type", "Item type"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={browseMode === mode} className={browseMode === mode ? "active" : ""} onClick={() => { setBrowseMode(mode); setFilters({ ...filters, order: "title" }); }}>{label}</button>)}</div>
+        </div>
         <div className="desktop-items overflow-auto px-3">
           <div className="desktop-grid-head" aria-hidden="true"><span>Item</span><span>Website</span><span>Type</span><span>Last modified</span><span>Item ID</span>{viewMode !== "single" && <span>Vault</span>}</div>
-          {!visibleItems.length && <div className="desktop-empty-state rounded-xl border border-dashed border-white/10 px-4 py-8 text-center"><h2 className="text-base font-semibold">{!activeVaults.length ? "Create your first vault" : favoritesOnly && !query ? "No favorites yet" : !items.length && !query ? "Add your first item" : "No matching items"}</h2><p className="mt-2 text-sm text-slate-400">{!activeVaults.length ? "Start with a vault, or restore an archived one in Settings." : favoritesOnly && !query ? "Star an item to keep it handy here." : !items.length && !query ? "Add a login, card, or another detail you want to keep handy." : "Try a different search or item type."}</p>{!activeVaults.length ? <Button className="mt-5" onClick={() => { if (!online) { setSettingsTab("profile"); setSettingsOpen(true); return; } setVaultNameDraft(""); setVaultDialog("create"); }}><Plus size={16} aria-hidden="true" />{online ? "Create vault" : "Reconnect to create vault"}</Button> : !favoritesOnly && !items.length && !query && <Button className="mt-5" onClick={beginNewItem}><Plus size={16} aria-hidden="true" />Add item</Button>}</div>}
-          {browseGroups(visibleItems, itemLayout === "grid" && wide ? browseMode : "all", (item) => item).map((group) => <div className="desktop-item-group" key={group.key}>
-          {itemLayout === "grid" && browseMode !== "all" && <div className="desktop-group-heading"><span>{group.label}</span><span>{group.items.length}</span></div>}
+          {!visibleItems.length && <div className="desktop-empty-state rounded-xl border border-dashed border-white/10 px-4 py-8 text-center"><h2 className="text-base font-semibold">{!activeVaults.length ? "Create your first vault" : favoritesOnly && !hasFilters ? "No favorites yet" : !items.length && !query ? "Add your first item" : "No matching items"}</h2><p className="mt-2 text-sm text-slate-400">{!activeVaults.length ? "Start with a vault, or restore an archived one in Settings." : favoritesOnly && !hasFilters ? "Star an item to keep it handy here." : !items.length && !query ? "Add a login, card, or another detail you want to keep handy." : "Try a different search or item type."}</p>{!activeVaults.length ? <Button className="mt-5" onClick={() => { if (!online) { setSettingsTab("profile"); setSettingsOpen(true); return; } setVaultNameDraft(""); setVaultDialog("create"); }}><Plus size={16} aria-hidden="true" />{online ? "Create vault" : "Reconnect to create vault"}</Button> : !favoritesOnly && !items.length && !query && <Button className="mt-5" onClick={beginNewItem}><Plus size={16} aria-hidden="true" />Add item</Button>}</div>}
+          {itemGroups.map((group) => <div className="desktop-item-group" key={group.key}>
+          {(filters.order === "website" || groupMode !== "all") && <div className="desktop-group-heading"><span>{group.label}</span><span>{group.items.length}</span></div>}
           {group.items.map((item) => (
             <button
               key={`${item.vaultId || vaultId}:${item.itemId}`}
@@ -1865,7 +1952,7 @@ function DesktopApp() {
             else { setSelected(null); setEditing(false); }
           }
         }} />}
-        {healthOpen && <PasswordHealth visit={url => void openUrl(url)} scope="All active vaults" load={loadHealthItems} close={() => setHealthOpen(false)} open={finding => { void openItem({ itemId: finding.itemId, vaultId: finding.vaultId, title: finding.title, website: "", code: "" }); }} />}
+        {healthOpen && <PasswordHealth vaults={activeVaults} visit={url => void openUrl(url)} scope="All active vaults" load={loadHealthItems} close={() => setHealthOpen(false)} open={finding => { void openItem({ itemId: finding.itemId, vaultId: finding.vaultId, title: finding.title, website: "", code: "" }); }} />}
         {!healthOpen && (selected ? (
           <div className={cn("mx-auto max-w-3xl", editing && "desktop-item-editor")}>
             {editing ? (
@@ -2093,7 +2180,7 @@ function DesktopApp() {
           )}
         ></span>
         <strong>{syncState === "syncing" ? "Syncing…" : syncState === "error" ? "Sync failed" : syncReview?.unverifiedAcknowledgements ? "Needs verification" : syncConflicts || syncReview?.items.some(row => row.error) ? "Needs review" : online ? "Online" : "Offline"}</strong><span>{pendingChanges === null ? "Pending changes unknown" : `${pendingChanges} change${pendingChanges === 1 ? "" : "s"} waiting to sync`}</span><Button size="sm" variant="ghost" className="!h-6 !min-h-6 px-2 text-xs" disabled={syncState === "syncing"} onClick={() => void synchronize().catch(() => {})}>{syncState === "error" ? "Retry sync" : "Sync now"}</Button>
-        {(syncState === "error" || syncConflicts > 0 || (pendingChanges ?? 0) > 0 || (syncReview?.unverifiedAcknowledgements ?? 0) > 0) && <Button size="sm" variant="ghost" className="!h-6 !min-h-6 px-2 text-xs text-amber-200" onClick={() => { setSyncReviewOpen(true); void refreshSyncStatus(); }}>Review sync</Button>}
+        <Button size="sm" variant="ghost" className="!h-6 !min-h-6 px-2 text-xs text-amber-200" title="Review sync and prepare for offline access" onClick={openSyncReview}>Review sync</Button>
         <span className="ml-auto">
           Local change{" "}
           {lastLocalChange
@@ -2297,10 +2384,11 @@ function DesktopApp() {
         <div className="ui-modal-overlay fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="sync-review-title">
           <section className="ui-dialog ui-dialog-wide max-h-[85vh] overflow-y-auto border border-amber-300/20 bg-[#11162b]">
             <h2 id="sync-review-title" className="text-xl font-bold">Review changes waiting to sync</h2>
+            <OfflineReview snapshot={offlineEvidence} busy={readingSyncStatus} />
             <p className="mt-3 text-sm text-slate-300">{syncFailure || "Queued changes are saved in the encrypted local replica. Review confirmed conflicts before choosing which version to keep."}</p>
             {!!syncReview?.unverifiedAcknowledgements && <p className="mt-3 text-sm text-amber-200" role="status">The server acknowledged {syncReview.unverifiedAcknowledgements} operation{syncReview.unverifiedAcknowledgements === 1 ? "" : "s"}, but verified history has not confirmed {syncReview.unverifiedAcknowledgements === 1 ? "it" : "them"} yet. This device’s encrypted copy is retained. Reconnect to the current verified server before continuing.</p>}
             <p className="mt-2 text-xs text-slate-400">Field values stay hidden here. Taking the server version discards only the selected queued edit; other pending changes remain.</p>
-            {!syncReview && <p className="mt-4 text-amber-200">The pending-item details could not be loaded. Retry sync or reconnect; no queued changes were discarded.</p>}
+            {!readingSyncStatus && !syncReview && <p className="mt-4 text-amber-200">The pending-item details could not be loaded. Retry sync or reconnect; no queued changes were discarded.</p>}
             {syncReview?.items.map(row => <article key={row.operationId} className="mt-4 rounded-lg border border-white/10 p-4">
               <h3 className="font-bold">{row.title || "Untitled item"}</h3>
               <p className="mt-1 text-xs text-slate-400">Vault: {vaults.find(vault => vault.vaultId === row.vaultId)?.name || row.vaultId}</p>
@@ -2308,8 +2396,8 @@ function DesktopApp() {
               {row.conflict ? <><p className="mt-2 text-sm text-amber-200">{row.conflict.kind === "delete-edit-divergence" ? "Deleted on the server; your local edit is preserved." : "A queued edit conflicts with the server version."}</p><Button className="mt-3" onClick={() => void reviewQueuedItem(row)}>Review item and choose version</Button></> : <p className="mt-2 text-xs text-slate-400">{row.error ? `${row.error}. This request has not been classified as an item conflict. Retry or reconnect before choosing a server copy.` : "Waiting to send. Retry sync when connected."}</p>}
             </article>)}
             {(syncReview?.settingsPending || syncReview?.settingsConflict) && <article className="mt-4 rounded-lg border border-white/10 p-4"><h3 className="font-bold">Vault and collection settings</h3><p className="mt-2 text-sm">{syncReview.settingsConflict ? "Settings changed on another device and need review." : "Local settings are waiting to sync."}</p>{syncReview.settingsConflict && <Button className="mt-3" onClick={() => void invoke<{local: unknown; server: unknown}>("vault_settings_review").then(review => { setSyncReviewOpen(false); setSettingsReview(review); }).catch(error => notify("error", "Could not review settings", friendlyError(error)))}>Review settings</Button>}</article>}
-            {syncReview && !syncReview.items.length && !syncReview.settingsPending && !syncReview.settingsConflict && <p className="mt-4 text-sm">No queued item or settings changes were found. The failure may concern fetching server updates; retry or reconnect.</p>}
-            <div className="ui-dialog-actions"><Button variant="secondary" disabled={syncState === "syncing"} onClick={() => void synchronize().catch(() => {})}>Retry sync</Button><Button variant="ghost" onClick={() => setSyncReviewOpen(false)}>Close</Button></div>
+            {syncReview && !syncReview.items.length && !syncReview.settingsPending && !syncReview.settingsConflict && <p className="mt-4 text-sm">No queued item or settings changes were found.</p>}
+            <div className="ui-dialog-actions"><Button variant="secondary" disabled={syncState === "syncing"} onClick={() => void synchronize().catch(() => {})}>{syncState === "error" ? "Retry sync" : "Sync now"}</Button><Button variant="ghost" onClick={() => setSyncReviewOpen(false)}>Close</Button></div>
           </section>
         </div>
       )}

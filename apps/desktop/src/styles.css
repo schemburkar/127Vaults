@@ -335,3 +335,55 @@ input[type=checkbox]:disabled { cursor: default; opacity: .45; }
 @media (forced-colors: active) {
   input[type=checkbox] { appearance: auto; }
 }
+
+.desktop-filter-bar {
+  max-height: min(35vh, 16rem);
+  overflow: auto;
+  padding: 0 1rem .5rem;
+  color: #b8c2d7;
+  font-size: .78rem;
+}
+.desktop-filter-summary {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.desktop-filter-summary button {
+  border: 1px solid #ffffff24;
+  border-radius: .55rem;
+  padding: .3rem .65rem;
+  color: #e0bb95;
+}
+.desktop-filter-summary button:hover, .desktop-filter-summary [aria-expanded=true] {
+  background: #e0bb951c;
+}
+#item-filters:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .6rem;
+  margin: .65rem 0;
+}
+#item-filters label { display: grid; min-width: 0; margin: 0; gap: .3rem; }
+#item-filters select {
+  width: 100%;
+  min-width: 0;
+  padding: .45rem;
+  background: #11162b;
+  border: 1px solid #ffffff24;
+  border-radius: .55rem;
+  color: #f1f5f9;
+}
+.desktop-filter-bar :focus-visible { outline: 2px solid #e0bb95; outline-offset: 1px; }
+.desktop-grid .desktop-filter-bar .desktop-browse-controls { padding: .5rem 0 0; }
+.desktop-item-group .desktop-group-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .5rem .8rem;
+  color: #cbd5e1;
+  overflow-wrap: anywhere;
+  font-size: .78rem;
+  background: #ffffff08;
+  border-radius: .5rem;
+}
