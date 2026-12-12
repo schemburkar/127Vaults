@@ -1,0 +1,31 @@
+# Admin and onboarding revamp
+
+Cloud branch `admin-onboarding-revamp` starts at pushed main
+`b2ec13c74e8b119191cb7cd710c2ac5e91af8966`.
+
+## Prioritized backlog
+
+1. [ ] Access Requests chronology and journey. The Cloud Worker currently returns
+   the optional encrypted contact's timestamp, even though D1 stores the canonical
+   receipt time. The Node intake stores ISO text. Sort by parsed instants and keep
+   unknown times explicit. Expose lifecycle metadata through the authorized list
+   response and show it in the drawer. Invitation and installer link generation
+   are distinct, and activation is an issuer-side binding.
+2. [ ] Subscriptions. Dodo billing and paid-through are separate from installation
+   binding and issuer verification. Surface the existing preview eligibility
+   decision and use the guarded request drawer for actions. Treat incomplete or
+   contradictory records conservatively.
+3. [ ] Server Admin. Trace authenticated local health, license enforcement, seat
+   usage, account directory and device queries. Present separate setup and
+   readiness signals with local actions and clear fallbacks.
+4. [ ] Manage. Put installer onboarding first, retain manual step links, explain
+   browser trust and recovery, and make the existing replacement confirmation
+   reachable from the account page.
+5. [ ] Verify with disposable fixtures, responsive browser checks, and targeted
+   regressions. Record limitations and prepare a local transfer artifact.
+
+## Evidence boundaries
+
+The global list has no installation-start receipt or proof that a server is
+currently running. Downloads and link issuance provide no such evidence. Local
+Server Admin observes its own API and database and keeps device evidence local.
