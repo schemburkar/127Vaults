@@ -38,13 +38,29 @@ fn connection_path_for(input: &str, home: Option<&Path>, windows: bool) -> Resul
     if input.starts_with('{') || input.starts_with('[') {
         return Err("Enter the downloaded connection file's path, not its contents".into());
     }
+    pasted_local_path_for(input, home, windows)
+}
+
+/// Resolve paths copied from Finder, Terminal, or Explorer as data, not commands.
+pub(crate) fn pasted_local_path_for(
+    input: &str,
+    home: Option<&Path>,
+    windows: bool,
+) -> Result<PathBuf> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 8192 || input.chars().any(char::is_control) {
+        return Err("Paste one complete local file path".into());
+    }
+    if input.starts_with("http://") || input.starts_with("https://") {
+        return Err("Use a local file path, not a web link".into());
+    }
     if input.starts_with("file://") {
         let url = url::Url::parse(input)?;
         if url.host_str().is_some_and(|host| host != "localhost")
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            return Err("Use a local connection file path".into());
+            return Err("Use a local file path".into());
         }
         return url
             .to_file_path()
@@ -71,16 +87,12 @@ fn connection_path_for(input: &str, home: Option<&Path>, windows: bool) -> Resul
                 (None, '\'' | '"') => quote = Some(ch),
                 (Some(current), closing) if current == closing => quote = None,
                 (Some('\''), _) => value.push(ch),
-                (_, '\\') => value.push(
-                    chars
-                        .next()
-                        .ok_or("Incomplete escaped connection file path")?,
-                ),
+                (_, '\\') => value.push(chars.next().ok_or("Incomplete escaped file path")?),
                 _ => value.push(ch),
             }
         }
         if quote.is_some() {
-            return Err("Close the quotes around the connection file path".into());
+            return Err("Close the quotes around the file path".into());
         }
         value
     };

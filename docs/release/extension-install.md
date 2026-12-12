@@ -12,6 +12,14 @@ Chrome and Edge. Setup finds the installed Desktop or CLI connector, registers
 the IDs, and asks you to verify that the popup detects your unlocked client.
 If setup cannot finish, it keeps the files and resumes when you rerun it.
 
+On macOS, the installer also looks for Desktop in Applications and in your
+user's Applications folder. If prompted for the connector, paste the path to
+the executable inside the installed app, for example
+/Applications/127Vaults Desktop.app/Contents/MacOS/127vaults-extension-host.
+Plain, quoted, and Terminal-escaped paths are accepted. Keep the connector
+inside the app or beside the CLI so that setup can verify its version. Do not
+select the unpacked extension directory or copy the executable out by itself.
+
 For unattended setup, pass `--extension-ids ID` (comma-separated for multiple
 browsers) and optionally `--extension-host PATH` for an existing connector.
 `--yes` does not skip the ID requirement. On Windows, registration runs through a separate Windows management process so

@@ -18,6 +18,30 @@ fn parse_ids(value: &str) -> std::result::Result<Vec<String>, String> {
     value.split(',').map(parse_id).collect()
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn mac_desktop_hosts(app_directories: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    app_directories
+        .into_iter()
+        .map(|directory| {
+            directory
+                .join("127Vaults Desktop.app")
+                .join("Contents")
+                .join("MacOS")
+                .join("127vaults-extension-host")
+        })
+        .filter(|host| host.is_file())
+        .collect()
+}
+
+fn pasted_host_path(value: &str) -> Result<PathBuf> {
+    let home = dirs::home_dir();
+    let path = crate::journey::pasted_local_path_for(value, home.as_deref(), cfg!(windows))?;
+    if !path.is_file() {
+        return Err("Browser connector not found. Paste the executable inside Desktop or the CLI folder, not the extension folder".into());
+    }
+    Ok(path)
+}
+
 fn discover_host(candidates: &[PathBuf]) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "127vaults-extension-host.exe"
@@ -51,6 +75,14 @@ fn discover_host(candidates: &[PathBuf]) -> Option<PathBuf> {
             hosts.push(PathBuf::from(path));
         }
     }
+    #[cfg(target_os = "macos")]
+    hosts.extend(mac_desktop_hosts(
+        std::iter::once(PathBuf::from("/Applications")).chain(
+            dirs::home_dir()
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join("Applications")),
+        ),
+    ));
     // A stale CLI receipt must not downgrade a freshly installed Desktop connector.
     newest_host(hosts, connector_version)
 }
@@ -196,8 +228,15 @@ pub fn setup(
     let host = match host {
         Some(path) => path,
         None if interactive => {
-            let value: String = cliclack::input("Path to the installed 127vaults-extension-host executable (install Desktop or CLI first)").interact()?;
-            PathBuf::from(value.trim())
+            let value: String =
+                cliclack::input("Path to the 127Vaults browser connector executable")
+                    .validate(|value: &String| {
+                        pasted_host_path(value)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    })
+                    .interact()?;
+            pasted_host_path(&value)?
         }
         None => {
             return Err(
@@ -231,15 +270,22 @@ pub fn setup(
     }
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(directory.join("manifest.json"))?)?;
-    if let Some(required) = manifest["version"].as_str().and_then(parse_version)
-        && connector_version(&host).is_none_or(|actual| actual < required)
-    {
-        return Err(format!("The extension requires connector {}.{}.{} or newer. Update Desktop/CLI first; the older connector was not registered",required[0],required[1],required[2]).into());
+    let version = connector_version(&host);
+    if let Some(required) = manifest["version"].as_str().and_then(parse_version) {
+        let actual = version.ok_or(
+            "Could not verify the browser connector version. Use the executable inside Desktop or beside the 127vaults CLI; do not copy it on its own",
+        )?;
+        if actual < required {
+            return Err(format!(
+                "The extension requires connector {}.{}.{} or newer; found {}.{}.{}. Update Desktop or CLI first",
+                required[0], required[1], required[2], actual[0], actual[1], actual[2]
+            ).into());
+        }
     }
     cliclack::log::info(format!(
         "Browser connector: {} (version {})",
         host.display(),
-        connector_version(&host).map_or_else(
+        version.map_or_else(
             || "unknown".into(),
             |v| format!("{}.{}.{}", v[0], v[1], v[2])
         )
@@ -273,6 +319,34 @@ pub fn setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finds_mac_connector_only_inside_the_installed_app() {
+        let fixture = std::env::temp_dir().join(format!("vaults-desktop-{}", uuid::Uuid::new_v4()));
+        let system = fixture.join("Applications");
+        let home = fixture.join("user/Applications");
+        let host = home.join("127Vaults Desktop.app/Contents/MacOS/127vaults-extension-host");
+        fs::create_dir_all(host.parent().unwrap()).unwrap();
+        fs::create_dir_all(&system).unwrap();
+        fs::write(
+            system.join("127vaults-extension-host"),
+            b"not inside an app",
+        )
+        .unwrap();
+        fs::write(&host, b"fixture").unwrap();
+        assert_eq!(mac_desktop_hosts([system, home]), vec![host.clone()]);
+        assert_eq!(
+            pasted_host_path(&format!("\"{}\"", host.display())).unwrap(),
+            host
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            pasted_host_path(&host.to_string_lossy().replace(' ', "\\ ")).unwrap(),
+            host
+        );
+        assert!(pasted_host_path(host.parent().unwrap().to_str().unwrap()).is_err());
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
     #[test]
     fn newer_desktop_connector_wins_over_first_old_cli_candidate() {
         let cli = PathBuf::from("old-cli");
