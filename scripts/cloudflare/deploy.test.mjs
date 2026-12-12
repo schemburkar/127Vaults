@@ -258,7 +258,7 @@ test('full deployment orchestration orders provisioning, migrations, verified up
       headers: { 'Cache-Control': 'no-store' } });
   };
   const token=(await readFile(join(config.secretsDirectory,'operator-token'),'utf8')).trim();
-  const fetchImpl=await adminVerificationFixture(t,config.origin,token,serve);
+  const fetchImpl=await adminVerificationFixture(t,config,token,serve);
   await execute('all', config, { run, upload, fetchImpl, createClient: () => ({ destroy() { steps.push('close-client'); } }) });
   assert.deepEqual(steps.slice(0, 5), ['provision', 'migrate', 'upload-verified', 'close-client', 'deploy']);
   assert.ok(steps.indexOf('verify') > steps.indexOf('deploy'));

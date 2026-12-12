@@ -296,7 +296,7 @@ test('live verification hashes all download ranges and refuses public access or 
     const body = Buffer.from(bytes.subarray(Number(start), Number(end) + 1)); if (corrupt) body[0] ^= 1;
     return new Response(body, { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${bytes.length}` } });
   };
-  const fetchImpl=await adminVerificationFixture(t,config.origin,privateToken,serve);
+  const fetchImpl=await adminVerificationFixture(t,config,privateToken,serve);
   const verify = () => verifyLiveDelivery(config, catalogue, privateToken, { fetchImpl, partSize: 5 });
   assert.equal((await verify()).status, 'passed'); corrupt = true; await assert.rejects(verify(), /checksum/);
   corrupt = false; publicAccess = true; await assert.rejects(verify(), /unauthenticated/);
