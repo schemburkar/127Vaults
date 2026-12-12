@@ -9,7 +9,7 @@ export const sharedAssets = ['site.css', 'theme.mjs', 'package-list.mjs', 'brand
 export const publicAssets = ['index.html', 'product.html', 'security.html', 'security-technical.html', 'deployment.html',
   'pricing.html', 'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', 'setup-guide.html',
   'terms.html', 'privacy.html', 'refunds.html', 'support.html',
-  'tour.mjs', 'access.mjs', 'downloads.mjs', 'cloud-pricing.mjs', 'setup-guide.mjs', 'releases.json', ...sharedAssets];
+  'tour.mjs', 'faq.mjs', 'access.mjs', 'support-safety.mjs', 'downloads.mjs', 'cloud-pricing.mjs', 'setup-guide.mjs', 'releases.json', ...sharedAssets];
 export const pqcAssets = ['site-pqc-client.mjs','vaults_browser_fixture.js','vaults_browser_fixture_bg.wasm'];
 export const adminAssets = [...pqcAssets,'access-admin.html', 'access-admin.mjs', 'access-desk.mjs', 'request-data.mjs', 'invitation-status.mjs', 'billing-actions.mjs', 'workspace-ui.mjs', 'request-drawer.mjs', 'billing-admin.mjs', 'admin-shell.mjs', 'admin.css', 'subscriptions.html', 'coupons.html', 'licenses.html', 'licenses.mjs', 'releases.html', 'releases.mjs', 'customer-mail.html', 'customer-mail.mjs', 'cloud-tenants.html', 'cloud-tenants.mjs', 'trial.css', ...sharedAssets];
 export const customerAssets = [...pqcAssets,'join.html', 'join.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'trial.html', 'trial.mjs', 'billing.html', 'billing.mjs', 'trial.css', 'setup-guide.html', 'setup-guide.mjs', ...sharedAssets];

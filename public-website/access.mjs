@@ -1,3 +1,4 @@
+import { supportWarning } from './support-safety.mjs';
 const form = document.querySelector('#waitlist-form');
 const status = document.querySelector('#access-status');
 const button = form.querySelector('button[type="submit"]');
@@ -5,6 +6,19 @@ const details = document.querySelector('#request-details');
 const commercialFields = document.querySelector('#commercial-fields');
 const comingSoon = document.querySelector('#cloud-coming-soon');
 const support = form.hasAttribute('data-support');
+const supportMessage = support ? form.querySelector('[name="message"]') : null;
+const warning = document.getElementById('support-warning');
+function reviewMessage() {
+  if (!supportMessage) return true;
+  const message = supportWarning(supportMessage.value);
+  warning.textContent = message;
+  warning.hidden = !message;
+  supportMessage.setAttribute('aria-invalid', String(Boolean(message)));
+  supportMessage.setCustomValidity(message);
+  return !message;
+}
+supportMessage?.addEventListener('input', reviewMessage);
+form.addEventListener('reset', () => queueMicrotask(reviewMessage));
 let waitlistOpen = false;
 let submitting = false;
 let turnstileScript;
@@ -65,7 +79,12 @@ try {
 updatePlan();
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (button.disabled || details.disabled || !form.reportValidity()) return;
+  if (button.disabled || details.disabled) return;
+  if (!reviewMessage()) {
+    supportMessage.focus();
+    return;
+  }
+  if (!form.reportValidity()) return;
   submitting = true; button.disabled = true; status.textContent = 'Sending your request…';
   const data = new FormData(form), selectedPlan = String(data.get('plan') ?? '');
   const contact = { email: String(data.get('email') ?? '').trim(),

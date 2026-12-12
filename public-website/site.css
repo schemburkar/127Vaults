@@ -369,3 +369,37 @@ button.plan-cta:disabled { cursor: default; filter: none; }
 .setup-path .manual-setup > p { margin-block: .75rem; }
 .setup-path .setup-wizard { grid-template-columns: minmax(150px, 205px) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2rem); }
 @media (max-width: 760px) { .setup-path .setup-wizard { grid-template-columns: minmax(0, 1fr); } }
+
+.faq-tools:not([hidden]) { display:flex; flex-wrap:wrap; align-items:end; gap:16px; margin-bottom:24px; }
+.faq-tools label { display:grid; gap:6px; font-size:14px; flex:1 1 200px; }
+.faq-tools input, .faq-tools select { min-width:0; width:100%; padding:12px; font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+.faq-tools [role=status] { flex-basis:100%; font-size:14px; color:var(--muted); }
+.faq-list article[id] { scroll-margin-top:100px; }
+.faq-list article:target { outline:2px solid currentColor; }
+.faq-list .answer-link { display:inline-block; margin-top:18px; font-size:13px; text-decoration:underline; }
+
+.faq-recovery { margin-bottom:24px; }
+.faq-recovery details { padding:18px 22px; background:var(--surface); border:1px solid var(--border); border-radius:15px; }
+.faq-recovery summary { cursor:pointer; font-weight:600; }
+.faq-recovery label { display:block; font-size:14px; margin:16px 0 6px; }
+.faq-recovery select { width:min(100%, 32rem); padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:inherit; }
+#recovery-path ol { font-size:15px; line-height:1.6; padding-left:1.4em; max-width:72ch; }
+#recovery-path li { margin-bottom:8px; }
+#recovery-path a { display:block; width:fit-content; margin-top:10px; text-decoration:underline; font-size:14px; }
+
+.faq-checklists { margin-bottom:24px; }
+.faq-checklists details { scroll-margin-top:100px; padding:18px 22px; background:var(--surface); border:1px solid var(--border); border-radius:15px; }
+.faq-checklists summary { cursor:pointer; font-weight:600; }
+.faq-checklists fieldset { margin:16px 0; padding:0; display:flex; flex-wrap:wrap; gap:10px 20px; border:0; min-width:0; }
+.faq-checklists legend { margin-bottom:8px; font-size:14px; font-weight:600; }
+.faq-checklists label { display:flex; align-items:baseline; gap:10px; cursor:pointer; font-size:15px; line-height:1.5; }
+.faq-checklists input { flex:none; }
+.faq-checklists p { font-size:14px; color:var(--muted); line-height:1.6; }
+#preparation-steps label { padding:10px 0; border-top:1px solid var(--border); max-width:78ch; }
+.checklist-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.checklist-reset { color:inherit; border:0; background:none; text-decoration:underline; cursor:pointer; }
+.checklist-reset:disabled { opacity:.55; cursor:default; text-decoration:none; }
+
+#support-privacy, #support-warning { font-size:13px; line-height:1.55; margin:0; }
+#support-privacy { color:var(--muted); }
+#support-warning { padding:12px; border:1px solid currentColor; border-radius:8px; font-weight:600; }

@@ -18,7 +18,7 @@ export const workerDirectory = join(repository, 'apps/public-intake/cloudflare')
 export const assetFiles = ['site-pqc-client.mjs','vaults_browser_fixture.js','vaults_browser_fixture_bg.wasm','index.html', 'product.html', 'security.html', 'security-technical.html', 'deployment.html', 'pricing.html',
   'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', 'setup-guide.html', 'trial.html', 'access-admin.html',
   'terms.html', 'privacy.html', 'refunds.html', 'support.html',
-  'site.css', 'trial.css', 'theme.mjs', 'package-list.mjs', 'tour.mjs', 'access.mjs', 'downloads.mjs', 'cloud-pricing.mjs',
+  'site.css', 'trial.css', 'theme.mjs', 'package-list.mjs', 'tour.mjs', 'faq.mjs', 'access.mjs', 'support-safety.mjs', 'downloads.mjs', 'cloud-pricing.mjs',
   'trial.mjs', 'access-admin.mjs', 'access-desk.mjs', 'request-data.mjs', 'invitation-status.mjs', 'billing-actions.mjs', 'workspace-ui.mjs', 'request-drawer.mjs', 'billing.html', 'billing.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'billing-admin.mjs', 'admin-shell.mjs', 'admin.css', 'subscriptions.html', 'coupons.html', 'licenses.html', 'licenses.mjs', 'releases.html', 'releases.mjs', 'customer-mail.html', 'customer-mail.mjs', 'setup-guide.mjs', 'releases.json', 'brand-mark.svg', 'favicon.svg', 'wordmark.svg'];
 function contains(directory, path) {
   const rel = relative(directory, path);
