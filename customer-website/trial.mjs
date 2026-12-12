@@ -177,7 +177,11 @@ async function download(action, filename) {
   const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function open() {
-  if (!requestId) { status('Sign in to the customer portal or open the complete private invitation.'); return; }
+  if (!requestId) {
+    status('Sign in to the customer portal or open the complete private invitation.');
+    $('setup-alternatives').hidden = false;
+    return;
+  }
   if (match) {
     const { establishInvitationSession } = await import('./portal-client.mjs');
     await establishInvitationSession(requestId, token).then(() => history.replaceState(null, '', `${location.pathname}?request=${requestId}`)).catch(() => {});
@@ -261,7 +265,10 @@ $('trial-activate').addEventListener('submit', async event => {
 $('download-license').addEventListener('click', () => download('/license', 'trial-license.json').catch(error => status(error.message)));
 $('download-subscription').addEventListener('click', () => download('/subscription', 'subscription.json').catch(error => status(error.message)));
 $('download-keys').addEventListener('click', () => download('/public-keys', 'trial-issuer-keys.json').catch(error => status(error.message)));
-open().catch(error => status(error.message));
+open().catch(error => {
+  status(error.message);
+  $('setup-alternatives').hidden = false;
+});
 
 $('replacement-request').addEventListener('submit', async event => {
   event.preventDefault(); if (!$('replacement-request').reportValidity()) return;

@@ -29,3 +29,15 @@ export function manageSetupStep(row, now = Date.now()) {
   };
   return { label: 'Start server setup', detail: 'Download the installer for your server and generate a private setup link.' };
 }
+
+
+export function manageRecoveryStep(row, now = Date.now()) {
+  if (row.setupAvailable !== false || !row.installationId && !row.replacementReady) return null;
+  const expires = row.expiresAt ? Date.parse(row.expiresAt) : NaN;
+  return {
+    label: 'Open the recovery guide',
+    detail: Number.isFinite(expires) && expires <= now
+      ? 'The license term ended. Check local Server Admin for current access and use the recovery instructions for this installation.'
+      : 'Downloads are unavailable for this access record. Check local Server Admin and the recovery steps for your existing installation.',
+  };
+}

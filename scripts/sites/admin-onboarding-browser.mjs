@@ -72,12 +72,23 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open approved@example.invalid');
 
+    const filter = page.getByLabel('Follow-up', { exact: true });
+    assert.equal(await filter.locator('option[value="attention"]').textContent(), 'Needs attention (3)');
+    await filter.selectOption('attention');
+    assert.deepEqual(await names(), ['Legacy', 'Replaced', 'New']);
+    await filter.selectOption('unactivated');
+    assert.deepEqual(await names(), ['Approved']);
+
     await page.goto(admin.origin + '/subscriptions');
     await rowNamed('Legacy').getByText('Preview license eligible').waitFor();
     await checkWidth('Subscriptions');
     assert.match(await rowNamed('Approved').textContent(), /active.*No license issued.*No server activated/i);
     assert.match(await rowNamed('Replaced').textContent(), /Previous license retired.*Replacement pending/);
     assert.match(await rowNamed('Activated').textContent(), /Current license.*Activation recorded/);
+    await filter.selectOption('unactivated');
+    assert.deepEqual(await names(), ['Approved']);
+    await filter.selectOption('rollover');
+    assert.deepEqual(await names(), ['Legacy']);
     await rowNamed('Legacy').getByRole('button', { name: 'Open legacy@example.invalid' }).click();
     await page.getByRole('heading', { name: 'Billing and server status' }).waitFor();
     const review = page.getByRole('link', { name: 'Review access request' });
@@ -85,6 +96,33 @@ try {
     await review.click();
     await page.getByRole('button', { name: 'Move preview license to 0.1.28', exact: true }).waitFor();
     assert.match(await page.locator('.request-journey').textContent(), /issuer verified preview eligibility/);
+
+    const moreLicenses = Array.from({ length: 15 }, (_, index) => {
+      const serial = String(index).padStart(2, '0');
+      return { ...rows[2], id: 'f'.repeat(62) + serial, contactName: 'Unverified ' + serial,
+        email: 'legacy-' + serial + '@example.invalid', previewRolloverAvailable: false };
+    });
+    const detailsUnavailable = { ...rows[1], id: 'd'.repeat(64), contactName: 'Details unavailable record',
+      activationEvidence: 'recorded', issuerLicenseStatus: null };
+    await page.route(admin.origin + '/api/access-admin/requests', route => route.fulfill({
+      json: { requests: [...rows, detailsUnavailable, ...moreLicenses] },
+    }));
+    await page.goto(admin.origin + '/licenses');
+    await rowNamed('Replaced').waitFor();
+    assert.equal(await filter.locator('option[value="unverified-binding"]').textContent(), 'Unverified binding (15)');
+    await filter.selectOption('unverified-binding');
+    assert.equal((await names()).length, 12);
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    assert.deepEqual(await names(), ['Unverified 12', 'Unverified 13', 'Unverified 14']);
+    const search = page.getByRole('searchbox', { name: 'Search licenses by customer or installation ID' });
+    await search.fill('legacy-00');
+    assert.deepEqual(await names(), ['Unverified 00']);
+    await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await filter.selectOption('unavailable');
+    assert.deepEqual(await names(), ['Details unavailable record']);
+    await filter.selectOption('replacement');
+    assert.deepEqual(await names(), ['Replaced']);
+    await checkWidth('Licenses');
 
     await page.goto(manage.origin + '/setup-guide');
     await page.getByRole('heading', { name: 'Set up with the installer' }).waitFor();
@@ -146,10 +184,37 @@ try {
     await page.goto(manage.origin + '/trial?request=' + 'b'.repeat(64));
     await page.locator('#trial-next').getByText(/Download the installer for your server/).waitFor();
     assert.equal(await page.locator('#trial-recovery').isVisible(), false);
+    if (width === 390) {
+      const expiredTrial = {
+        id: 'c'.repeat(64), plan: 'personal', kind: 'personal-trial', state: 'approved', installationId,
+        setupAvailable: false, expiresAt: older, createdAt: older,
+      };
+      await page.route(manage.origin + '/api/customer/me', route => route.fulfill({ json: {
+        scope: 'email', requests: [expiredTrial], email: 'fixture@example.invalid', cloudTenants: [],
+      } }));
+      await page.goto(manage.origin + '/portal');
+      await page.getByRole('link', { name: 'Open the recovery guide' }).waitFor();
+      await page.getByRole('button', { name: 'Subscriptions & access', exact: true }).click();
+      await page.getByRole('link', { name: 'View access details', exact: true }).click();
+      const recoveryDialog = page.locator('#billing-panel');
+      assert.equal(await recoveryDialog.getByRole('link', { name: 'Open downloads & setup' }).count(), 0);
+      await recoveryDialog.getByRole('link', { name: 'Open the recovery guide' }).click();
+      assert.equal(new URL(page.url()).hash, '#recovery');
+      await page.getByRole('heading', { name: 'Recover or replace an existing server' }).waitFor();
+      await page.goto(manage.origin + '/trial');
+      await page.getByRole('link', { name: 'Return to Manage' }).waitFor();
+      const blocked = await context.newPage();
+      await blocked.route(manage.origin + '/api/trials/' + expiredTrial.id, route => route.fulfill({
+        status: 403, json: { error: 'license_expired' },
+      }));
+      await blocked.goto(manage.origin + '/trial?request=' + expiredTrial.id);
+      await blocked.getByRole('link', { name: 'Open the recovery guide' }).waitFor();
+      assert.equal(await blocked.locator('#trial-content').isVisible(), false);
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('Access Requests, Subscriptions, Setup Guide anchors, and Manage replacement passed at 1440, 390 and 320 pixels.');
+  console.log('Access Requests, Licenses, Subscriptions, Manage recovery, and replacement passed at 1440, 390 and 320 pixels.');
 } finally {
   await browser?.close();
   await manage?.close();

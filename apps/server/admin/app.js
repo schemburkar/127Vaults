@@ -132,16 +132,20 @@ function setupChecklist(overview) {
     : seats === null ? 'Refresh Overview to check seat availability before inviting users.'
     : seats <= 0 ? 'Review pending invitations and your licensed user limit.'
     : 'Enrollment email is configured and a user seat is available.';
+  const invitePanel = !activeLicense ? 'local-license-heading' : 'enrollment-email-heading';
   const inviteSection = owners === 0 ? 'users' : !activeLicense || mail !== true ? 'settings' : 'invitations';
+  const ownerNeedsLicense = owners === 0 && overview.users?.users === 0 && !activeLicense;
   return `<section class="panel"><h2>Setup progress</h2><ul class="list setup-status">
-    <li><strong>Vault owner.</strong> ${ownerStatus} <button type="button" class="text-button" data-section="users">View users</button></li>
+    <li><strong>Vault owner.</strong> ${ownerStatus} ${ownerNeedsLicense
+      ? '<button type="button" class="text-button" data-section="settings" data-section-target="local-license-heading">Review local license</button>'
+      : '<button type="button" class="text-button" data-section="users">View users</button>'}</li>
     <li><strong>Other devices.</strong> ${overview.activeDevices > 0 ? 'Active device registrations are recorded locally.'
       : overview.activeDevices === 0 ? 'No active devices are registered.' : 'Device enrollment status is unavailable.'}
       On the new device, verify the server connection and request approval from a trusted vault session.
       <button type="button" class="text-button" data-section="connect">Get connection instructions</button></li>
     <li><strong>Invite people.</strong> ${inviteStatus}
-      <button type="button" class="text-button" data-section="${inviteSection}">${inviteSection === 'users' ? 'View users'
-        : inviteSection === 'settings' ? 'Open settings' : 'Open invitations'}</button></li>
+      <button type="button" class="text-button" data-section="${inviteSection}" ${inviteSection === 'settings' ? `data-section-target="${invitePanel}"` : ''}>${inviteSection === 'users' ? 'View users'
+        : inviteSection === 'settings' ? !activeLicense ? 'Review local license' : 'Review enrollment email' : 'Open invitations'}</button></li>
     <li><strong>Backup evidence.</strong> ${overview.backup?.lastBackupAt ? 'A local backup receipt is recorded.' : 'No recent backup receipt is available.'}
       <button type="button" class="text-button" data-section="backups">Review backup and recovery</button></li>
   </ul></section>`;
@@ -168,7 +172,7 @@ function licenseSummary(license, installationState) {
   const identity = installationState === 'registered' ? 'Installation identity found in the local database.'
     : installationState === 'missing' ? 'Installation identity is missing. Check the existing host configuration and database before reinitializing.'
       : 'Local installation identity could not be read.';
-  return `<section class="panel"><h2>Local license and seats</h2><p>${identity}</p>${details}
+  return `<section class="panel"><h2 id="local-license-heading" tabindex="-1">Local license and seats</h2><p>${identity}</p>${details}
     <a href="https://manage.127vaults.com/" rel="noreferrer">Manage subscription</a></section>`;
 }
 function roles() {
@@ -195,7 +199,7 @@ function settings() {
   return `<section class="panel"><h2>Server configuration</h2><dl class="details-list">
     <div><dt>Operator accounts</dt><dd>${escapeHtml(configuration.operatorCount)}</dd></div>
     <div><dt>HTTPS certificate expires</dt><dd>${escapeHtml(date(configuration.tlsExpiresAt))}</dd></div><div><dt>Renew HTTPS</dt><dd>Run <code>node install.mjs maintain</code> on the server and choose Renew HTTPS certificate. Review the expiry and brief downtime before confirming. This preserves the CA; do not generate a new CA.</dd></div>
-    <div><dt>Enrollment email (SMTP)</dt><dd>${configured(configuration.smtpConfigured)}</dd></div>
+    <div><dt id="enrollment-email-heading" tabindex="-1">Enrollment email (SMTP)</dt><dd>${configured(configuration.smtpConfigured)}</dd></div>
     <div><dt>Subscription refresh</dt><dd>${configured(configuration.subscriptionRefreshConfigured)}</dd></div>
     </dl><p>Enrollment uses email verification. To set up enrollment email, run the installer on the server computer, select Server and choose enrollment email. Have your provider’s SMTP hostname, username, password and verified sender address ready.</p>
     <p class="muted">Edit deployment settings and operator credentials from the server host. Apply changes using the installation runbook.</p></section>
@@ -247,7 +251,7 @@ function render({ focus = '' } = {}) {
   const data = currentResource();
   const directory = ['users', 'devices', 'invitations'].includes(state.section);
   root.innerHTML = `<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><aside class="sidebar"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><nav class="nav" aria-label="Admin sections">${Object.entries(titles).map(([key, text]) => `<button type="button" data-section="${key}" class="${state.section === key ? 'active' : ''}" ${state.section === key ? 'aria-current="page"' : ''}>${text}</button>`).join('')}</nav><div class="sidebar-foot"><span class="server-origin">${escapeHtml(location.host)}</span><br>Local operator console<br>Experimental server</div></aside><main class="main" id="main-content" tabindex="-1"><header class="top"><div><p class="eyebrow">Control plane</p><h1 id="page-title" tabindex="-1">${titles[state.section]}</h1></div><div class="top-actions"><div><span class="operator">${escapeHtml(state.session.username)} · ${escapeHtml(state.session.role)}</span><span id="session-status" class="sub" role="status">${escapeHtml(sessionStatus())}</span></div><button class="button" id="signout" ${state.signingOut ? 'disabled' : ''}>${state.signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}${data ? `<div class="refresh-bar"><p class="muted" role="status">${data.loading ? 'Refreshing server data…' : data.checkedAt ? 'Last loaded ' + escapeHtml(date(data.checkedAt)) : 'Ready to check server data'}</p><button class="button" id="refresh-data" type="button" ${data.loading ? 'disabled' : ''}>${data.loading ? 'Refreshing…' : 'Refresh'}</button></div>` : ''}${!directory && data?.error ? `<div class="notice error" role="alert"><p>${escapeHtml(data.error)}</p>${data.data ? '<p>Showing the last loaded data. Current server health is unconfirmed.</p>' : ''}<button class="button" id="retry-data" type="button">Try again</button></div>` : ''}${view()}</main></div>`;
-  document.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.section)));
+  document.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.section, button.dataset.sectionTarget)));
   document.querySelectorAll('[data-inspect]').forEach(button => button.addEventListener('click', () => {
     const filters = {};
     for (const key of ['status', 'credential', 'protection', 'signIn']) if (button.dataset[key]) filters[key] = button.dataset[key];
@@ -342,11 +346,12 @@ function render({ focus = '' } = {}) {
   const element = target ? document.getElementById(target) : navFocus ? document.querySelector(`.nav [data-section="${navFocus}"]`) : null;
   if (element && !element.disabled) element.focus({ preventScroll: !focus });
 }
-function navigate(section) {
+function navigate(section, target = 'page-title') {
   if (!Object.hasOwn(titles, section) || !state.session) return;
   state.section = section;
   if (location.hash !== `#${section}`) history.replaceState(null, '', `#${section}`);
-  render({ focus: 'page-title' });
+  render({ focus: target });
+  if (!document.getElementById(target)) document.getElementById('page-title')?.focus();
   void loadSection();
 }
 window.addEventListener('hashchange', () => navigate(sectionFromHash()));

@@ -133,6 +133,11 @@ try {
   licenseMode = 'unavailable';
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await page.getByText('License status unavailable.', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Review local license', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'local-license-heading');
+  assert.equal(new URL(page.url()).hash, '#settings');
+  await section('Overview');
+
   await waitText('.card', '137');
   licenseMode = 'active';
   await page.getByRole('button', { name: 'Review rotation', exact: true }).click();

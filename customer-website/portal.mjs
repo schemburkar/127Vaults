@@ -1,4 +1,4 @@
-import {formatManageDate,availableManageViews,accountSummary,selectManageView,manageSetupStep} from './manage-state.mjs';
+import {formatManageDate,availableManageViews,accountSummary,selectManageView,manageSetupStep,manageRecoveryStep} from './manage-state.mjs';
 import { portalApi, establishInvitationSession, parseInvitation } from './portal-client.mjs';
 import { mountBilling } from './billing.mjs';
 import { setupPasskeys, renderPasskeys } from './passkeys.mjs';
@@ -47,8 +47,10 @@ function renderWorkspace(value){
   const current = value.requests.find(row => manageSetupStep(row)) ?? value.requests.find(row => row.billingStatus) ?? value.requests[0];
   if (current) {
     const setup = manageSetupStep(current);
+    const recovery = manageRecoveryStep(current);
     next.append(element('h2', planName(current.plan)), element('p', orderStatus(current)));
     if (setup) next.append(element('p', setup.detail), link(setup.label, '/trial?request=' + encodeURIComponent(current.id), true));
+    else if (recovery) appendRecoveryStep(next, recovery);
     else if (current.billingStatus) next.append(orderLink(current, 'Review subscription'));
     else next.append(viewButton('View access status', 'subscriptions'));
   }
@@ -115,6 +117,9 @@ function renderPlans(value) {
 }
 const billingPanel = $('billing-panel').cloneNode(true);
 $('portal-account').prepend(document.querySelector('.portal-session'));document.querySelector('.portal-session').after($('portal-return'));
+function appendRecoveryStep(container, recovery) {
+  container.append(element('p', recovery.detail), link(recovery.label, '/setup-guide#recovery'));
+}
 function orderLink(row, label) {
   const order = link(label, `${row.billingStatus?'/billing':'/portal?view=subscriptions&record=1'}${row.billingStatus?'?':'&'}request=${encodeURIComponent(row.id)}`);
   order.addEventListener('click', event => {
@@ -131,6 +136,8 @@ function orderLink(row, label) {
       if(row.installationId)panel.querySelector('#billing-download').append(link('Replace server', `/trial?request=${encodeURIComponent(row.id)}&action=replace`));
       if(row.replacementReady)panel.querySelector('#billing-download').append(element('p',`Previous server ${row.retiredInstallationId} is retired. Open downloads and setup to install a fresh server with your existing licence.`));
     }
+    const recovery = manageRecoveryStep(row);
+    if (recovery) appendRecoveryStep(panel.querySelector('#billing-download'), recovery);
     if(row.state==='approved' && row.setupAvailable !== false){
       if(accountValue?.scope==='email')addPrivateLinkAction('Create client download link','client-link','Open client joining page');
     }

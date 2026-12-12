@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {availableManageViews, accountSummary, selectManageView, manageSetupStep} from '../../customer-website/manage-state.mjs';
+import {availableManageViews, accountSummary, selectManageView, manageSetupStep, manageRecoveryStep} from '../../customer-website/manage-state.mjs';
 
 test('invitation and installer sessions expose only their permitted account views', () => {
   for (const scope of ['invitation', 'installer']) {
@@ -37,4 +37,13 @@ test('overview points to the available setup path without claiming operation', (
   assert.equal(manageSetupStep({ ...approved, replacementReady: true }).label, 'Set up the replacement');
   assert.match(manageSetupStep({ ...approved, installationId: 'fixture' }).detail, /check its operating status/);
   assert.equal(manageSetupStep({ ...approved, expiresAt: '2026-01-01' }, Date.parse('2026-01-02')).label, 'Review recovery options');
+});
+
+
+test('blocked downloads offer recovery only with installation evidence', () => {
+  const row = { state: 'approved', setupAvailable: false, expiresAt: '2026-01-01' };
+  assert.equal(manageRecoveryStep(row), null);
+  assert.equal(manageRecoveryStep({ ...row, installationId: 'fixture', setupAvailable: true }), null);
+  assert.match(manageRecoveryStep({ ...row, installationId: 'fixture' }, Date.parse('2026-01-02')).detail, /license term ended/);
+  assert.equal(manageRecoveryStep({ ...row, replacementReady: true }).label, 'Open the recovery guide');
 });
