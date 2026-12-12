@@ -10,3 +10,22 @@ export function accountSummary(value){
 export function selectManageView(requested,value){return availableManageViews(value).includes(requested)?requested:'overview';}
 
 export function formatManageDate(value){const date=new Date(value);return value&&Number.isFinite(date.getTime())?new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric'}).format(date):'—';}
+
+
+export function manageSetupStep(row, now = Date.now()) {
+  if (row.state !== 'approved' || row.setupAvailable === false) return null;
+  const expiry = row.expiresAt ? Date.parse(row.expiresAt) : null;
+  if (expiry !== null && Number.isFinite(expiry) && expiry <= now) return {
+    label: 'Review recovery options', detail: 'The license term has ended. Check recovery options for the existing server.',
+  };
+  if (row.replacementReady) return {
+    label: 'Set up the replacement', detail: 'The previous binding is retired. Set up a fresh server using the existing license terms.',
+  };
+  if (row.installationId) return {
+    label: 'Downloads and setup', detail: 'The license is bound to an installation. Use local Server Admin to check its operating status.',
+  };
+  if (row.conversion) return {
+    label: 'Complete license conversion', detail: 'Activate the license for the installation you selected at checkout.',
+  };
+  return { label: 'Start server setup', detail: 'Download the installer for your server and generate a private setup link.' };
+}

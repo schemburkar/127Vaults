@@ -14,11 +14,12 @@ const replacementIntent = !match && Boolean(requestId) && params.get('action') =
 history.replaceState(null, '', !match && requestId
   ? `${location.pathname}?request=${requestId}${replacementIntent ? '&action=replace' : ''}` : location.pathname);
 const base = requestId ? `/api/trials/${requestId}` : '';
-import { renderPackages, renderInstallerCard } from './package-list.mjs';
+import { describe, renderPackages, renderInstallerCard } from './package-list.mjs';
 
 const token = match?.[2]; // Memory only; reopen the email link after closing/reloading.
 const status = value => { $('trial-status').textContent = value; };
 let currentInstallationId = null;
+let loadedRecord;
 async function api(action = '', value) {
   const response = await fetch(`${base}${action}`, { method: value === undefined ? 'GET' : 'POST',
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -36,19 +37,28 @@ async function api(action = '', value) {
 function showInstaller(record) {
   // Activation/replacement responses contain license state, without a catalogue.
   if (!Array.isArray(record.artifacts)) return;
-  const available = !record.conversionInstallationId && record.artifacts.some(asset => asset.product === 'installer' && !asset.supporting);
+  const installers = record.artifacts.filter(asset => asset.product === 'installer' && !asset.supporting);
+  const available = !record.conversionInstallationId && installers.length > 0;
   $('trial-installer').hidden = !available;
   $('trial-manual').open = !available;
   if (!available) return;
-  $('trial-installer-command').textContent = '# Windows (PowerShell)\n.\\127vaults-install.exe\n\n# Linux\n./127vaults-install';
+  const commands = {
+    Windows: '# Windows (PowerShell)\n.\\127vaults-install.exe',
+    Linux: '# Linux\n./127vaults-install',
+    macOS: '# macOS (Terminal)\n./127vaults-install',
+  };
+  const platforms = new Set(installers.map(asset => describe(asset).os));
+  $('trial-installer-command').textContent = Object.entries(commands)
+    .filter(([platform]) => platforms.has(platform)).map(([, command]) => command).join('\n\n')
+    || 'Follow the installer instructions for your package.';
   void loadInstallerLink();
   $('trial-installer-command-help').textContent = 'Copy your setup link below, run the installer from the extracted folder, and paste the link when prompted. The link gives the installer access to your authorized downloads and license setup.';
 }
-let setupLinkTimer;
+let setupLinkTimer, setupLinkRequest = 0;
 function showSetupLink(result) {
   const expired = result.expired || (result.expiresAt && Date.parse(result.expiresAt) <= Date.now());
-  $('installer-setup-value').value = result.link ?? '';
-  $('installer-setup-fallback').hidden = !result.link;
+  $('installer-setup-value').value = expired ? '' : result.link ?? '';
+  $('installer-setup-fallback').hidden = !result.link || Boolean(expired);
   $('copy-installer-invitation').hidden = !result.link || Boolean(expired);
   const button = $('generate-installer-link');
   button.hidden = Boolean(result.link && !expired);
@@ -60,13 +70,15 @@ function showSetupLink(result) {
 }
 async function loadInstallerLink(generate = false) {
   const button = $('generate-installer-link');
+  const request = ++setupLinkRequest;
   button.disabled = true;
   try {
-    showSetupLink(await portalApi('installer-link', generate ? { requestId } : { requestId, read: true }));
+    const link = await portalApi('installer-link', generate ? { requestId } : { requestId, read: true });
+    if (request === setupLinkRequest) showSetupLink(link);
   } catch (error) {
-    $('installer-invitation-status').textContent = error.message;
+    if (request === setupLinkRequest) $('installer-invitation-status').textContent = error.message;
   } finally {
-    button.disabled = false;
+    if (request === setupLinkRequest) button.disabled = false;
   }
 }
 $('generate-installer-link').addEventListener('click', () => loadInstallerLink(true));
@@ -82,7 +94,6 @@ $('copy-installer-invitation').addEventListener('click', async () => {
 
 function showLicense(record) {
   currentInstallationId = record.installationId ?? null;
-  showInstaller(record);
   if (record.billingAvailable) {
     document.querySelector('.trial-main > .kicker').textContent = 'YOUR SELF-HOSTED SERVER';
     document.querySelector('.trial-main > h1').textContent = 'Set up 127 Vaults';
@@ -103,7 +114,6 @@ function showLicense(record) {
   $('trial-prepare').hidden = Boolean(record.installationId || record.conversionInstallationId);
   $('trial-install').hidden = upgrading || Boolean(record.conversionInstallationId);
   $('trial-conversion').hidden = !record.conversionInstallationId;
-  $('download-subscription').hidden = !record.installationId;
   if (record.conversionInstallationId) {
     $('trial-conversion').insertBefore($('trial-activate'), $('trial-conversion').querySelector('pre'));
     $('installation-id').value = record.conversionInstallationId;
@@ -112,11 +122,27 @@ function showLicense(record) {
   $('trial-activate').hidden = Boolean(record.installationId);
   $('trial-license').hidden = !record.installationId;
   $('trial-recovery').hidden = !record.installationId && !record.replacementReady;
-  $('current-installation-id').textContent = record.installationId ?? 'No active server';
+  $('current-installation-id').textContent = record.installationId ?? 'No current binding';
   $('retired-installation-id').textContent = record.retiredInstallations?.length ? 'Retired servers: ' + record.retiredInstallations.map(item => item.installationId).join(' · ') : record.retiredInstallationId ? `Retired server: ${record.retiredInstallationId}` : '';
-  const expired = record.expiresAt && Date.now() >= Date.parse(record.expiresAt);
-  $('replacement-request').hidden = !record.installationId || expired;
+  const expiry = Date.parse(record.expiresAt);
+  const expired = Number.isFinite(expiry) && Date.now() >= expiry;
+  const expiryText = Number.isFinite(expiry) ? new Date(expiry).toLocaleString() : 'unavailable';
+  const installerAvailable = !$('trial-installer').hidden;
+  const installNext = installerAvailable
+    ? 'Download the installer for your server’s operating system. Generate a private setup link and paste it when the installer asks.'
+    : 'Open Manual setup to download and install the server, then activate the license using the installation ID.';
+  $('download-subscription').hidden = !record.installationId || expired || Boolean(record.replacementRequest);
+  $('replacement-request').hidden = !record.installationId || !Number.isFinite(expiry) || expired;
+  $('trial-next').textContent = expired ? 'Review access or renewal in Manage before starting a fresh installation.'
+    : record.replacementReady ? 'The previous binding is retired. ' + installNext
+    : record.replacementRequest ? 'A replacement request is pending. Contact your inviter to review the request or use the retirement confirmation below if you are ready to start fresh.'
+    : record.conversionInstallationId && !record.installationId ? 'Use the existing installation selected at checkout. Open Manual setup to activate its Personal license.'
+    : record.installationId ? 'This license is bound to an installation. If setup is incomplete, finish it on that server and check the installed license in local Server Admin. Use Desktop to create the first vault owner or to connect a trusted device.'
+    : installNext;
   if (record.personalTrial) {
+    document.querySelector('.trial-main > .kicker').textContent = '15-DAY PERSONAL TRIAL';
+    document.querySelector('.trial-main > h1').textContent = 'Set up your Personal trial';
+    document.querySelector('.trial-main > h1 + p').textContent = 'Set up one private server and connect your trusted devices.';
     $('trial-activate').querySelector('button').textContent = 'Activate my 15-day trial';
     $('bind-confirm').nextElementSibling.textContent = 'Activation binds the license to this installation and starts your 15-day trial.';
     $('trial-terms').textContent = 'Writes stop after 15 days. Reads and exports remain available for 30 more days. Subscribe in Manage to keep using this installation.';
@@ -127,15 +153,20 @@ function showLicense(record) {
     $('trial-terms').textContent = 'Your original expiry and limits are unchanged. The new server starts empty; retired server details are retained for licence history.';
   }
   $('download-license').disabled = Boolean(record.replacementRequest);
-  $('replacement-status').textContent = record.replacementReady ? 'Previous server retired. Generate a setup link above and run the installer normally on your new or cleared computer. The existing licence expiry and limits are preserved. No replacement argument or admin approval is needed.' : expired ? 'This licence has expired. Replacing a server does not renew it.' : record.replacementCount ? 'Your licence is active on the current server. Retired servers remain in the licence history.' : '';
-  $('download-replacement-revocation').hidden = !record.replacementRequest && !record.replacementCount && !record.replacementReady;
-  $('trial-dates').textContent = record.replacementReady ? `Ready for fresh installation. Licence expires ${new Date(record.expiresAt).toLocaleString()}; replacing the server does not extend it.` : record.expiresAt
-    ? `Bound to ${record.installationId}. Writes expire ${new Date(record.expiresAt).toLocaleString()}.`
-    : record.kind === 'development'
-      ? `Development access for up to ${record.maxUsers} vault users, licensed until ${new Date(record.entitlementExpiresAt).toLocaleString()}. Invitation available until ${new Date(record.linkExpiresAt).toLocaleString()}.`
-      : record.personalPurchase ? `Paid Personal license for up to ${record.maxUsers} vault users. Bind it to your server during setup.`
-      : record.personalTrial ? `Your 15-day Personal trial starts when you activate. Includes up to ${record.maxUsers} vault users.`
-      : `Up to ${record.maxUsers} vault users. ${record.billingAvailable ? '' : 'The 10 days start when you activate. '}Invitation available until ${new Date(record.linkExpiresAt).toLocaleString()}.`;
+  $('replacement-status').textContent = expired ? 'The license term has ended. Replacement keeps the original expiry.'
+    : record.replacementReady ? 'Previous binding retired. A fresh installation uses the original expiry and limits.'
+    : record.replacementRequest ? 'A replacement request is recorded.'
+    : record.replacementCount ? 'Retired bindings are listed in the installation history.' : '';
+  $('download-replacement-revocation').hidden = record.replacementRevocationAvailable === undefined
+    ? !record.replacementRequest && !record.replacementCount && !record.replacementReady
+    : !record.replacementRevocationAvailable;
+  $('trial-dates').textContent = record.replacementReady ? `License expiry for the replacement is ${expiryText}.`
+    : record.installationId ? `Bound to ${record.installationId}. License expiry is ${expiryText}.`
+    : record.personalTrial ? `Your 15-day Personal trial starts at activation and includes up to ${record.maxUsers} vault users.`
+    : record.kind === 'development' && Number.isFinite(Date.parse(record.entitlementExpiresAt))
+      ? `Development access for up to ${record.maxUsers} vault users expires ${new Date(record.entitlementExpiresAt).toLocaleString()}.`
+      : `Access includes up to ${record.maxUsers} vault users.` + (record.trialDays === 10 && !record.billingAvailable ? ' The 10-day trial starts at activation.' : '');
+
 }
 async function download(action, filename) {
   const response = await api(action); const url = URL.createObjectURL(await response.blob());
@@ -148,6 +179,7 @@ async function open() {
     await establishInvitationSession(requestId, token).then(() => history.replaceState(null, '', `${location.pathname}?request=${requestId}`)).catch(() => {});
   }
   const record = await (await api()).json();
+  loadedRecord = record;
   if (record.billingAvailable) {
     const link = document.createElement('a');link.textContent = 'Manage subscription, invoices and payment methods';
     link.href = token ? `/billing#${requestId}.${token}` : `/billing?request=${requestId}`; link.className = 'button primary';
@@ -155,8 +187,9 @@ async function open() {
     $('trial-terms').textContent = 'Your subscription license follows your confirmed paid period. Failed renewals stop writes, then allow 30 days for reads and exports. Your encrypted data is retained.';
   }
   $('trial-content').hidden = false;
-  status(record.billingAvailable ? 'Your private access is ready. Manage your subscription below.' : 'Your private trial is ready. No payment is required.');
+  status('Downloads and setup are available for this access record.');
   $('trial-release').textContent = `Release source: ${record.sourceRevision}`;
+  showInstaller(record);
   showLicense(record);
   const packages = [], supportingPackages = [], installerPackages = [];
   const supporting = document.createElement('details'); supporting.className = 'trial-disclosure trial-supporting';
@@ -212,7 +245,12 @@ async function open() {
 $('trial-activate').addEventListener('submit', async event => {
   event.preventDefault(); if (!$('trial-activate').reportValidity()) return;
   const button = $('trial-activate').querySelector('button'); button.disabled = true;
-  try { const record = await (await api('/activate', { installationId: $('installation-id').value.trim() })).json(); showLicense(record); status('License activated. Download and install it on your server.'); }
+  try {
+    const record = await (await api('/activate', { installationId: $('installation-id').value.trim() })).json();
+    loadedRecord = { ...loadedRecord, ...record }; showLicense(loadedRecord);
+    status('License binding recorded. Download and install the license on your server.');
+    $('license-download-heading').focus();
+  }
   catch (error) { status(error.message); }
   finally { button.disabled = false; }
 });
@@ -226,7 +264,19 @@ $('replacement-request').addEventListener('submit', async event => {
   const button = $('replacement-request').querySelector('button'); button.disabled = true;
   try {
     const record = await (await api('/retire-installation', { installationId: currentInstallationId, retired: $('replacement-retired').checked })).json();
-    showLicense(record); await loadInstallerLink(false); status('Previous server retired. Generate a setup link and install normally. Your licence expiry and limits are unchanged.');
+    loadedRecord = { ...loadedRecord, ...record };
+    setupLinkRequest++;
+    showSetupLink({});
+    $('replacement-retired').checked = false;
+    showLicense(loadedRecord);
+    status('Previous server binding retired. Its license expiry and limits carry over to the new installation.');
+    if ($('trial-installer').hidden) {
+      $('trial-manual').open = true;
+      $('trial-manual-heading').focus();
+    } else {
+      $('trial-recommended-heading').focus();
+      await loadInstallerLink(false);
+    }
   } catch (error) { status(error.message); } finally { button.disabled = false; }
 });
 $('download-replacement-revocation').addEventListener('click', () => download('/replacement-revocation', 'replaced-license-revocation.json').catch(error => status(error.message)));

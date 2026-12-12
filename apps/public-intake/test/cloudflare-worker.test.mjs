@@ -1417,7 +1417,10 @@ test('Admin rolls a verified preview license once; customer activates with the c
   assert.equal((await call({ ...base, retired: false })).status, 409);
   assert.equal((await store.get(id)).version, before.version);
   const response = await call(base);
-  assert.equal(response.status, 200, await response.clone().text()); assert.equal((await response.json()).replacementReady, true);
+  assert.equal(response.status, 200, await response.clone().text());
+  const stagedResponse = await response.json();
+  assert.equal(stagedResponse.replacementReady, true);
+  assert.equal(stagedResponse.replacementRevocationAvailable, false);
   const version = (await store.get(id)).version;
   assert.equal((await call(base)).status, 200);
   assert.equal((await store.get(id)).version, version, 'duplicate confirmation does not rotate grants');
@@ -1524,6 +1527,7 @@ test('Manage retirement invalidates installer-only authority and client grants',
   const retired = await listRow();
   assert.equal(retired.setupLinkIssuedAt, issued.setupLinkIssuedAt);
   assert.equal(retired.setupLinkSuperseded, true);
+  assert.equal(retired.replacementRevocationAvailable, true);
   assert.ok(Number.isFinite(Date.parse(retired.retiredInstallations[0].retiredAt)));
   assert.equal((await f.get('/api/customer/me', null, installerCookie)).status, 401);
   assert.equal((await f.get(a.base + '/installer', token)).status, 401);

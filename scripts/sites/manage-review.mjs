@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {assetDirectory,customerAssets} from './assets.mjs';
 export async function createManageReview(port=12970){
  const id='a'.repeat(64),trial='b'.repeat(64),now=Date.now(),day=86400000;
- const rows=[{id,plan:'personal',kind:'personal-purchase',state:'approved',billingStatus:'active',billingMode:'live_mode',maxUsers:5,installationId:'12345678-1234-4234-8234-123456789abc',paidThrough:new Date(now+240*day).toISOString(),createdAt:new Date(now-3*day).toISOString()},
+ const rows=[{id,plan:'personal',kind:'personal-purchase',state:'approved',billingStatus:'active',billingMode:'live_mode',maxUsers:5,installationId:'12345678-1234-4234-8234-123456789abc',paidThrough:new Date(now+240*day).toISOString(),expiresAt:new Date(now+240*day).toISOString(),createdAt:new Date(now-3*day).toISOString()},
  {id:trial,plan:'commercial',kind:'trial',state:'approved',maxUsers:10,linkExpiresAt:new Date(now+25*day).toISOString(),createdAt:new Date(now-day).toISOString()}];
  const artifacts=['windows','linux'].map((platform,i)=>({id:'review-installer-'+platform,product:'installer',platform,label:(i?'Linux':'Windows')+' / Setup installer',filename:'127vaults-installer-0.1.22-'+platform+'.zip',sizeBytes:9000000,sha256:'0'.repeat(64)}));
  const server=createServer(async(req,res)=>{

@@ -72,6 +72,7 @@ function summary(record, mailer) {
     replacementRequest: record?.replacementRequest ? { installationId: record.replacementRequest.installationId, requestedAt: record.replacementRequest.requestedAt, reason: record.replacementRequest.reason } : null,
     replacementCount: record?.replacementCount ?? 0,
     replacementReady: Boolean(record?.replacementActivation),
+    replacementRevocationAvailable: Boolean(record?.revocation || record?.previousRevocation),
     retiredInstallationId: record?.replacementActivation?.installationId ?? null,
     retiredInstallations: (record?.replacementHistory ?? []).map(item => ({ installationId: item.installationId, retiredAt: item.retiredAt ?? item.revokedAt, replacedAt: item.replacedAt ?? null })),
     billingStatus: record?.billing?.status ?? null, billingMode: record?.billing?.mode ?? null, billingPaidThrough: record?.billing?.paidThrough ?? null, billingLastCheckedAt: record?.billing?.lastCheckedAt ?? null,
