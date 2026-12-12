@@ -137,7 +137,7 @@ try {
     await page.goto(manage.origin + '/portal?review=email');
     await page.getByRole('button', { name: 'Subscriptions & access', exact: true }).click();
     await page.getByRole('link', { name: 'Manage subscription', exact: true }).click();
-    const replace = page.getByRole('link', { name: 'Replace server', exact: true });
+    const replace = page.getByRole('link', { name: 'Replace a lost server', exact: true });
     assert.match(await replace.getAttribute('href'), /&action=replace$/);
     const setupRoute = manage.origin + '/api/trials/' + 'a'.repeat(64);
     const installationId = '12345678-1234-4234-8234-123456789abc';

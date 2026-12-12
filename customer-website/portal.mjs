@@ -44,20 +44,46 @@ function renderWorkspace(value){
   const metrics=element('div','', 'manage-summary-grid');
   for(const [label,count,view]of [['Self-hosted access',summary.access,'subscriptions'],['Active subscriptions',summary.activeSubscriptions,'subscriptions'],['Cloud workspaces',summary.cloud,'cloud']]){if(view==='cloud'&&!availableManageViews(value).includes('cloud'))continue;const card=element('button','', 'manage-summary-card');card.type='button';card.append(element('span',label),element('strong',String(count??'—')));if(availableManageViews(value).includes(view))card.addEventListener('click',()=>setAccountView(view));else card.disabled=true;metrics.append(card);}overview.append(metrics);
   const next=element('section','', 'access-card manage-next-step');next.append(element('span','YOUR NEXT STEP','trial-section-label'));
-  const current = value.requests.find(row => manageSetupStep(row)) ?? value.requests.find(row => row.billingStatus) ?? value.requests[0];
+  const current = value.requests.find(row => !row.installationId && manageSetupStep(row) && !(Date.parse(row.expiresAt) <= Date.now()))
+    ?? value.requests.find(row => manageSetupStep(row)) ?? value.requests.find(row => row.billingStatus) ?? value.requests[0];
   if (current) {
     const setup = manageSetupStep(current);
     const recovery = manageRecoveryStep(current);
-    next.append(element('h2', planName(current.plan)), element('p', orderStatus(current)));
-    if (setup) next.append(element('p', setup.detail), link(setup.label, '/trial?request=' + encodeURIComponent(current.id), true));
-    else if (recovery) appendRecoveryStep(next, recovery);
-    else if (current.billingStatus) next.append(orderLink(current, 'Review subscription'));
-    else next.append(viewButton('View access status', 'subscriptions'));
+    next.replaceChildren(element('span', planName(current.plan) + ' · Ref ' + current.id.slice(0, 8), 'trial-section-label'));
+    const heading = element('h2', setup ? 'Resume setup' : orderStatus(current));
+    heading.tabIndex = -1;
+    next.append(heading);
+    if (setup) {
+      const path = '/trial?request=' + encodeURIComponent(current.id);
+      const expired = Date.parse(current.expiresAt) <= Date.now();
+      next.append(element('p', setup.detail), link(setup.label, expired ? '/setup-guide#recovery' : path, true));
+      if (!expired && !current.installationId) {
+        const refresh = element('button', 'Refresh activation status', 'button secondary');
+        refresh.type = 'button';
+        refresh.addEventListener('click', () => run(async () => {
+          await account();
+          $('manage-overview').querySelector('h2')?.focus();
+          $('portal-status').textContent = 'Activation status refreshed.';
+        }));
+        next.append(refresh);
+      }
+    } else if (recovery) appendRecoveryStep(next, recovery);
+    else if (current.billingStatus) {
+      next.append(element('p', current.state === 'purchase_pending'
+        ? 'Setup is waiting for confirmed access. Review your order before installing.'
+        : 'Downloads are unavailable. Check your subscription for the next step.'));
+      const review = orderLink(current, 'Review subscription');
+      review.className = 'button primary';
+      next.append(review);
+    } else {
+      next.append(element('p', current.state === 'requested' ? 'Check back here after your request is reviewed.' : 'Setup is unavailable for this request.'),
+        viewButton('View access status', 'subscriptions'));
+    }
   }
   else if(value.cloudTenants?.length){next.append(element('h2','Your Cloud workspace'),element('p','Review your family workspace and access its settings.'),viewButton('View Cloud workspaces','cloud'));}
   else if(value.cloudUnavailable){next.append(element('h2','Cloud details are unavailable'),element('p','Your account is signed in. Open Cloud workspaces for the current status, or try again later.'),viewButton('View Cloud status','cloud'));}
   else{next.append(element('h2','Your account is ready'),element('p',value.scope==='email'?'Choose a plan or open an invitation to get started.':'This invitation has no available access. Contact your inviter for help.'));if(value.scope==='email')next.append(viewButton('Explore plans','plans'));}
-  if (value.trialAction) {
+  if (value.trialAction && !current) {
     const trial = element('button', trialActionLabel(value.trialAction), 'button primary');
     trial.type = 'button';
     trial.addEventListener('click', () => {
@@ -66,7 +92,15 @@ function renderWorkspace(value){
     });
     next.append(trial);
   }
-  overview.append(next);
+  overview.prepend(next);
+  if (value.scope === 'email') {
+    const recovery = element('div', '', 'manage-recovery-options');
+    const security = viewButton('Recover your Manage account', 'security');
+    security.className = 'auth-text-button';
+    security.addEventListener('click', () => $('pqc-recovery-rotate')?.closest('section')?.querySelector('h3')?.focus());
+    recovery.append(security, element('span', 'Manage recovery does not recover vault contents.'));
+    overview.append(recovery);
+  }
   if(value.scope!=='email')overview.append(element('p','This session is limited to the invitation you opened. Sign out and verify your email to see all of your account.','manage-scope-note'));
   function viewButton(text,view){const button=element('button',text,'button primary');button.type='button';button.addEventListener('click',()=>setAccountView(view));return button;}
 }
@@ -133,7 +167,7 @@ function orderLink(row, label) {
     if (row.state === 'approved' && row.setupAvailable !== false) {
       panel.querySelector('#billing-download').append(element('h3','Install and connect'),element('p','Open packages and setup instructions, or create a private link to use in the installer. Client download links are for other computers joining your server.'));
       panel.querySelector('#billing-download').append(link('Open downloads & setup', `/trial?request=${encodeURIComponent(row.id)}`));
-      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace server', `/trial?request=${encodeURIComponent(row.id)}&action=replace`));
+      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace a lost server', `/trial?request=${encodeURIComponent(row.id)}&action=replace`));
       if(row.replacementReady)panel.querySelector('#billing-download').append(element('p',`Previous server ${row.retiredInstallationId} is retired. Open downloads and setup to install a fresh server with your existing licence.`));
     }
     const recovery = manageRecoveryStep(row);

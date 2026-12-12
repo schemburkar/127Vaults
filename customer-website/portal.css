@@ -57,3 +57,9 @@ body.manage-page { --page:#0b1120; --surface:#141d30; --text:#eef3fb; --muted:#a
 .manage-recovery-dialog input,.manage-recovery-dialog textarea { box-sizing:border-box; width:100%; background:#0d172b; color:#eef3fb; border:1px solid #50617d; border-radius:7px; padding:12px; font:14px/1.5 ui-monospace,monospace; }
 .manage-recovery-dialog textarea { resize:none; overflow-wrap:anywhere; }
 @media(max-width:480px){.manage-recovery-dialog { padding:20px; }.manage-recovery-dialog .portal-table-actions .button { width:100%; }}
+
+.manage-page .manage-next-step { margin-bottom:20px; background:linear-gradient(110deg,#192944,#141d30); }
+.manage-next-step p { max-width:72ch; margin:0 0 8px; }
+.manage-next-step .button { margin-right:10px; }
+.manage-recovery-options { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 16px; color:var(--muted); font-size:13px; }
+.manage-recovery-options .auth-text-button { font-size:14px; }

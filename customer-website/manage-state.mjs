@@ -22,12 +22,12 @@ export function manageSetupStep(row, now = Date.now()) {
     label: 'Set up the replacement', detail: 'The previous binding is retired. Set up a fresh server using the existing license terms.',
   };
   if (row.installationId) return {
-    label: 'Downloads and setup', detail: 'The license is bound to an installation. Use local Server Admin to check its operating status.',
+    label: 'Get Desktop', detail: 'The license is bound to a server. Use local Server Admin to check its operating status. Select Desktop in the installer, then import the verified connection file from your server to create the first owner or connect a device.',
   };
   if (row.conversion) return {
     label: 'Complete license conversion', detail: 'Activate the license for the installation you selected at checkout.',
   };
-  return { label: 'Start server setup', detail: 'Download the installer for your server and generate a private setup link.' };
+  return { label: 'Download installer', detail: 'No server activation recorded. Choose your server’s operating system, then generate a private setup link and paste it into the installer.' };
 }
 
 

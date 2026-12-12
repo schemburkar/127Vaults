@@ -181,7 +181,7 @@ try {
     await page.locator('#portal-account').waitFor({ state: 'visible' });
   }
   await signInCustomer(manage, email);
-  await manage.getByRole('link', { name: 'Start server setup' }).click();
+  await manage.getByRole('link', { name: 'Download installer' }).click();
   await manage.getByRole('button', { name: 'Generate setup link', exact: true }).click();
   await manage.getByRole('button', { name: 'Copy setup link' }).waitFor();
   const setupLink = await manage.locator('#installer-setup-value').inputValue();

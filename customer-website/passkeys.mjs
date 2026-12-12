@@ -34,8 +34,8 @@ export async function renderPasskeys(emailSession) {
   if(!protection){
     protection=document.createElement('section');protection.id='pqc-device-settings';protection.className='manage-browser-recovery';
     const heading=document.createElement('h3'),help=document.createElement('p'),button=document.createElement('button');
-    heading.textContent='Manage browser recovery';
-    help.textContent='This optional code can recover registered device access. Regular sign-in does not require saving it. It does not recover your vault or replace your server. Replacing the code invalidates the previous one.';
+    heading.tabIndex=-1;heading.textContent='Recover your Manage account';
+    help.textContent='This optional code can recover registered device access. Regular sign-in does not require saving it. Manage recovery does not recover vault contents or replace your server. Replacing the code invalidates the previous one.';
     button.id='pqc-recovery-rotate';button.type='button';button.className='button secondary';button.textContent='Replace Manage recovery code';button.dataset.passkeyControl='';
     button.onclick=()=>run(async()=>{const{renewSiteRecovery}=await import('./site-pqc-client.mjs');await renewSiteRecovery('manage');});
     const revoke=document.createElement('button');revoke.id='pqc-device-revoke';revoke.type='button';revoke.className='button secondary';revoke.textContent='Revoke this browser';revoke.dataset.passkeyControl='';
