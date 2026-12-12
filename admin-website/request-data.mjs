@@ -100,7 +100,7 @@ export function subscriptionInstallation(row, now = Date.now()) {
     license: 'Previous license retired', activation: 'Installation retired',
     detail: 'Review the installation history for the retirement and any replacement.', tone: 'warning',
   };
-  if (row.activationEvidence === 'none' && row.issuerLicenseStatus === 'none' && !row.installationId && row.activatedAt == null) return {
+  if (row.activationEvidence === 'none' && row.issuerLicenseStatus === 'none' && !row.installationId && row.activatedAt == null && !(row.replacementCount > 0)) return {
     license: 'No license issued', activation: 'No server activated',
     detail: 'Activate a new server through the usual setup flow when access is available. No rollover is needed.', tone: '',
   };

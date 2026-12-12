@@ -18,8 +18,16 @@ function openBilling(row,button){
     const { license, activation, detail } = subscriptionInstallation(row);
     const summary = el('section', undefined, 'subscription-installation billing-section');
     const status = el('dl', undefined, 'detail-summary');
-    for (const [label, value] of [['Billing', row.billingStatus || 'No subscription'], ['License', license], ['Server activation', activation]]) {
-      const line = el('div'); line.append(el('dt', label), el('dd', value)); status.append(line);
+    const fields = [
+      ['Billing', row.billingStatus || 'No subscription'],
+      ['Paid through', row.billingStatus ? requestTime(row.billingDetails?.paidThrough, { dateOnly: true }) : 'No subscription'],
+      ['License', license],
+      ['License expiry', requestTime(row.expiresAt, { dateOnly: true })],
+      ['Server activation', activation],
+    ];
+    for (const [label, value] of fields) {
+      const line = el('div'), description = el('dd');
+      description.append(value); line.append(el('dt', label), description); status.append(line);
     }
     const link = el('a', 'Review access request');
     link.href = '/access-admin?request=' + encodeURIComponent(row.id);

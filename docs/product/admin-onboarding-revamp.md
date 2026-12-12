@@ -5,12 +5,12 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
 
 ## Prioritized backlog
 
-1. [x] Access Requests chronology and journey. The Cloud Worker currently returns
-   the optional encrypted contact's timestamp, even though D1 stores the canonical
-   receipt time. The Node intake stores ISO text. Sort by parsed instants and keep
-   unknown times explicit. Expose lifecycle metadata through the authorized list
-   response and show it in the drawer. Invitation and installer link generation
-   are distinct, and activation is an issuer-side binding.
+1. [x] Access Requests chronology and journey. D1 receipt time is authoritative
+   and is returned as ISO text when valid. The older Node intake also uses ISO
+   text. The grid accepts Unix milliseconds, numeric millisecond strings, and
+   ISO date-times with timezone information. Missing and malformed values sort
+   after known instants in both directions. The drawer distinguishes the access
+   invitation, installer setup link, issuer activation, expiry, and replacement.
 2. [x] Subscriptions. Dodo billing and paid-through are separate from installation
    binding and issuer verification. Surface the existing preview eligibility
    decision and use the guarded request drawer for actions. Treat incomplete or
@@ -21,13 +21,16 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
 4. [x] Manage. Put installer onboarding first, retain manual step links, explain
    browser trust and recovery, and make the existing replacement confirmation
    reachable from the account page.
-5. [ ] Verify with disposable fixtures, responsive browser checks, and targeted
+5. [x] Verify with disposable fixtures, responsive browser checks, and targeted
    regressions. Record limitations and prepare a local transfer artifact.
 
 ## Evidence boundaries
 
-The global list has no installation-start receipt or proof that a server is
-currently running. Downloads and link issuance provide no such evidence. Local
+Installation start is unreported by the global flow. The journey uses recorded
+milestones, the latest recorded invitation and installer link issuance, and
+retirement/replacement history. Older links with only existence evidence show
+an unavailable issuance time. Generated links and downloads establish access
+to setup materials. Issuer activation establishes a license binding. Local
 Server Admin observes its own API and database and keeps device evidence local.
 
 Access Requests verification passed for the timestamp and journey unit cases and
@@ -53,3 +56,66 @@ manual deep links open their containing step. Manage stages account links as
 same-origin. The replacement entry point selects and focuses the existing
 recovery form with its required acknowledgement. The action still uses the
 same authenticated endpoint and the current installation identity.
+
+## Usability findings
+
+- The order’s Replace server link used to land on Downloads while the recovery
+  action was inside the manual disclosure. The direct link now focuses the
+  confirmation. Recovery of the original database and identity has its own
+  instructions.
+- The guide previously led with Node.js and Compose. It now names the host
+  package, setup link, native owner creation, and second-device approval in
+  installer order. Browser trust and the older advanced links remain reachable.
+  Downloads now reads the current installer link once when opening the page.
+- Global Admin’s mobile header overflowed when displaying device recovery
+  controls. The header wraps, the table scrolls within a named keyboard-focusable
+  region, and row identity text uses sufficient contrast. The request drawer
+  restores focus to its opener when dismissed.
+- Existing installer packages control the actual OS and architecture options.
+  The guide describes the Windows and Linux x64 routes and points to the
+  experimental Intel Mac instructions when that build is offered.
+
+## Reproduce verification
+
+Install JS dependencies with the frozen pnpm lockfile. Generate the local WASM
+fixture with the repository-pinned Rust toolchain and wasm-bindgen CLI.
+
+```sh
+node scripts/build-fixture.mjs
+node scripts/sites/check.mjs
+node scripts/billing-check.mjs
+node scripts/admin-directory-smoke.mjs --docker
+node scripts/admin-directory-smoke.mjs --docker --management --browser
+node apps/server/scripts/admin-browser-smoke.mjs
+node scripts/sites/admin-onboarding-browser.mjs
+node scripts/sites/pqc-browser.mjs --chromium --no-receipt
+node --test scripts/dev-launcher.test.mjs scripts/mvp-startup.test.mjs scripts/release/package.test.mjs
+```
+
+Set `VAULTS_PLAYWRIGHT_MODULE` and `VAULTS_BROWSER_EXECUTABLE` to your locally
+installed Playwright module and Chromium executable as needed. Cloud used
+`/tmp/vaults-browser/node_modules/playwright-core` and `/usr/bin/chromium`.
+Use a writable `XDG_CONFIG_HOME` for the local Wrangler dry run. The billing
+and site runners leave their receipts under `.cloudflare-deploy/billing/`
+and `.tools/site-checks/`.
+
+The Cloudflare test cases cover canonical receipt times, trial signup and
+activation, current and pinned-preview issuers, a settled zero-cost purchase
+before activation, retirement, and setup-link authority. The PostgreSQL tests
+exercise the real local directory and management operations. Targeted API
+tests cover owner bootstrap, sign-in, and device enrollment. The real staged
+Admin browser sign-in used disposable operator credentials and verified a
+D1-backed request. The Manage authentication browser used local capture and a
+disposable WebAuthn authenticator. Layout tests used Chromium at 1440, 390, and
+320 pixels. Targeted axe checks covered Access Requests and Subscriptions
+tables, the installer guide, and the replacement form.
+
+Reviewed the Node and PowerShell launchers and both publication workflows.
+Node launcher and packaging tests passed. The Windows PowerShell launcher
+test requires a Windows host. Cloud ran the non-Desktop workspace checks and
+contract check. The full workspace check reached the Desktop native build and
+stopped because Cloud lacks GLib/GTK/WebKitGTK development libraries. Physical
+Windows, Linux, and Intel Mac installer runs, OS root trust changes, native
+Desktop owner onboarding, and real provider services remain outside the
+verified set. Review the branch locally and run packaged OS checks before
+a release.

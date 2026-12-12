@@ -340,11 +340,12 @@ async function dispatch(request, env, now, schedule) {
           && (!row.trial?.portalInstallerHash || !row.trial?.tokenHash
             || row.trial.portalInstallerParent !== row.trial.tokenHash),
         setupLinkIssuedAt: row.trial?.portalInstallerIssuedAt,
-        setupLinkExpiresAt: row.trial?.portalInstallerHash ? new Date(row.trial.portalInstallerUntil).toJSON() : undefined,
+        setupLinkExpiresAt: row.trial?.portalInstallerHash && Number.isSafeInteger(row.trial.portalInstallerUntil)
+          ? new Date(row.trial.portalInstallerUntil).toJSON() : undefined,
         updateAvailable, downloadAvailable, previewRolloverAvailable,
         issuerLicenseStatus: verifiedBinding ? 'verified' : licenseStatus,
-        activationEvidence: record?.conversionInstallationId || record?.activatedAt || record?.installationId || record?.license
-          ? 'recorded' : 'none',
+        activationEvidence: record?.conversionInstallationId || record?.activatedAt != null || record?.installationId || record?.license
+          || record?.replacementCount > 0 || record?.previousRevocation ? 'recorded' : 'none',
         customerNotifications: Object.fromEntries([...notifications].reverse().map(({purpose, state}) => [purpose, state])) };
     }));
     return json(200, { permissions: { download: true, manageInstallations: true, approveDevelopment:true }, requests, emailEnabled: Boolean(mailer),
