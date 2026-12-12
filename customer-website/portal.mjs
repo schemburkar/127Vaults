@@ -123,7 +123,7 @@ function orderLink(row, label) {
     if (row.state === 'approved' && row.setupAvailable !== false) {
       panel.querySelector('#billing-download').append(element('h3','Install and connect'),element('p','Open packages and setup instructions, or create a private link to use in the installer. Client download links are for other computers joining your server.'));
       panel.querySelector('#billing-download').append(link('Open downloads & setup', `/trial?request=${encodeURIComponent(row.id)}`));
-      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace server', `/trial?request=${encodeURIComponent(row.id)}`));
+      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace server', `/trial?request=${encodeURIComponent(row.id)}&action=replace`));
       if(row.replacementReady)panel.querySelector('#billing-download').append(element('p',`Previous server ${row.retiredInstallationId} is retired. Open downloads and setup to install a fresh server with your existing licence.`));
     }
     if(row.state==='approved' && row.setupAvailable !== false){

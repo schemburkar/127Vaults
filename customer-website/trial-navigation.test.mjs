@@ -10,7 +10,7 @@ test('paid setup opens its subscription action before rendering downloads', asyn
   const body=source.slice(source.indexOf('async function open()'),source.indexOf("\n$('trial-activate').addEventListener"));
   const nodes=new Map(),links=[];
   const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',after:link=>links.push(link),replaceChildren(){},addEventListener(){},setAttribute(){}});return nodes.get(id);};
-  const context=vm.createContext({requestId:'a'.repeat(64),match:null,token:undefined,
+  const context=vm.createContext({requestId:'a'.repeat(64),match:null,token:undefined,replacementIntent:false,
     api:async()=>({json:async()=>({billingAvailable:true,artifacts:[],sourceRevision:'review-source'})}),
     document:{createElement:()=>({append(){}})},$:node,status:()=>{},showInstaller:()=>{},showLicense:()=>{},renderPackages:()=>{}});
   await vm.runInContext(body+'\nopen();',context);
@@ -125,4 +125,14 @@ test('a retired server is shown as ready for ordinary installation with the exis
   assert.match(node('retired-installation-id').textContent, /retired-public-id/);
   assert.match(node('trial-dates').textContent, /does not extend/);
   assert.match(node('trial-activate').textContent, /existing licence/);
+});
+
+test('Manage replacement navigation keeps the requested recovery intent and strips unrelated parameters', () => {
+  const id = 'a'.repeat(64), browser = new EventTarget(), paths = [];
+  browser.location = { pathname: '/trial', search: '?request=' + id + '&action=replace&review=1', hash: '' };
+  browser.history = { replaceState(_state, _title, path) { paths.push(path); } };
+  const context = vm.createContext({ URLSearchParams, window: browser, location: browser.location, history: browser.history });
+  vm.runInContext(startup + '\n globalThis.intent = replacementIntent;', context);
+  assert.equal(context.intent, true);
+  assert.deepEqual(paths, ['/trial?request=' + id + '&action=replace']);
 });

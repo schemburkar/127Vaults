@@ -7,9 +7,12 @@ window.addEventListener('hashchange', () => {
   if (location.hash) location.reload();
 });
 const match = /^([a-f0-9]{64})\.([A-Za-z0-9_-]{43})$/.exec(fragment);
-const selected = new URLSearchParams(location.search).get('request');
+const params = new URLSearchParams(location.search);
+const selected = params.get('request');
 const requestId = match?.[1] ?? (/^[a-f0-9]{64}$/.test(selected ?? '') ? selected : null);
-history.replaceState(null, '', !match && requestId ? `${location.pathname}?request=${requestId}` : location.pathname);
+const replacementIntent = !match && Boolean(requestId) && params.get('action') === 'replace';
+history.replaceState(null, '', !match && requestId
+  ? `${location.pathname}?request=${requestId}${replacementIntent ? '&action=replace' : ''}` : location.pathname);
 const base = requestId ? `/api/trials/${requestId}` : '';
 import { renderPackages, renderInstallerCard } from './package-list.mjs';
 
@@ -154,7 +157,6 @@ async function open() {
   $('trial-content').hidden = false;
   status(record.billingAvailable ? 'Your private access is ready. Manage your subscription below.' : 'Your private trial is ready. No payment is required.');
   $('trial-release').textContent = `Release source: ${record.sourceRevision}`;
-  showInstaller(record);
   showLicense(record);
   const packages = [], supportingPackages = [], installerPackages = [];
   const supporting = document.createElement('details'); supporting.className = 'trial-disclosure trial-supporting';
@@ -201,6 +203,11 @@ async function open() {
   for (const view of ['table', 'cards']) $(`trial-layout-${view}`).addEventListener('click', () => { layout = view; drawPackages(); });
   drawPackages();
   if (supportingPackages.length) $('trial-artifacts').after(supporting);
+  if (replacementIntent) {
+    if (!$('replacement-request').hidden) $('replacement-heading').focus();
+    else if (!$('trial-recovery').hidden) $('recovery-heading').focus();
+    else status('No current server binding is available to replace. Use the setup options below.');
+  }
 }
 $('trial-activate').addEventListener('submit', async event => {
   event.preventDefault(); if (!$('trial-activate').reportValidity()) return;

@@ -18,7 +18,7 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
 3. [x] Server Admin. Trace authenticated local health, license enforcement, seat
    usage, account directory and device queries. Present separate setup and
    readiness signals with local actions and clear fallbacks.
-4. [ ] Manage. Put installer onboarding first, retain manual step links, explain
+4. [x] Manage. Put installer onboarding first, retain manual step links, explain
    browser trust and recovery, and make the existing replacement confirmation
    reachable from the account page.
 5. [ ] Verify with disposable fixtures, responsive browser checks, and targeted
@@ -46,3 +46,10 @@ show enrollment. Active device registrations do not measure concurrent
 connections. Seat use is scoped to the installation and can be unavailable even
 when the signed license is readable. Chromium passed the real admin handler's
 synthetic browser harness at 1440, 390 and 320 pixels.
+
+The public and Manage Setup Guide share the same source. It now opens on the
+installer steps, with the seven manual steps behind a disclosure. Existing
+manual deep links open their containing step. Manage stages account links as
+same-origin. The replacement entry point selects and focuses the existing
+recovery form with its required acknowledgement. The action still uses the
+same authenticated endpoint and the current installation identity.

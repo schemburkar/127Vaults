@@ -80,6 +80,10 @@ export async function stageSite(surface, directory, { publicOrigin, personalBuyU
         .replace('<h2>Invitation-based trials</h2>', '<h2>Free trials</h2><p>The self-service Personal trial lasts 15 days from activation and ends automatically. Starting a subscription requires a separate purchase.</p>'));
     }
   }
+  if (surface === 'customer') {
+    const guide = sources.get('setup-guide.html').toString('utf8');
+    sources.set('setup-guide.html', Buffer.from(guide.replaceAll('https://manage.127vaults.com/portal', '/portal')));
+  }
   if (surface !== 'public') sources.set('index.html', sources.get(surface === 'admin' ? 'access-admin.html' : 'portal.html'));
   const digest = createHash('sha256');
   for (const [name, data] of sources) digest.update(name).update('\0').update(data);
