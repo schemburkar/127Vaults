@@ -271,3 +271,32 @@ state is inferred by Manage.
   first-owner UX, and platform trust prompts still require acceptance on real
   target machines. The source-server run and previous native Linux compile
   check cover the Cloud stages described above.
+
+## Manage follow-up
+
+- [x] Overview prioritizes a setup-ready unbound request. The reference identifies
+  the selected record. Refresh activation status reloads the same account view.
+  The download action opens the authorized OS chooser. A binding offers Desktop
+  and connection-file guidance. Only the local server can establish owner readiness.
+- [x] Account recovery leads to the existing protected browser settings. A lost
+  server has a distinct replacement link and retains its retirement confirmation.
+- [x] The subscription drawer reads billing and license issuance through the existing
+  order endpoint. The period comes from paidThrough, cancellation from
+  cancelAtPeriodEnd, and activation and license expiry from the account record.
+  No guaranteed future charge date is exposed. A failed detail read retains the
+  account evidence and hides billing controls.
+
+Run the following with the Playwright and Chromium settings above. Optionally set
+MANAGE_SCREENSHOTS to an existing private directory for synthetic captures.
+
+```sh
+node scripts/sites/manage-resume-browser.mjs
+node scripts/sites/admin-onboarding-browser.mjs
+node scripts/sites/check.mjs
+```
+
+Chromium passed at 1440, 390 and 320 pixels with fictional account responses,
+including zero-cost access, cancellation scheduled, unavailable billing, replacement,
+refresh to a bound installation, focus return, Escape, and cancellation dismissal.
+The review server supplies a local session. Provider transactions and native OS
+acceptance remain outside this browser run.

@@ -161,14 +161,57 @@ function orderLink(row, label) {
     event.preventDefault();
     const panel = billingPanel.cloneNode(true);
     $('billing-panel').replaceWith(panel);
-    panel.querySelector('#billing-reference').textContent = planName(row.plan)+' · Ref '+row.id.slice(0,8)+' · '+orderStatus(row);
-    const summary=element('section','', 'manage-detail-grid');for(const [title,value]of [['Access',orderKind(row)],['Users',row.maxUsers?String(row.maxUsers):'Not yet approved'],['License binding',row.installationId||(row.replacementReady?'Previous binding retired':'No current binding')],['End date',row.paidThrough||row.expiresAt?formatManageDate(row.paidThrough??row.expiresAt):'Not started']]){const field=element('div');field.append(element('small',title),element('strong',value));summary.append(field);}panel.querySelector('#billing-reference').after(summary);panel.querySelector('#billing-title').textContent=planName(row.plan);
+    panel.querySelector('#billing-title').textContent = planName(row.plan) || 'Access details';
+    panel.querySelector('#billing-reference').textContent = orderKind(row) + ' · Ref ' + row.id.slice(0, 8);
+    const billing = panel.querySelector('#billing-state');
+    const downloads = panel.querySelector('#billing-download');
+    const setup = manageSetupStep(row);
+    const path = '/trial?request=' + encodeURIComponent(row.id);
+    const expired = Date.parse(row.expiresAt) <= Date.now();
+    const activation = row.replacementReady ? 'Previous server retired · replacement pending'
+      : row.installationId ? 'Bound to server ' + row.installationId.slice(0, 8)
+      : row.installationId === null ? 'No server activated' : 'Activation unavailable';
 
-    if (row.state === 'approved' && row.setupAvailable !== false) {
-      panel.querySelector('#billing-download').append(element('h3','Install and connect'),element('p','Open packages and setup instructions, or create a private link to use in the installer. Client download links are for other computers joining your server.'));
-      panel.querySelector('#billing-download').append(link('Open downloads & setup', `/trial?request=${encodeURIComponent(row.id)}`));
-      if(row.installationId)panel.querySelector('#billing-download').append(link('Replace a lost server', `/trial?request=${encodeURIComponent(row.id)}&action=replace`));
-      if(row.replacementReady)panel.querySelector('#billing-download').append(element('p',`Previous server ${row.retiredInstallationId} is retired. Open downloads and setup to install a fresh server with your existing licence.`));
+    function showDetails(value) {
+      const expiry = formatManageDate(row.expiresAt);
+      const license = expired ? 'Expired · ' + expiry
+        : row.replacementReady ? 'Existing terms apply'
+        : value?.hasLicense === true ? 'Issued'
+        : value?.hasLicense === false ? 'No license issued'
+        : row.installationId ? 'Binding recorded · check local Server Admin' : 'Details unavailable';
+      const fields = [['License', license], ['Server activation', activation]];
+      if (!expired && expiry !== '—') fields.push(['License expires', expiry]);
+      if (row.maxUsers) fields.push(['Licensed users', String(row.maxUsers)]);
+      const grid = panel.querySelector('#activation-details');
+      grid.replaceChildren();
+      for (const [title, detail] of fields) {
+        const field = element('div');
+        field.append(element('dt', title), element('dd', detail));
+        grid.append(field);
+      }
+      if (!value) return;
+      billing.textContent = orderStatus({ billingStatus: value.status, cancelAtPeriodEnd: value.cancelAtPeriodEnd });
+      if (value.status === 'active' && value.hasSubscription && !value.cancelAtPeriodEnd) {
+        billing.textContent += ' · No cancellation scheduled';
+      }
+      const through = formatManageDate(value.paidThrough);
+      const period = value.cancelAtPeriodEnd ? 'Access ends'
+        : ['cancelled', 'expired'].includes(value.status) ? 'Paid through' : 'Current period through';
+      panel.querySelector('#billing-period').textContent = through === '—'
+        ? 'Billing period unavailable' : period + ' ' + through;
+      const action = downloads.querySelector('a');
+      if (action) action.className = panel.querySelector('#checkout').hidden ? 'button primary' : 'button secondary';
+    }
+    showDetails();
+    billing.textContent = row.billingStatus ? 'Checking billing…' : 'No subscription listed';
+    if (setup && !expired) {
+      downloads.append(element('h3', 'Install and connect'), element('p', setup.detail),
+        link(setup.label, path, true));
+      if (row.installationId && accountValue.scope !== 'installer') {
+        downloads.append(link('Replace a lost server', path + '&action=replace'));
+      }
+    } else if (setup) {
+      downloads.append(link('Open the recovery guide', '/setup-guide#recovery'));
     }
     const recovery = manageRecoveryStep(row);
     if (recovery) appendRecoveryStep(panel.querySelector('#billing-download'), recovery);
@@ -177,7 +220,8 @@ function orderLink(row, label) {
     }
     function addPrivateLinkAction(label,endpoint,openLabel){const button=element('button',label,'button secondary');button.type='button';button.addEventListener('click',()=>run(async()=>{const result=await portalApi(endpoint,{requestId:row.id});const url=new URL(result.link);if(url.origin!==location.origin||!['/trial','/trial.html','/join','/join.html'].includes(url.pathname))throw Error('The private link could not be verified.');const box=element('div','', 'manage-private-link');const note=element('p',endpoint==='client-link'?'Client apps only. This does not grant server administration or create a vault account.':'Use this private link in the installer. Keep it within your authorized installation.');const input=element('input');input.readOnly=true;input.value=result.link;input.setAttribute('aria-label',label);const copy=element('button','Copy link','button secondary');copy.type='button';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(input.value);note.textContent='Link copied. Share it only with the intended recipient.';}catch{input.select();note.textContent='Select and copy the link.';}});box.append(note,input,copy,link(openLabel,result.link));button.replaceWith(box);},panel.querySelector('#status')));panel.querySelector('#billing-download').append(button);}
     panel.addEventListener('close',()=>order.focus(),{once:true});panel.showModal();
-    if(row.billingStatus)mountBilling(panel,row.id);else panel.querySelector('#status').textContent=row.state==='requested'?'Your access request is awaiting approval.':orderStatus(row);
+    if (row.billingStatus) mountBilling(panel, row.id, undefined, showDetails);
+    else panel.querySelector('#status').textContent=row.state==='requested'?'Your access request is awaiting approval.':orderStatus(row);
 
   });
   return order;
@@ -189,7 +233,7 @@ function orderStatus(row) {
     offered: 'Ready for checkout', checkout_pending: 'Payment pending', active: 'Active',
     failed: 'Payment failed', cancelled: 'Cancelled', expired: 'Expired', on_hold: 'On hold',
     past_due: 'Past due', paused: 'Paused', refunded: 'Refunded', disputed: 'Disputed',
-  })[row.billingStatus] ?? (row.billingStatus ? 'Processing' : ({
+  })[row.billingStatus] ?? (row.billingStatus ? 'Status unavailable' : ({
     approved: row.expiresAt && Date.parse(row.expiresAt) <= Date.now() ? 'Expired' : 'Approved',
     requested: 'Awaiting review', closed: 'Closed', rejected: 'Declined', converted: 'Converted to Personal',
   })[row.state] ?? 'Pending');

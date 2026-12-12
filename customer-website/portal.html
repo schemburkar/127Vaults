@@ -74,8 +74,13 @@
   </div>
   <a href="https://127vaults.com/pricing">See full plan details</a>
 </section></section><dialog id="billing-panel" class="portal-panel" aria-labelledby="billing-title">
-  <div class="portal-panel-heading"><h2 id="billing-title">Order details</h2><form method="dialog"><button class="button secondary">Close</button></form></div>
+  <div class="portal-panel-heading"><h2 id="billing-title">Order details</h2><form method="dialog"><button autofocus class="button secondary">Close</button></form></div>
   <p id="billing-reference"></p>
+  <section class="billing-summary" aria-labelledby="billing-heading">
+    <h3 id="billing-heading">Billing</h3>
+    <strong id="billing-state" role="status"></strong>
+    <p id="billing-period"></p>
+  </section>
   <p id="status" class="portal-status" role="status" aria-live="polite"></p>
   <section id="controls" hidden class="access-card portal-billing">
     <p id="billing-test" class="portal-state" hidden>Test subscription · no real charge</p>
@@ -85,11 +90,15 @@
       <label id="resubscribe-terms" class="portal-consent" hidden><input id="resubscribe-accept" type="checkbox"> I accept the license terms and a new annual subscription at $20 USD plus applicable tax, starting now. In Test mode no real payment is taken.</label>
       <button class="button primary">Continue to secure checkout</button>
     </form>
-    <div class="portal-table-actions" id="billing-actions" hidden>
-      <div class="manage-action"><button class="button secondary" id="portal" hidden>Open billing portal</button><p>View invoices and update your payment method securely with Dodo Payments.</p></div>
-      <div class="manage-action"><button class="button secondary" id="cancel" hidden>Cancel renewal</button><p>Stop the next annual charge. Your access continues until the paid-through date.</p></div>
-      <div class="manage-action manage-license-action"><h3>Manual license update</h3><p>Download the signed license file for an existing server. For a new installation, open Downloads & setup from your account.</p><button class="button secondary" id="license" hidden>Download license file</button></div>
-    </div>
+  </section>
+  <section aria-labelledby="activation-heading">
+    <h3 id="activation-heading">License and server</h3>
+    <dl class="manage-detail-grid" id="activation-details"></dl>
   </section>
   <div id="billing-download"></div>
+    <div class="portal-table-actions" id="billing-actions" hidden>
+      <div class="manage-action"><button class="button secondary" id="portal" hidden>Open billing portal</button><p>View invoices and update your payment method securely with Dodo Payments.</p></div>
+      <div class="manage-action"><button class="button secondary" id="cancel" hidden>Cancel renewal</button><p>Keep access through the current paid period.</p></div>
+      <div class="manage-action manage-license-action"><h3>Manual license update</h3><p>Download the signed file for an existing server.</p><button class="button secondary" id="license" hidden>Download license file</button></div>
+    </div>
 </dialog></main></body></html>
