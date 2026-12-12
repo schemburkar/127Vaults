@@ -1,6 +1,6 @@
 import {createDrawer,createDataView,enhanceSelect,identity,badge,actionButton,pageActions,confirmOperation,formatMinorAmount,el} from './workspace-ui.mjs';
 import { subscriptionActionReason } from './billing-actions.mjs';
-import { loadRequests, billingModeLabel } from './request-data.mjs';
+import { loadRequests, billingModeLabel, subscriptionInstallation, requestTime, compareRequestTimes } from './request-data.mjs';
 import { adminReady, adminFetch } from './admin-shell.mjs';
 const isCoupons = document.body.dataset.adminPage === 'coupons';
 const inbox = document.getElementById('inbox');
@@ -13,6 +13,19 @@ function openBilling(row,button){
   drawer.setTitle(row?.contactName||row?.email||'New subscription offer',row?row.email+' · '+row.plan+' · '+(row.billingStatus||'No subscription'):'Choose a customer and an eligible Commercial plan.','SUBSCRIPTIONS');
   requestId.parentElement.hidden=Boolean(row); title.textContent=row?'Subscription details':'New subscription offer';
   plan.value='';plan.dispatchEvent(new Event('change',{bubbles:true}));requestId.value=row?.id??'';requestId.dispatchEvent(new Event('change',{bubbles:true}));
+  panel.querySelector('.subscription-installation')?.remove();
+  if (row) {
+    const { license, activation, detail } = subscriptionInstallation(row);
+    const summary = el('section', undefined, 'subscription-installation billing-section');
+    const status = el('dl', undefined, 'detail-summary');
+    for (const [label, value] of [['Billing', row.billingStatus || 'No subscription'], ['License', license], ['Server activation', activation]]) {
+      const line = el('div'); line.append(el('dt', label), el('dd', value)); status.append(line);
+    }
+    const link = el('a', 'Review access request');
+    link.href = '/access-admin?request=' + encodeURIComponent(row.id);
+    summary.append(el('h3', 'Billing and server status'), status, el('p', detail), link);
+    title.after(summary);
+  }
   drawer.open(button,row?.id);
 }
 function openCoupon(row,button){
@@ -206,7 +219,9 @@ adminReady.then(async ready => {
     grid=createDataView(inbox,{title:'Loaded coupons',searchLabel:'Search loaded coupons by code or plan',searchText:r=>[r.code,...r.plans].join(' '),views:[{id:'all',label:'All coupons',test:()=>true},{id:'available',label:'Available',test:r=>r.status==='Available'},{id:'expired',label:'Expired',test:r=>r.status==='Expired'}],columns:[{key:'code',label:'Coupon',render:r=>identity(r.code,r.id)},{key:'amount',label:'Discount',render:r=>r.type==='percentage'?r.amount/100+'%':r.amount+' minor units'},{key:'status',label:'Status',render:r=>badge(r.status,r.status==='Available'?'success':'warning')},{key:'used',label:'Redemptions',render:r=>r.used+' / '+(r.usageLimit??'Unlimited')},{key:'expiresAt',label:'Expires',render:r=>r.expiresAt?new Date(r.expiresAt).toLocaleDateString():'No expiry'}],onOpen:openCoupon,toolbarActions:[actionButton('Refresh',()=>refreshCoupons(true)),loadMore]});
   }else{
     pageActions()?.append(actionButton('Service status',async button=>{serviceDrawer.setTitle('Billing service status','Scheduled sync and pending events. This does not charge customers.','BILLING OPERATIONS');serviceDrawer.body.textContent='Loading service status…';serviceDrawer.open(button);try{const result=await api('health');serviceDrawer.body.textContent=result.reconciliation?`Last check: ${new Date(result.reconciliation.checked_at).toLocaleString()}. Checked ${result.reconciliation.checked}, failed ${result.reconciliation.failed}. Pending events: ${result.pendingEvents}.`:'No billing sync has been recorded yet.';}catch(error){serviceDrawer.body.textContent=error.message;}}),actionButton('New subscription offer',button=>openBilling(null,button),true));
-    grid=createDataView(inbox,{title:'Customers',defaultSort:{key:'email'},searchLabel:'Search subscriptions by customer name or email',searchText:r=>[r.email,r.contactName,r.plan,r.billingStatus].join(' '),views:[{id:'subscribed',label:'Subscriptions',test:r=>Boolean(r.billingStatus)},{id:'active',label:'Active',test:r=>r.billingStatus==='active'},{id:'attention',label:'Needs attention',test:r=>['failed','on_hold','past_due','checkout_pending'].includes(r.billingStatus)},{id:'unsubscribed',label:'No subscription',test:r=>!r.billingStatus}],columns:[{key:'email',label:'Customer',render:r=>identity(r.contactName||r.email,r.contactName?r.email:r.organization||'Individual customer')},{key:'plan',label:'Plan',render:r=>badge(r.plan)},{key:'billingStatus',label:'Subscription',render:r=>badge(r.billingStatus||'No subscription',r.billingStatus==='active'?'success':['failed','past_due','on_hold','checkout_pending'].includes(r.billingStatus)?'warning':'')},{key:'billingMode',label:'Billing mode',render:r=>r.billingStatus?billingModeLabel(r):'—'},{key:'paidThrough',label:'Paid through',value:r=>r.billingDetails?.paidThrough,render:r=>r.billingDetails?.paidThrough?new Date(r.billingDetails.paidThrough).toLocaleDateString():'—'}],onOpen:openBilling,toolbarActions:[actionButton('Refresh',async()=>{const data=await loadRequests(adminFetch);customers=data.requests.filter(r=>r.state==='approved');grid.setRows(customers);})]});
+    grid=createDataView(inbox,{title:'Customers',defaultSort:{key:'email'},searchLabel:'Search subscriptions by customer name or email',searchText:r=>[r.email,r.contactName,r.plan,r.billingStatus].join(' '),views:[{id:'subscribed',label:'Subscriptions',test:r=>Boolean(r.billingStatus)},{id:'active',label:'Active',test:r=>r.billingStatus==='active'},{id:'attention',label:'Needs attention',test:r=>['failed','on_hold','past_due','checkout_pending'].includes(r.billingStatus)},{id:'unsubscribed',label:'No subscription',test:r=>!r.billingStatus}],columns:[{key:'email',label:'Customer',render:r=>identity(r.contactName||r.email,r.contactName?r.email:r.organization||'Individual customer')},{key:'plan',label:'Plan',render:r=>badge(r.plan)},{key:'billingStatus',label:'Billing',render:r=>badge(r.billingStatus||'No subscription',r.billingStatus==='active'?'success':['failed','past_due','on_hold','checkout_pending'].includes(r.billingStatus)?'warning':'')},{key:'billingMode',label:'Billing mode',render:r=>r.billingStatus?billingModeLabel(r):'—'},{key:'paidThrough',label:'Paid through',compare:(a,b,direction)=>compareRequestTimes(a.billingDetails?.paidThrough,b.billingDetails?.paidThrough,direction),render:r=>r.billingStatus?requestTime(r.billingDetails?.paidThrough,{dateOnly:true}):'—'},
+      {key:'license',label:'License',value:r=>subscriptionInstallation(r).license,render:r=>{const state=subscriptionInstallation(r);return badge(state.license,state.tone);}},
+      {key:'activation',label:'Server activation',value:r=>subscriptionInstallation(r).activation,render:r=>subscriptionInstallation(r).activation}],onOpen:openBilling,toolbarActions:[actionButton('Refresh',async()=>{const data=await loadRequests(adminFetch);customers=data.requests.filter(r=>r.state==='approved');grid.setRows(customers);})]});
   }
   if (!isCoupons) {
     try {

@@ -64,3 +64,4 @@ body .button.danger { color:#ffbcc6; border-color:#8f3e51; background:#38202d; }
 .request-journey { margin-block: 0 1rem; overflow-wrap: anywhere; }
 .request-journey ul { padding-inline-start: 1.3rem; }
 .request-journey li + li { margin-block-start: .4rem; }
+.subscription-installation dd { margin-inline-start: 0; font-weight: 600; }

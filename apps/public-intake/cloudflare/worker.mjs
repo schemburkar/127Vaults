@@ -304,15 +304,29 @@ async function dispatch(request, env, now, schedule) {
     const { catalogue } = await release(env);
     const requests = await Promise.all((await store.list()).filter(row => row.trial?.kind !== 'personal-signup' && retained(row,at)).map(async row => {
       let updateAvailable = false, downloadAvailable = false, previewRolloverAvailable = false;
-      if (row.trial?.state === 'approved') {
+      const record = row.trial;
+      const licenseStatus = record?.revocation || record?.billing?.revocation ? 'revoked'
+        : record?.license ? 'unverified' : 'none';
+      let verifiedBinding = false;
+      if (record?.state === 'approved') {
         try {
           const selected = await entitledRelease(env, row.trial);
-          downloadAvailable = true; updateAvailable = row.trial.releaseHash !== selected.identity;
+          downloadAvailable = true; updateAvailable = record.releaseHash !== selected.identity;
+          if (licenseStatus === 'unverified' && installationUuid.test(record.installationId ?? '')) {
+            // entitledRelease has already checked the signature and bounded envelope size.
+            try {
+              const claims = JSON.parse(new TextDecoder().decode(from64(JSON.parse(record.license).payload)));
+              verifiedBinding = claims?.installationId === record.installationId && claims.expiresAt === record.expiresAt;
+            } catch { /* Keep the row visible with unverified license details. */ }
+          }
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
           const pin = previewIssuerPin(env);
-          if (error.message === 'license_issuer_changed' && pin && previewRolloverTarget(catalogue) && previewRolloverEligible(row.trial, at)) {
-            previewRolloverAvailable = Boolean(await verifiedPreviewLicense(row.trial, pin, at).catch(() => null));
+          if (error.message === 'license_issuer_changed' && pin && previewRolloverEligible(record, at)) {
+            const target = await entitledRelease(env, { ...record, license: null }).catch(() => null);
+            if (target?.signingKey.algorithm.name === 'ML-DSA-65' && previewRolloverTarget(target.catalogue)) {
+              previewRolloverAvailable = Boolean(await verifiedPreviewLicense(record, pin, at).catch(() => null));
+            }
           }
         }
       }
@@ -324,6 +338,9 @@ async function dispatch(request, env, now, schedule) {
         setupLinkIssuedAt: row.trial?.portalInstallerIssuedAt,
         setupLinkExpiresAt: row.trial?.portalInstallerHash ? new Date(row.trial.portalInstallerUntil).toJSON() : undefined,
         updateAvailable, downloadAvailable, previewRolloverAvailable,
+        issuerLicenseStatus: verifiedBinding ? 'verified' : licenseStatus,
+        activationEvidence: record?.conversionInstallationId || record?.activatedAt || record?.installationId || record?.license
+          ? 'recorded' : 'none',
         customerNotifications: Object.fromEntries([...notifications].reverse().map(({purpose, state}) => [purpose, state])) };
     }));
     return json(200, { permissions: { download: true, manageInstallations: true, approveDevelopment:true }, requests, emailEnabled: Boolean(mailer),

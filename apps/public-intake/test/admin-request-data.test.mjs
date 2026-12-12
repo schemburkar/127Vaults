@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareRequestTimes, requestInstant, requestJourney } from '../../../admin-website/request-data.mjs';
+import { compareRequestTimes, requestInstant, requestJourney, subscriptionInstallation } from '../../../admin-website/request-data.mjs';
 
 const at = '2026-11-09T15:00:00.000Z';
 const later = '2026-11-09T16:00:00.000Z';
@@ -34,4 +34,18 @@ test('journey reports separate evidence, keeps unrecorded steps out, and handles
   assert.equal(requestJourney({ ...bound, expiresAt: later }, Date.parse(later)).label, 'License expired');
   assert.equal(requestJourney({ ...bound, installationId: null, replacementReady: true }).label, 'Retired · replacement pending');
   assert.ok(requestJourney({ ...bound, retiredInstallations: [{ retiredAt: later, replacedAt: later }] }).events.some(e => e.label === 'Replacement license activated'));
+});
+
+test('billing entitlement is independent from activation, verified licenses, and unknown states', () => {
+  const paid = { billingStatus: 'active', issuerLicenseStatus: 'none', activationEvidence: 'none' };
+  assert.equal(subscriptionInstallation(paid).activation, 'No server activated');
+  assert.match(subscriptionInstallation(paid).detail, /No rollover is needed/);
+  const bound = { ...paid, activationEvidence: 'recorded', installationId: 'synthetic', activatedAt: at, expiresAt: later };
+  assert.equal(subscriptionInstallation(bound).license, 'License status unknown');
+  assert.equal(subscriptionInstallation({ ...bound, issuerLicenseStatus: 'verified' }, Date.parse(at)).license, 'Current license');
+  assert.equal(subscriptionInstallation({ ...bound, issuerLicenseStatus: 'verified' }, Date.parse(later)).license, 'License expired');
+  assert.equal(subscriptionInstallation({ ...bound, previewRolloverAvailable: true }).license, 'Preview license eligible');
+  assert.equal(subscriptionInstallation({ ...bound, replacementReady: true }).activation, 'Replacement pending');
+  assert.equal(subscriptionInstallation({ ...bound, installationId: null, retiredInstallations: [{}] }).activation, 'Installation retired');
+  assert.equal(subscriptionInstallation({ billingStatus: 'active' }).activation, 'Activation unknown');
 });

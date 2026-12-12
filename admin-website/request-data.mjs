@@ -86,3 +86,41 @@ export function requestJourney(row, now = Date.now()) {
   else if (row.state === 'trial_pending') label = 'Checkout pending';
   return { label, tone, events: events.sort((a, b) => compareRequestTimes(a.at, b.at)) };
 }
+
+export function subscriptionInstallation(row, now = Date.now()) {
+  if (row.replacementReady || row.replacementRequest) return {
+    license: row.replacementReady ? 'Previous license retired' : 'Replacement requested',
+    activation: 'Replacement pending',
+    detail: 'Use the access request and its installation history to review the replacement.',
+    tone: 'warning',
+  };
+  if (!row.installationId && (row.retiredInstallationId || row.retiredInstallations?.length)) return {
+    license: 'Previous license retired', activation: 'Installation retired',
+    detail: 'Review the installation history for the retirement and any replacement.', tone: 'warning',
+  };
+  if (row.activationEvidence === 'none' && row.issuerLicenseStatus === 'none' && !row.installationId && row.activatedAt == null) return {
+    license: 'No license issued', activation: 'No server activated',
+    detail: 'Activate a new server through the usual setup flow when access is available. No rollover is needed.', tone: '',
+  };
+  const activation = row.installationId && requestInstant(row.activatedAt) !== null ? 'Activation recorded'
+    : row.installationId ? 'Binding recorded' : 'Activation unknown';
+  const expires = requestInstant(row.expiresAt);
+  if (row.issuerLicenseStatus === 'revoked') return {
+    license: 'Revocation recorded', activation,
+    detail: 'Review the access request for the license history. An offline server may still hold the previous license.', tone: 'warning',
+  };
+  if (row.previewRolloverAvailable === true && row.installationId) return {
+    license: 'Preview license eligible', activation,
+    detail: 'Issuer verification passed for this preview license. Review the confirmed rollover action in Access Requests.', tone: 'warning',
+  };
+  if (row.issuerLicenseStatus === 'verified' && expires !== null) return {
+    license: expires <= now ? 'License expired' : 'Current license', activation,
+    detail: 'The issuer verified the saved license and its installation binding. For live operation, check local Server Admin.',
+    tone: expires <= now ? 'warning' : 'success',
+  };
+  return {
+    license: 'License status unknown', activation,
+    detail: row.installationId ? 'Verify the issuer and installation details before choosing any rollover or replacement.'
+      : 'The available record does not establish whether a server activated.', tone: '',
+  };
+}

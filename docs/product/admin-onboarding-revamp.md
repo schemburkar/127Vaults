@@ -11,7 +11,7 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
    unknown times explicit. Expose lifecycle metadata through the authorized list
    response and show it in the drawer. Invitation and installer link generation
    are distinct, and activation is an issuer-side binding.
-2. [ ] Subscriptions. Dodo billing and paid-through are separate from installation
+2. [x] Subscriptions. Dodo billing and paid-through are separate from installation
    binding and issuer verification. Surface the existing preview eligibility
    decision and use the guarded request drawer for actions. Treat incomplete or
    contradictory records conservatively.
@@ -33,3 +33,8 @@ Server Admin observes its own API and database and keeps device evidence local.
 Access Requests verification passed for the timestamp and journey unit cases and
 both Cloudflare request→activation integration fixtures. No installer-start
 event is emitted by these flows. Older saved links may have no issuance time.
+
+Subscriptions verification passed for current issuer, pinned preview rollover, and
+settled zero-cost purchase before activation. The list exposes verification
+outcomes and binding evidence. The existing Access Requests flow owns the
+rollover confirmation and rechecks the binding before changing it.

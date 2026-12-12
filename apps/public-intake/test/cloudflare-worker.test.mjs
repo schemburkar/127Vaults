@@ -937,6 +937,8 @@ for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval
   const activation = await f.post(`${a.base}/activate`, { installationId }, a.token);
   assert.equal(activation.status, 200, await activation.clone().text());
   const dates = await activation.json(); assert.equal(Date.parse(dates.expiresAt) - Date.parse(dates.activatedAt), 10 * 86400000);
+  assert.equal((await listRow()).issuerLicenseStatus, 'verified');
+  assert.equal((await listRow()).activationEvidence, 'recorded');
   const license = await (await f.get(`${a.base}/license`, a.token)).text();
   const payload = verifyLicenseFile(license, f.publicKeys, installationId); assert.equal(payload.maxActiveUsers, 5);
   assert.equal((await f.post(`${a.base}/activate`, { installationId: randomUUID() }, a.token)).status, 409);
@@ -1447,6 +1449,13 @@ test('a settled zero-cost purchase with no server activates on the current issue
     settlement: { version: 1, entitled: true, state: 'settled_discounted', mode, subscriptionId, periodEnd: paidThrough },
   } });
   assert.equal((await store.get(id)).trial.license, undefined);
+  const listBefore = await (await f.get(admin, f.operatorToken)).json();
+  const subscription = listBefore.requests.find(row => row.id === id);
+  assert.equal(subscription.billingStatus, 'active');
+  assert.equal(subscription.issuerLicenseStatus, 'none');
+  assert.equal(subscription.activationEvidence, 'none');
+  assert.equal(subscription.previewRolloverAvailable, false);
+  assert.equal(subscription.license, undefined);
   const installationId = randomUUID();
   assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
   const installed = await store.get(id);
