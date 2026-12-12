@@ -9,6 +9,29 @@ import { createServer, request as httpRequest } from 'node:http';
 import { createLocalSites, defaultOrigins, validateOrigins, validatePreviewDirectory } from './local.mjs';
 import { stageSite, siteAssets, repository } from './assets.mjs';
 import { verifyLicenseFile } from '../../apps/server/src/license-status.mjs';
+import { adminSessionHeaders } from '../ops/admin-session.mjs';
+
+test('release runner enrolls beside an existing Admin device and can verify readiness', async t => {
+  const directory = await mkdtemp(join(tmpdir(), '127v-admin-existing-'));
+  const runnerDirectory = await mkdtemp(join(tmpdir(), '127v-admin-runner-'));
+  let local;
+  t.after(async () => {
+    await local?.close();
+    await Promise.all([directory, runnerDirectory].map(path => rm(path, { recursive: true, force: true })));
+  });
+  local = await createLocalSites({ directory });
+  const origin = local.origins.admin;
+  const fetchImpl = (url, options) => local.testRequest('admin', new URL(url).pathname, options);
+  const readiness = origin + '/api/access-admin/readiness';
+  const signIn = secretsDirectory => adminSessionHeaders({ origin, secretsDirectory }, local.operatorToken, { fetchImpl });
+  const original = await signIn(directory);
+  assert.equal((await fetchImpl(readiness, { headers: original })).status, 200);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const runner = await signIn(runnerDirectory);
+    assert.equal((await fetchImpl(readiness, { headers: runner })).status, 200);
+  }
+  assert.equal((await fetchImpl(readiness, { headers: original })).status, 200);
+});
 
 test('purchase preview links to local signup and keeps checkout disabled', async t => {
   const directory = await mkdtemp(join(tmpdir(), '127v-signup-preview-'));

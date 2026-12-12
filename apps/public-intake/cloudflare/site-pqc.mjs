@@ -118,16 +118,22 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
   }else{
    const payload=await seal({publicKey:b.publicKey,keyId:b.keyId,origin,realm},key,`site-pqc-key:${saved.id}`);
    const statements=[];
-   if(saved.mode==='recover'){
+   if(saved.mode==='enroll'&&!saved.initial&&!saved.approver&&!saved.approvalId){
+    if(state.recoveryRequired)reject(403,'pqc_device_required');
+    // Ordinary enrollment only needs one atomic write. Keep the device limit
+    // in that statement so concurrent enrollments cannot exceed it.
+    const inserted=await store.db.prepare('INSERT INTO site_pqc_keys (id,account,payload,created_at) SELECT ?,?,?,? WHERE (SELECT count(*) FROM site_pqc_keys WHERE account = ? AND revoked_at IS NULL) < 10 RETURNING id')
+     .bind(saved.id,account,payload,now,account).first();
+    if(!inserted)reject(409,'pqc_state_changed');
+   }else if(saved.mode==='recover'){
     recoveryCode='127V-R1-'+token();
     const next=await limitIdentity(store.limiterKey,`site-pqc-recovery:${account}:${recoveryCode}`);
     statements.push(store.db.prepare('INSERT INTO site_pqc_keys (id,account,payload,created_at) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ? AND digest = ? AND version = ?)').bind(saved.id,account,payload,now,account,saved.recoveryDigest,saved.recoveryVersion));
     statements.push(store.db.prepare('UPDATE site_pqc_keys SET revoked_at = ? WHERE account = ? AND id != ? AND EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ? AND digest = ? AND version = ?)').bind(now,account,saved.id,account,saved.recoveryDigest,saved.recoveryVersion));
     statements.push(store.db.prepare('UPDATE site_pqc_recovery SET digest = ?,version = version + 1 WHERE account = ? AND digest = ? AND version = ?').bind(next,account,saved.recoveryDigest,saved.recoveryVersion));
    }else{
-    let guard=saved.initial?'NOT EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ?) AND NOT EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ?)':saved.approver?'EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ? AND id = ? AND revoked_at IS NULL)':'? = ?';
-    const args=saved.initial?[account,account]:[account,saved.approver||account];
-    if(!saved.initial&&!saved.approver&&state.recoveryRequired)reject(403,'pqc_device_required');
+    let guard=saved.initial?'NOT EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ?) AND NOT EXISTS (SELECT 1 FROM site_pqc_recovery WHERE account = ?)':'EXISTS (SELECT 1 FROM site_pqc_keys WHERE account = ? AND id = ? AND revoked_at IS NULL)';
+    const args=saved.initial?[account,account]:[account,saved.approver];
     if(saved.approvalId){guard+=' AND EXISTS (SELECT 1 FROM site_pqc_challenges WHERE id = ? AND account = ? AND expires_at > ?)';args.push(saved.approvalId,account,now);}
     statements.push(store.db.prepare(`INSERT INTO site_pqc_keys (id,account,payload,created_at) SELECT ?,?,?,? WHERE ${guard} AND (SELECT count(*) FROM site_pqc_keys WHERE account = ? AND revoked_at IS NULL) < 10`).bind(saved.id,account,payload,now,...args,account));
     if(saved.approvalId)statements.push(store.db.prepare('DELETE FROM site_pqc_challenges WHERE id = ? AND account = ?').bind(saved.approvalId,account));
@@ -136,7 +142,10 @@ export async function handleSitePqc(request,env,store,now,{realm,origin,principa
      statements.push(store.db.prepare('INSERT INTO site_pqc_recovery (account,digest) SELECT ?,? WHERE EXISTS (SELECT 1 FROM site_pqc_keys WHERE id = ? AND account = ?) ON CONFLICT(account) DO NOTHING').bind(account,digest,saved.id,account));
     }
    }
-   const result=await store.db.batch(statements);if(result[0].meta.changes!==1)reject(409,'pqc_state_changed');
+   if(statements.length){
+    const result=await store.db.batch(statements);
+    if(result[0].meta.changes!==1)reject(409,'pqc_state_changed');
+   }
   }
   return json(200,{authenticated:true,...(recoveryCode?{recoveryCode}:{})},{'Set-Cookie':await createSession({...principal,pqcId:saved.id})});
  }

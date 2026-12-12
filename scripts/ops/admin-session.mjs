@@ -24,7 +24,7 @@ export async function adminSessionHeaders(config,token,{fetchImpl=fetch,headers=
   let response;
   for(let attempt=0;;attempt++){try{response=await fetchImpl(origin+'/api/access-admin/'+path,{method:value===undefined?'GET':'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{}),...(primary?{Authorization:'Bearer '+token}:{})},...(value===undefined?{}:{body:JSON.stringify(value)}),redirect:'error',signal:AbortSignal.timeout(20000)});break;}catch(error){if(attempt>=2||!(primary||value===undefined)||!(error instanceof TypeError||['AbortError','TimeoutError'].includes(error.name)))throw error;}}
   const text=await rawBody(response,16384);let result;try{result=JSON.parse(text);}catch{throw Error('Invalid operator device response');}
-  if(!response.ok)throw Error('Operator PQ sign-in failed: '+(/^[a-z_]{1,64}$/.test(result.error??'')?result.error:response.status));
+  if(!response.ok)throw Error(`Operator PQ sign-in failed at ${path} (HTTP ${response.status}): ${/^[a-z_]{1,64}$/.test(result.error??'')?result.error:'unexpected_response'}`);
   const next=response.headers.get('set-cookie')?.split(';')[0];if(next){const name=next.split('=')[0];cookie=cookie.split('; ').filter(v=>v&&!v.startsWith(name+'=')).concat(next).join('; ');}
   return result;
  };
