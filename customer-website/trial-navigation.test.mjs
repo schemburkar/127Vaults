@@ -104,7 +104,8 @@ test('Manage replacement submits the current server identity without requiring a
   const record = { replacementReady: true, installationId: null };
   const context = vm.createContext({ $: id => nodes[id], currentInstallationId: 'current-public-installation-fixture',
     api: async (path, input) => { requests.push({ path, input }); return { json: async () => record }; },
-    loadedRecord: {}, setupLinkRequest: 0, showSetupLink: value => cleared.push(Object.keys(value)),
+    loadedRecord: { conversionInstallationId: 'fixture-old-id' }, setupLinkRequest: 0, showSetupLink: value => cleared.push(Object.keys(value)),
+    showInstaller: (value, options) => { assert.equal(value.conversionInstallationId, null); assert.equal(options.readLink, false); },
     showLicense: value => assert.equal(value.replacementReady, true), loadInstallerLink: async generate => reads.push(generate), status: () => {} });
   vm.runInContext('globalThis.submit = ' + match[1] + '\n};', context);
   await context.submit({ preventDefault() {} });
@@ -159,4 +160,25 @@ test('a delayed setup link read cannot restore the retired binding’s link', as
   await first;
   assert.equal(node('installer-setup-value').value, '');
   assert.equal(node('copy-installer-invitation').hidden, true);
+});
+
+test('retirement restores the manual activation form after conversion', () => {
+  const renderer = source.slice(source.indexOf('function showLicense('), source.indexOf('async function download('));
+  const nodes = new Map(), moved = [];
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      hidden: false, querySelector() { return this; }, nextElementSibling: {},
+      insertBefore: () => moved.push(id),
+    });
+    return nodes.get(id);
+  };
+  node('trial-installer').hidden = true;
+  const context = vm.createContext({ $: node, currentInstallationId: null, document: { querySelector: node } });
+  vm.runInContext(renderer + '\nshowLicense({ conversionInstallationId: "fixture-old-binding" });\n' +
+    'showLicense({ replacementReady: true, expiresAt: "2099-01-01" });', context);
+  assert.deepEqual(moved, ['trial-conversion', 'trial-prepare']);
+  assert.equal(node('installation-id').value, '');
+  assert.equal(node('installation-id').readOnly, false);
+  assert.equal(node('trial-prepare').hidden, false);
+  assert.match(node('trial-next').textContent, /Open Manual setup/);
 });

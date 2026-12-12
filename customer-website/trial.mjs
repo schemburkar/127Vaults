@@ -34,7 +34,7 @@ async function api(action = '', value) {
   }
   return response;
 }
-function showInstaller(record) {
+function showInstaller(record, { readLink = true } = {}) {
   // Activation/replacement responses contain license state, without a catalogue.
   if (!Array.isArray(record.artifacts)) return;
   const installers = record.artifacts.filter(asset => asset.product === 'installer' && !asset.supporting);
@@ -51,7 +51,7 @@ function showInstaller(record) {
   $('trial-installer-command').textContent = Object.entries(commands)
     .filter(([platform]) => platforms.has(platform)).map(([, command]) => command).join('\n\n')
     || 'Follow the installer instructions for your package.';
-  void loadInstallerLink();
+  if (readLink) void loadInstallerLink();
   $('trial-installer-command-help').textContent = 'Copy your setup link below, run the installer from the extracted folder, and paste the link when prompted. The link gives the installer access to your authorized downloads and license setup.';
 }
 let setupLinkTimer, setupLinkRequest = 0;
@@ -118,6 +118,10 @@ function showLicense(record) {
     $('trial-conversion').insertBefore($('trial-activate'), $('trial-conversion').querySelector('pre'));
     $('installation-id').value = record.conversionInstallationId;
     $('installation-id').readOnly = true;
+  } else if ($('installation-id').readOnly) {
+    $('trial-prepare').insertBefore($('trial-activate'), $('trial-dates'));
+    $('installation-id').value = '';
+    $('installation-id').readOnly = false;
   }
   $('trial-activate').hidden = Boolean(record.installationId);
   $('trial-license').hidden = !record.installationId;
@@ -264,10 +268,12 @@ $('replacement-request').addEventListener('submit', async event => {
   const button = $('replacement-request').querySelector('button'); button.disabled = true;
   try {
     const record = await (await api('/retire-installation', { installationId: currentInstallationId, retired: $('replacement-retired').checked })).json();
-    loadedRecord = { ...loadedRecord, ...record };
+    // Retirement clears the server-side conversion binding. Its compact response omits the conversion field.
+    loadedRecord = { ...loadedRecord, ...record, conversionInstallationId: null };
     setupLinkRequest++;
     showSetupLink({});
     $('replacement-retired').checked = false;
+    showInstaller(loadedRecord, { readLink: false });
     showLicense(loadedRecord);
     status('Previous server binding retired. Its license expiry and limits carry over to the new installation.');
     if ($('trial-installer').hidden) {
