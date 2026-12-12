@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareRequestTimes, requestInstant, requestJourney, requestNextStep, subscriptionInstallation } from '../../../admin-website/request-data.mjs';
+import { compareRequestTimes, requestInstant, requestJourney, requestNextStep, subscriptionInstallation, followUpFilter, hasInstallationEvidence } from '../../../admin-website/request-data.mjs';
 
 const at = '2026-11-09T15:00:00.000Z';
 const later = '2026-11-09T16:00:00.000Z';
@@ -62,4 +62,25 @@ test('operator guidance offers the existing applicable action with conservative 
   assert.equal(requestNextStep({ ...approved, replacementReady: true, canPreviewInvitation: true }, now).action, 'invitation');
   assert.equal(requestNextStep({ ...approved, replacementReady: true, canPreviewInvitation: true, expiresAt: at }, now).action, undefined);
   assert.match(requestNextStep({ ...approved, installationId: 'fixture', issuerLicenseStatus: 'unverified' }, now).detail, /Verify the issuer/);
+});
+
+
+test('follow-up distinguishes open requests, activation, issuer verification and missing evidence', () => {
+  const active = { state: 'approved', billingStatus: 'active' };
+  const now = Date.parse(later);
+  const unactivated = { ...active, issuerLicenseStatus: 'none', activationEvidence: 'none' };
+  const legacy = { ...active, installationId: 'existing', issuerLicenseStatus: 'unverified' };
+  const classify = (surface, row) => [...followUpFilter(surface).classify(row, now)];
+  assert.deepEqual(classify('requests', { state: 'requested' }), ['review']);
+  assert.deepEqual(classify('subscriptions', unactivated), ['unactivated']);
+  assert.deepEqual(classify('subscriptions', active), ['unavailable']);
+  assert.deepEqual(classify('subscriptions', legacy), ['unverified-binding']);
+  assert.deepEqual(classify('subscriptions', { ...legacy, issuerLicenseStatus: undefined }), ['unverified-binding']);
+  assert.deepEqual(classify('subscriptions', { ...legacy, previewRolloverAvailable: true, billingStatus: 'past_due' }), ['billing', 'rollover']);
+  assert.deepEqual(classify('requests', { ...unactivated, setupLinkIssuedAt: at, setupLinkExpiresAt: at }), ['invitation', 'unactivated']);
+  assert.deepEqual(classify('licenses', { ...active, replacementReady: true, expiresAt: at }), ['replacement', 'expiry']);
+  assert.equal(hasInstallationEvidence(unactivated), false);
+  assert.equal(hasInstallationEvidence({ ...active, activationEvidence: 'recorded' }), true);
+  assert.equal(hasInstallationEvidence(legacy), true);
+  assert.equal(subscriptionInstallation({ ...active, expiresAt: later, issuerLicenseStatus: 'verified' }, now).kind, 'unavailable');
 });

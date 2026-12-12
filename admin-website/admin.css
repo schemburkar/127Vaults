@@ -77,3 +77,6 @@ body .button.danger { color:#ffbcc6; border-color:#8f3e51; background:#38202d; }
   .admin-topbar { min-height: 64px; height: auto; padding-block: 10px; flex-wrap: wrap; row-gap: 8px; }
   .workspace-breadcrumb, .topbar-tools { flex-wrap: wrap; min-width: 0; }
 }
+.grid-follow-up { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: 12px; }
+.grid-follow-up select { background: #0d1423; color: var(--text); border: 1px solid #35435b; border-radius: 7px; padding: .6rem; max-width: 100%; min-width: 0; }
+.grid-follow-up select:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }

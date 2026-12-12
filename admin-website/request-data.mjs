@@ -91,38 +91,46 @@ export function requestJourney(row, now = Date.now()) {
 
 export function subscriptionInstallation(row, now = Date.now()) {
   if (row.replacementReady || row.replacementRequest) return {
-    license: row.replacementReady ? 'Previous license retired' : 'Replacement requested',
+    kind: 'replacement', license: row.replacementReady ? 'Previous license retired' : 'Replacement requested',
     activation: 'Replacement pending',
     detail: 'Use the access request and its installation history to review the replacement.',
     tone: 'warning',
   };
   if (!row.installationId && (row.retiredInstallationId || row.retiredInstallations?.length)) return {
-    license: 'Previous license retired', activation: 'Installation retired',
+    kind: 'retired', license: 'Previous license retired', activation: 'Installation retired',
     detail: 'Review the installation history for the retirement and any replacement.', tone: 'warning',
   };
   if (row.activationEvidence === 'none' && row.issuerLicenseStatus === 'none' && !row.installationId && row.activatedAt == null && !(row.replacementCount > 0)) return {
-    license: 'No license issued', activation: 'No server activated',
+    kind: 'unactivated', license: 'No license issued', activation: 'No server activated',
     detail: 'Activate a new server through the usual setup flow when access is available. No rollover is needed.', tone: '',
   };
-  const activation = row.installationId && requestInstant(row.activatedAt) !== null ? 'Activation recorded'
-    : row.installationId ? 'Binding recorded' : 'Activation unknown';
+  const bindingRecorded = typeof row.installationId === 'string' && row.installationId.length > 0;
+  const activation = bindingRecorded && requestInstant(row.activatedAt) !== null ? 'Activation recorded'
+    : bindingRecorded ? 'Binding recorded' : 'Activation unknown';
   const expires = requestInstant(row.expiresAt);
   if (row.issuerLicenseStatus === 'revoked') return {
-    license: 'Revocation recorded', activation,
+    kind: 'revoked', license: 'Revocation recorded', activation,
     detail: 'Review the access request for the license history. An offline server may still hold the previous license.', tone: 'warning',
   };
-  if (row.previewRolloverAvailable === true && row.installationId) return {
-    license: 'Preview license eligible', activation,
+  if (row.state === 'closed') return {
+    kind: 'closed', license: 'Access closed', activation,
+    detail: 'Review the closure in Access Requests.', tone: '',
+  };
+  if (row.previewRolloverAvailable === true && bindingRecorded) return {
+    kind: 'rollover', license: 'Preview license eligible', activation,
     detail: 'Issuer verification passed for this preview license. Review the confirmed rollover action in Access Requests.', tone: 'warning',
   };
-  if (row.issuerLicenseStatus === 'verified' && expires !== null) return {
+  if (row.issuerLicenseStatus === 'verified' && bindingRecorded && expires !== null) return {
+    kind: expires <= now ? 'expired' : 'current',
     license: expires <= now ? 'License expired' : 'Current license', activation,
     detail: 'The issuer verified the saved license and its installation binding. For live operation, check local Server Admin.',
     tone: expires <= now ? 'warning' : 'success',
   };
+  const unverifiedBinding = bindingRecorded && (row.issuerLicenseStatus == null || row.issuerLicenseStatus === 'unverified');
   return {
-    license: 'License status unknown', activation,
-    detail: row.installationId ? 'Verify the issuer and installation details before choosing any rollover or replacement.'
+    kind: unverifiedBinding ? 'unverified-binding' : 'unavailable',
+    license: unverifiedBinding ? 'Unverified license binding' : 'License status unknown', activation,
+    detail: bindingRecorded ? 'Verify the issuer and installation details before choosing any rollover or replacement.'
       : 'The available record does not establish whether a server activated.', tone: '',
   };
 }
@@ -169,4 +177,52 @@ export function requestNextStep(row, now = Date.now()) {
     ? { action: 'extend-link', detail: 'Review whether to extend the existing invitation or replace its URL before sharing it again.' }
     : { action: 'invitation', detail: 'Review the invitation and its delivery status. The customer can then open Downloads and setup.' };
   return { detail: 'Direct the customer to the approved access record in Manage when downloads are available.' };
+}
+
+
+export function hasInstallationEvidence(row) {
+  return Boolean(row.installationId || row.activatedAt != null || row.activationEvidence === 'recorded'
+    || row.replacementReady || row.replacementRequest || row.replacementCount > 0
+    || row.retiredInstallationId || row.retiredInstallations?.length);
+}
+
+export const billingNeedsAttention = row => ['failed', 'on_hold', 'past_due', 'checkout_pending'].includes(row.billingStatus);
+
+export function followUpFilter(surface) {
+  const reasons = [
+    ...(surface === 'requests' ? [['review', 'Request review'], ['invitation', 'Invitation follow-up']] : []),
+    ...(surface === 'subscriptions' ? [['billing', 'Billing issue']] : []),
+    ['replacement', 'Replacement'],
+    ['rollover', 'Verified preview rollover'],
+    ['expiry', 'Expired access or license'],
+    ['revoked', 'Revocation recorded'],
+    ['unverified-binding', 'Unverified binding'],
+    ['unavailable', 'Details unavailable'],
+    ...(surface === 'licenses' ? [] : [['unactivated', 'Awaiting activation']]),
+  ];
+  return {
+    reasons,
+    classify(row, now) {
+      const installation = subscriptionInstallation(row, now);
+      const expired = value => {
+        const at = requestInstant(value);
+        return at !== null && at <= now;
+      };
+      const matches = new Set();
+      if (surface === 'requests') {
+        if (row.state === 'requested' || row.state === 'trial_pending') matches.add('review');
+        if (row.state === 'approved' && !hasInstallationEvidence(row)
+          && (row.setupLinkSuperseded || expired(row.setupLinkExpiresAt)
+            || row.canPreviewInvitation && (expired(row.linkExpiresAt)
+              || ['bounced', 'unknown', 'unconfirmed', 'limited', 'expired'].includes(row.emailState)))) matches.add('invitation');
+      }
+      if (surface === 'subscriptions' && billingNeedsAttention(row)) matches.add('billing');
+      if (['replacement', 'retired'].includes(installation.kind)) matches.add('replacement');
+      if (['rollover', 'unverified-binding', 'revoked'].includes(installation.kind)) matches.add(installation.kind);
+      if (row.state === 'approved' && (expired(row.expiresAt) || expired(row.entitlementExpiresAt))) matches.add('expiry');
+      if (row.state === 'approved' && installation.kind === 'unavailable') matches.add('unavailable');
+      if (row.state === 'approved' && installation.kind === 'unactivated') matches.add('unactivated');
+      return matches;
+    },
+  };
 }
