@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import wasm from '../apps/server/wasm-auth/vaults_browser_fixture.cjs';
 import { registrationActivationBytes, authenticationContextHash } from '../apps/server/src/opaque-adapter.mjs';
@@ -9,8 +9,8 @@ import { PQC_PURPOSE } from '../packages/sync/src/pqc.mjs';
 import { enrollPqcDevice, pqcDeviceProof, pqcDeviceSignature } from '../apps/web/src/pqc-device.mjs';
 import { registrationFixtureRequest } from './release/registration-fixture.mjs';
 
-const endpoint=process.argv[2],caPath=process.argv[3],bootstrapPath=process.argv[4];
-if(!endpoint||!caPath||!bootstrapPath)throw Error('Usage: node scripts/live-mvp-acceptance.mjs <https-url> <ca.crt> <bootstrap.txt>');
+const endpoint=process.argv[2],caPath=process.argv[3],bootstrapPath=process.argv[4],stage=process.argv[5];
+if(!endpoint||!caPath||!bootstrapPath||stage && stage !== '--owner-only')throw Error('Usage: node scripts/live-mvp-acceptance.mjs <https-url> <ca.crt> <bootstrap.txt> [--owner-only]');
 process.env.NODE_EXTRA_CA_CERTS=caPath;
 const origin=new URL(endpoint).origin;
 const b64=x=>Buffer.from(x).toString('base64url'),un=x=>Buffer.from(x,'base64url');
@@ -35,8 +35,11 @@ async function registerCandidate({accountId,deviceId,username,email,password,sec
 }
 const bootstrap=(bootstrapPath==='-'?await new Promise((resolve,reject)=>{let value='';process.stdin.setEncoding('ascii');process.stdin.on('data',x=>value+=x);process.stdin.on('end',()=>resolve(value));process.stdin.on('error',reject)}):await readFile(bootstrapPath,'ascii')).trim();
 await ceremony();
-const accountId='11111111-1111-4111-8111-111111111111',deviceId='22222222-2222-4222-8222-222222222222',password=new TextEncoder().encode('fictitious password 127vaults'),secret=new Uint8Array(32).fill(7);
-const privateKey=createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),Buffer.alloc(32,9)]),format:'der',type:'pkcs8'}),publicKey=createPublicKey(privateKey),keys={privateKey,publicKey},publicRaw=publicKey.export({format:'der',type:'spki'}).subarray(-32),core=new wasm.ExperimentalEcf1Core();
+const accountId=stage ? uuid() : '11111111-1111-4111-8111-111111111111';
+const deviceId=stage ? uuid() : '22222222-2222-4222-8222-222222222222';
+const password=new TextEncoder().encode(stage ? randomBytes(32).toString('hex') : 'fictitious password 127vaults');
+const secret=stage ? randomBytes(32) : new Uint8Array(32).fill(7);
+const privateKey=createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),(stage ? randomBytes(32) : Buffer.alloc(32,9))]),format:'der',type:'pkcs8'}),publicKey=createPublicKey(privateKey),keys={privateKey,publicKey},publicRaw=publicKey.export({format:'der',type:'spki'}).subarray(-32),core=new wasm.ExperimentalEcf1Core();
 // Registration binding reveals only public installation/account/device context.
 const initial=wasm.ExperimentalOpaqueBridge.client_registration_start(secret,password);
 const rs=await call('/api/v1/onboarding/register',{method:'POST',body:registrationFixtureRequest({accountId,deviceId,request:b64(initial.message()),token:bootstrap,email:null},process.env.VAULTS_BASELINE_REGISTRATION==='1')});
@@ -78,6 +81,11 @@ if (protection?.available) {
     }});
   await call('/api/v1/vaults',{cookie:sessionCookie,expected:401});
   assert.deepEqual(await login(),{available:true,authenticated:true});
+}
+
+if (stage === '--owner-only') {
+  console.log('First owner enrolled and authenticated.');
+  process.exit(0);
 }
 
 async function signedMutation(kind,itemId,vaultId,catalogue,index,body){

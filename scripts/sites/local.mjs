@@ -67,7 +67,7 @@ async function localAssetService(site) {
     return new Response(request.method === 'HEAD' ? null : files.get(file), { headers: { ...headers, 'Content-Type': types[file.split('.').at(-1)] ?? 'application/octet-stream' } });
   };
 }
-export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false, allowClassicalIssuer = false, tls, portalBindings = {}, outboundService, proxyHeaders = {}, onProxyError } = {}) {
+export async function createLocalSites({ directory = join(repository, '.tools', 'site-preview'), origins = defaultOrigins, manualMail = false, purchasePreview = false, allowClassicalIssuer = false, sampleInstaller = false, tls, portalBindings = {}, outboundService, proxyHeaders = {}, onProxyError } = {}) {
   origins = validateOrigins(origins,{https:Boolean(tls)}); directory = validatePreviewDirectory(directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   directory = validatePreviewDirectory(await realpath(directory));
@@ -98,6 +98,11 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
       issuerPublicKeys: { trial: createPublicKey(issuerKey).export({ type: 'spki', format: 'pem' }) },
       artifacts: [{ id: 'server', filename: 'local-preview-server.tar', label: 'Sample server package for local preview only',
         objectKey: 'releases/local/server.tar', etag: createHash('md5').update(archive).digest('hex'), sha256, sizeBytes: Buffer.byteLength(archive) }] };
+    if (sampleInstaller) catalogue.artifacts.push({
+      ...catalogue.artifacts[0], id: 'installer-linux', filename: 'local-preview-installer-linux.tar.gz',
+      label: 'Installer / Linux sample only', objectKey: 'releases/local/installer-linux.tar.gz',
+      product: 'installer', platform: 'linux-amd64',
+    });
     const catalogueSource = JSON.stringify(catalogue);
     const base = { modules: true,
       compatibilityDate: '2026-07-01', compatibilityFlags:['webcrypto_modern_algorithms'], outboundService: outboundService || (() => new Response('External services are disabled in local preview.', { status: 503 })) };
@@ -141,7 +146,7 @@ export async function createLocalSites({ directory = join(repository, '.tools', 
         database.prepare('INSERT INTO local_site_migrations (name) VALUES (?)').bind(name)]);
     }
     const bucket = await mf.getR2Bucket('ARTIFACTS', 'admin');
-    await bucket.put('releases/local/server.tar', archive, { customMetadata: { sha256 } });
+    for (const asset of catalogue.artifacts) await bucket.put(asset.objectKey, archive, { customMetadata: { sha256 } });
     await bucket.put(control.TRIAL_CATALOGUE_KEY, catalogueSource);
     const workers = {};
     for (const surface of ['public', 'admin', 'customer']) workers[surface] = await mf.getWorker(surface);

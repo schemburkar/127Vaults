@@ -216,3 +216,58 @@ The branch retains the passing native Linux Desktop compile check from the
 previous slice. Signed Windows and Mac packages, OS trust prompts, and
 first-owner enrollment on a real installation still require platform
 acceptance. No further actionable Cloud backlog is identified for this slice.
+
+## Connected setup verification
+
+- [x] Complete a synthetic request in Global Admin and generate its setup link
+  in authenticated Manage. Read and verify the fixture installer download
+  through that grant. Transfer the resulting signed license to a disposable
+  Linux server provisioned with the same installation ID.
+- [x] Compare Global Admin and local Server Admin while the license is bound
+  and the first owner is pending, then enroll and authenticate the owner using
+  the existing OPAQUE acceptance client. Verify the local owner, active device
+  registration and seat usage. Refresh Manage after activation to see the
+  updated binding.
+- [x] Retire the old binding from Manage, reject its stale setup grant, and
+  activate a second disposable installation through a new grant. Verify the
+  original expiry, both Global Admin binding states and the clean replacement's
+  local owner readiness. The old local server still reads its existing license.
+- [x] Settle a different Personal checkout at zero cost through the intercepted
+  provider and real billing reconciliation. Leave it unactivated and confirm
+  it appears under Awaiting activation with zero rollover eligibility.
+
+Run the connected scenario after preparing the pinned WASM fixture. Use
+`VAULTS_PLAYWRIGHT_MODULE` and `VAULTS_BROWSER_EXECUTABLE` as described above.
+
+```sh
+docker pull postgres:17-bookworm
+node scripts/admin-directory-smoke.mjs --docker --onboarding
+```
+
+The runner uses actual staged Admin and Manage pages, local workerd, disposable
+PostgreSQL databases, and the source server's provisioning and HTTPS entry
+points. Mail is captured locally. The in-memory coupon provider intercepts
+every payment request. The harness pins only its own ephemeral TLS certificates
+in Chromium. It verifies the license files issued by that run and authenticates
+through the real onboarding and device-protection endpoints.
+
+Manage now has a manual **Refresh license status** action for installations
+activated outside the browser. It reads the existing authorized record and
+updates the binding and next step. A binding transition discards the displayed
+setup grant before checking the current one. No status polling or operating
+state is inferred by Manage.
+
+### Remaining verification
+
+- **Cloud**. The installer asset used here is a fixture download. The harness
+  exercises its versioned API requests and uses the returned license in the
+  source server. Packaged Linux acceptance remains open. The extracted release
+  smoke requires a matching server archive, fixture issuer input, and its
+  Podman and Compose toolchain. This Cloud workspace has Docker and Compose,
+  and no release archive or Podman binary was available for that workflow.
+  Installation of packaged renewal settings and their online refresh were
+  outside this connected scenario.
+- **Real platforms**. Signed Windows and Mac installers, native Desktop
+  first-owner UX, and platform trust prompts still require acceptance on real
+  target machines. The source-server run and previous native Linux compile
+  check cover the Cloud stages described above.
