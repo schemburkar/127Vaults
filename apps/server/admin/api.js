@@ -5,6 +5,7 @@ export class ApiError extends Error {
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string';
 const integer = value => Number.isSafeInteger(value) && value >= 0;
+const optionalCount = value => value == null || integer(value);
 const timestamp = value => text(value) && Number.isFinite(new Date(value).getTime());
 const optionalTimestamp = value => value === null || value === undefined || timestamp(value);
 
@@ -22,14 +23,15 @@ export function validResponse(path, method, value) {
   }
   if (kind === 'overview') {
     return text(value.status) && timestamp(value.checkedAt) && integer(value.schemaVersion) && integer(value.expectedSchemaVersion)
-      && object(value.users) && integer(value.users.users) && integer(value.users.active_users) && integer(value.activeDevices)
-      && (value.users.active_owners === undefined || integer(value.users.active_owners))
-      && (value.users.sign_in_blocked === undefined || integer(value.users.sign_in_blocked))
+      && (value.users === null || object(value.users) && integer(value.users.users) && integer(value.users.active_users)
+        && optionalCount(value.users.active_owners) && optionalCount(value.users.sign_in_blocked))
+      && (value.activeDevices === null || integer(value.activeDevices))
+      && (value.installationState === undefined || ['registered', 'missing', 'unknown'].includes(value.installationState))
       && (value.configuration === undefined || object(value.configuration) && integer(value.configuration.operatorCount)
         && typeof value.configuration.smtpConfigured === 'boolean' && typeof value.configuration.subscriptionRefreshConfigured === 'boolean'
         && optionalTimestamp(value.configuration.tlsExpiresAt))
-      && (value.devices === undefined || object(value.devices) && ['rotationRequired', 'stale', 'unknownProtection'].every(key => integer(value.devices[key])))
-      && (value.invitations === undefined || object(value.invitations) && integer(value.invitations.pending) && integer(value.invitations.expired))
+      && (value.devices === undefined || object(value.devices) && ['rotationRequired', 'stale', 'unknownProtection'].every(key => value.devices[key] === null || integer(value.devices[key])))
+      && (value.invitations === undefined || object(value.invitations) && ['pending', 'expired'].every(key => value.invitations[key] === null || integer(value.invitations[key])))
       && (!value.backup || object(value.backup) && text(value.backup.state) && (value.backup.detail === undefined || text(value.backup.detail))
         && optionalTimestamp(value.backup.lastBackupAt) && optionalTimestamp(value.backup.lastRestoreCheckAt)
         && optionalTimestamp(value.backup.lastAttemptAt) && (value.backup.lastAttemptOutcome == null || ['success','failed'].includes(value.backup.lastAttemptOutcome))

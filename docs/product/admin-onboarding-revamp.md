@@ -15,7 +15,7 @@ Cloud branch `admin-onboarding-revamp` starts at pushed main
    binding and issuer verification. Surface the existing preview eligibility
    decision and use the guarded request drawer for actions. Treat incomplete or
    contradictory records conservatively.
-3. [ ] Server Admin. Trace authenticated local health, license enforcement, seat
+3. [x] Server Admin. Trace authenticated local health, license enforcement, seat
    usage, account directory and device queries. Present separate setup and
    readiness signals with local actions and clear fallbacks.
 4. [ ] Manage. Put installer onboarding first, retain manual step links, explain
@@ -38,3 +38,11 @@ Subscriptions verification passed for current issuer, pinned preview rollover, a
 settled zero-cost purchase before activation. The list exposes verification
 outcomes and binding evidence. The existing Access Requests flow owns the
 rollover confirmation and rechecks the binding before changing it.
+
+Server Admin uses the authenticated local overview and directory endpoints.
+The installation singleton proves local identity, the license loader verifies the
+installed license and reports effective access, and SQL account and device rows
+show enrollment. Active device registrations do not measure concurrent
+connections. Seat use is scoped to the installation and can be unavailable even
+when the signed license is readable. Chromium passed the real admin handler's
+synthetic browser harness at 1440, 390 and 320 pixels.

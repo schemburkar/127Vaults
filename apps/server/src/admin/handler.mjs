@@ -137,18 +137,24 @@ export function createAdminHandler({ pool, operators, origin, vaultOrigin = orig
     try {
       if (path === '/api/admin/overview') {
         const checkedAt = new Date(now());
-        let license = null;
-        if (loadEntitlement) {
-          try {
-            const { rows } = await pool.query('SELECT id FROM vaults.installation WHERE singleton=true');
-            const installation = rows[0]?.id;
-            if (installation) {
-              const [status, usage] = await Promise.all([loadEntitlement(installation, checkedAt), readSeatUsage(pool, installation, checkedAt)]);
+        let license = null, installationState = 'unknown';
+        try {
+          const { rows } = await pool.query('SELECT id FROM vaults.installation WHERE singleton=true');
+          const installation = rows[0]?.id;
+          installationState = installation ? 'registered' : 'missing';
+          if (installation && loadEntitlement) {
+            const [entitlement, seats] = await Promise.allSettled([
+              loadEntitlement(installation, checkedAt), readSeatUsage(pool, installation, checkedAt),
+            ]);
+            if (entitlement.status === 'fulfilled') {
+              const status = entitlement.value;
               license = { mode: status.mode, plan: status.plan, maxActiveUsers: status.maxActiveUsers,
-                expiresAt: status.expiresAt, readOnlyUntil: status.readOnlyUntil, validation: status.validation ?? null, ...usage };
+                expiresAt: status.expiresAt, readOnlyUntil: status.readOnlyUntil, validation: status.validation ?? null,
+                clockState: status.clockState ?? null,
+                ...(seats.status === 'fulfilled' ? seats.value : { activeUsers: null, reservedSeats: null }) };
             }
-          } catch { /* The health overview remains available when license status cannot be read. */ }
-        }
+          }
+        } catch { /* Keep local health available when installation data cannot be read. */ }
         const version = await pool.query('SELECT version FROM vaults.schema_version WHERE singleton=true');
         const counts = await pool.query(`SELECT count(*)::int AS users,
           count(*) FILTER (WHERE a.enrollment_state='active' AND a.suspended_at IS NULL)::int AS active_users,
@@ -165,10 +171,10 @@ export function createAdminHandler({ pool, operators, origin, vaultOrigin = orig
           FROM vaults.invitation_records r JOIN vaults.invitation_emails e ON e.tenant_id=r.tenant_id AND e.id=r.id
           WHERE r.revoked_at IS NULL AND e.redeemed_at IS NULL`);
         const deviceCounts = devices.rows[0];
-        json(res, 200, { status: 'online', checkedAt: checkedAt.toISOString(), schemaVersion: Number(version.rows[0]?.version), expectedSchemaVersion: schemaVersion, users: counts.rows[0], activeDevices: deviceCounts?.devices ?? 0, license,
+        json(res, 200, { status: 'online', checkedAt: checkedAt.toISOString(), schemaVersion: Number(version.rows[0]?.version), expectedSchemaVersion: schemaVersion, users: counts.rows[0] ?? null, activeDevices: deviceCounts?.devices ?? null, installationState, license,
           configuration: { operatorCount: byName.size, smtpConfigured, subscriptionRefreshConfigured, tlsExpiresAt },
-          devices: { rotationRequired: deviceCounts?.rotation_required ?? 0, stale: deviceCounts?.stale ?? 0, unknownProtection: deviceCounts?.unknown_protection ?? 0 },
-          invitations: { pending: invitations.rows[0]?.pending_invitations ?? 0, expired: invitations.rows[0]?.expired_invitations ?? 0 }, backup: await backupStatus(checkedAt) }); return true;
+          devices: { rotationRequired: deviceCounts?.rotation_required ?? null, stale: deviceCounts?.stale ?? null, unknownProtection: deviceCounts?.unknown_protection ?? null },
+          invitations: { pending: invitations.rows[0]?.pending_invitations ?? null, expired: invitations.rows[0]?.expired_invitations ?? null }, backup: await backupStatus(checkedAt) }); return true;
       }
       if (['/api/admin/users', '/api/admin/devices', '/api/admin/invitations'].includes(path)) {
         const kind = path.split('/').at(-1);

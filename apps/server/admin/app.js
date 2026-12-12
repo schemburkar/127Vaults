@@ -103,36 +103,58 @@ function login() {
     } catch (error) { state.error = message(error); state.retryUntil = Date.now() + (error.retryAfter || 0) * 1000; login(); }
   });
 }
+function localCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? String(value) : 'Unavailable';
+}
+function licenseMode(license) {
+  const labels = { active: 'Active on this server', missing: 'No license installed', 'read-only': 'Read-only',
+    locked: 'Locked', revoked: 'Revoked on this server' };
+  return Object.hasOwn(labels, license?.mode) ? labels[license.mode] : 'License status unavailable';
+}
 function setupChecklist(overview) {
-  const ready = overview.users?.active_owners > 0;
+  const owners = overview.users?.active_owners;
+  const ownerStatus = owners > 0 ? 'An active vault owner is enrolled.'
+    : owners === 0 && overview.users?.users === 0 ? 'No vault accounts exist. In Desktop, import the verified connection file and use the installer’s one-time code to create the first owner.'
+      : owners === 0 ? 'No active owner is recorded. Review account status and follow the local owner recovery procedure before attempting bootstrap.'
+        : 'Owner enrollment status is unavailable. Refresh Overview or check Users.';
   const mail = overview.configuration?.smtpConfigured;
-  return `<section class="panel"><h2>Set up your household or team</h2><ol class="list">
-    <li><strong>Create the first vault owner.</strong> ${ready ? 'An active owner is enrolled.' : 'Use the one-time code from the installer to create the first vault owner. Open the vault on this server to continue.'} <a href="${escapeHtml(state.session.vaultOrigin || location.origin)}">Open vault</a></li>
-    <li><strong>Invite people.</strong> ${mail === true ? 'Enrollment email is configured.' : mail === false ? 'Set up enrollment email before inviting people. Recipients need it to verify their address.' : 'Check enrollment email in Settings before inviting people.'}
-    <button type="button" class="text-button" data-section="${ready && mail ? 'invitations' : 'settings'}">${ready && mail ? 'Open invitations' : 'Open settings'}</button></li>
-    <li><strong>Check connectivity and HTTPS.</strong> <button type="button" class="text-button" data-section="connect">Check address, certificate and sharing instructions</button></li>
-    <li><strong>Check the license.</strong> ${escapeHtml(overview.license?.mode || "Status unavailable")}. Use Manage for subscription changes.</li>
-    <li><strong>Protect backups.</strong> ${overview.backup?.lastBackupAt ? "A verified backup receipt is recorded." : "No verified backup receipt is available."} <button type="button" class="text-button" data-section="backups">Review backup and recovery</button></li>
-    <li><strong>Connect other devices.</strong> Each person approves a new device from an already trusted vault session. Open Devices here to review enrolled devices.</li>
-  </ol></section>`;
+  const canInvite = owners > 0 && mail === true && overview.license?.mode === 'active';
+  return `<section class="panel"><h2>Setup progress</h2><ul class="list setup-status">
+    <li><strong>Vault owner.</strong> ${ownerStatus} <button type="button" class="text-button" data-section="users">View users</button></li>
+    <li><strong>Other devices.</strong> ${overview.activeDevices > 0 ? 'Active device registrations are recorded locally.'
+      : overview.activeDevices === 0 ? 'No active devices are registered.' : 'Device enrollment status is unavailable.'}
+      On the new device, verify the server connection and request approval from a trusted vault session.
+      <button type="button" class="text-button" data-section="connect">Get connection instructions</button></li>
+    <li><strong>Invite people.</strong> ${mail === true ? 'Enrollment email is configured.' : mail === false ? 'Configure enrollment email before inviting people.' : 'Check enrollment email in Settings.'}
+      ${canInvite ? '<button type="button" class="text-button" data-section="invitations">Open invitations</button>'
+        : 'Invitations require an active owner, available seats, and an active license. <button type="button" class="text-button" data-section="settings">Open settings</button>'}</li>
+    <li><strong>Backup evidence.</strong> ${overview.backup?.lastBackupAt ? 'A local backup receipt is recorded.' : 'No recent backup receipt is available.'}
+      <button type="button" class="text-button" data-section="backups">Review backup and recovery</button></li>
+  </ul></section>`;
 }
 function overview() {
   const o = state.overview.data;
   if (!o) return state.overview.loading ? '<section class="panel empty-state" role="status"><h2>Checking your server…</h2><p>Loading API, database and account status.</p></section>' : '<section class="panel empty-state"><h2>Server status is unavailable</h2><p>Retry the check to see current health.</p></section>';
   const backup = o.backup ?? { state: 'unknown' };
   const mismatch = o.schemaVersion !== o.expectedSchemaVersion;
-  return `<p class="muted">Local server health and account activity. Checked ${escapeHtml(date(o.checkedAt))}.</p>${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Accounts</span><span class="value">${escapeHtml(o.users?.users ?? '—')}</span><span class="detail">${escapeHtml(o.users?.active_users ?? '—')} active</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active devices</span><span class="value">${escapeHtml(o.activeDevices)}</span><span class="detail">Across all accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${setupChecklist(o)}${reviewQueue(o)}${licenseSummary(o.license)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><p class="muted">Health reflects the live API and database check. Unknown backup status does not confirm a recent backup.</p></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p><p class="muted">This admin session has no vault unlock state or vault keys.</p></section></div>`;
+  return `<p class="muted">Local operator console for this installation. Use Manage for subscriptions and packages. Vault owners create accounts and approve devices in the vault.</p><p class="muted">Local API and database checked ${escapeHtml(date(o.checkedAt))}.</p>${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><p class="muted">Health reflects the live API and database check. Unknown backup status does not confirm a recent backup.</p></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p><p class="muted">This admin session has no vault unlock state or vault keys.</p></section></div>`;
 }
-function licenseSummary(license) {
-  const details = license ? `<p>${escapeHtml(license.plan ?? 'License')} · ${escapeHtml(license.mode)}</p>
-    <p>${escapeHtml(seatSummary(license))}</p>
+function licenseSummary(license, installationState) {
+  const details = license ? `<p>${escapeHtml(licenseMode(license))}${license.plan ? ' · ' + escapeHtml(license.plan) : ''}</p>
+    ${license.mode === 'missing' ? '<p>Complete activation with the installer, or install the signed license for this installation from Manage.</p>' : ''}
+    ${license.clockState === 'rollback_detected' ? '<p>The server detected clock rollback. Correct its system time and review the local license clock recovery procedure.</p>' : ''}
+    ${license.mode === 'locked' && license.clockState !== 'rollback_detected' ? '<p>Check the system time and license expiry. Review the entitlement in Manage if the installed license is no longer valid.</p>' : ''}
+    <p>${Number.isSafeInteger(license.activeUsers) && Number.isSafeInteger(license.reservedSeats) ? escapeHtml(seatSummary(license)) : 'Seat usage unavailable' + (Number.isSafeInteger(license.maxActiveUsers) ? ' · ' + license.maxActiveUsers + ' licensed seats' : '')}</p>${license.maxActiveUsers != null ? '<p>Seats cover vault users and pending invitations. Device registrations are counted separately.</p>' : ''}
     ${license.expiresAt ? `<p>License expires ${escapeHtml(date(license.expiresAt))}.</p>` : ''}
     ${license.validation ? `<p>Licence validation: ${escapeHtml(license.validation.state)}. Last successful check: ${escapeHtml(date(license.validation.lastCheckedAt))}. Next scheduled check: ${escapeHtml(date(license.validation.nextCheckAt))}.</p><p>Offline allowance ends ${escapeHtml(date(license.validation.offlineUntil))}. Successful checks run every seven days when the server is used. Initial failures retry after one minute; local owner bootstrap can explicitly retry.</p>` : ''}
-    ${license.mode === 'revoked' ? '<p>This installation is retired. Writes and new users are disabled; existing users can read encrypted data for export or recovery.</p>' : ''}
+    ${license.mode === 'revoked' ? '<p>This installation has a verified local revocation. Writes and new users are disabled; existing users can read encrypted data for export or recovery.</p>' : ''}
     ${license.validation?.lastError ? `<p>Validation failure: ${escapeHtml(license.validation.lastError)}. Check outbound HTTPS/DNS, then rerun local owner setup to retry.</p>` : ''}
     ${license.validation?.state === 'overdue' ? `<p>${license.validation.offlineUntil ? 'The signed offline allowance has ended.' : 'Initial signed online validation is still required.'} Writes and new users are disabled until validation succeeds. Existing licence expiry still applies.</p>` : ''}
-    ${license.mode === 'read-only' && license.validation?.state !== 'overdue' && license.readOnlyUntil ? `<p>Read-only access ends ${escapeHtml(date(license.readOnlyUntil))}.</p>` : ''}` : '<p>License details are unavailable.</p>';
-  return `<section class="panel"><h2>Installed license and seats</h2>${details}
+    ${license.mode === 'read-only' && license.validation?.state !== 'overdue' && license.readOnlyUntil ? `<p>Read-only access ends ${escapeHtml(date(license.readOnlyUntil))}.</p>` : ''}` : '<p>License status unavailable. Refresh this check and review the license and public issuer configuration on the host.</p>';
+  const identity = installationState === 'registered' ? 'Installation identity found in the local database.'
+    : installationState === 'missing' ? 'Installation identity is missing. Check the existing host configuration and database before reinitializing.'
+      : 'Local installation identity could not be read.';
+  return `<section class="panel"><h2>Local license and seats</h2><p>${identity}</p>${details}
     <a href="https://manage.127vaults.com/" rel="noreferrer">Manage subscription</a></section>`;
 }
 function roles() {

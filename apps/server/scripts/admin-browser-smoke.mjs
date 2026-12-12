@@ -81,7 +81,8 @@ async function bounded(promise, label) {
   finally { clearTimeout(timer); }
 }
 try {
-  browser = await chromium.launch({ channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge', headless: true });
+  const executablePath = process.env.VAULTS_BROWSER_EXECUTABLE;
+  browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge' }), headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   let signoutFailure = false, malformedUsers = false, holdUsers, holdOverview, userStarted, overviewStarted;
   const intercept = async route => {
@@ -113,6 +114,9 @@ try {
   await waitText('h1', 'Overview');
   await waitText('.card', '137');
   assert.match(await page.locator('#session-status').textContent(), /30 minutes/);
+  assert.equal(await page.getByRole('heading', { name: 'Local license and seats' }).count(), 1);
+  assert.equal(await page.getByText('License status unavailable.', { exact: false }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: 'Setup progress' }).count(), 1);
   await screenshot('overview-desktop');
   await page.getByRole('button', { name: 'Review rotation', exact: true }).click();
   await waitText('#directory-summary', 'Showing 1–12 of 12 matching devices');
