@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareRequestTimes, requestInstant, requestJourney, subscriptionInstallation } from '../../../admin-website/request-data.mjs';
+import { compareRequestTimes, requestInstant, requestJourney, requestNextStep, subscriptionInstallation } from '../../../admin-website/request-data.mjs';
 
 const at = '2026-11-09T15:00:00.000Z';
 const later = '2026-11-09T16:00:00.000Z';
@@ -48,4 +48,18 @@ test('billing entitlement is independent from activation, verified licenses, and
   assert.equal(subscriptionInstallation({ ...bound, replacementReady: true }).activation, 'Replacement pending');
   assert.equal(subscriptionInstallation({ ...bound, installationId: null, retiredInstallations: [{}] }).activation, 'Installation retired');
   assert.equal(subscriptionInstallation({ billingStatus: 'active' }).activation, 'Activation unknown');
+});
+
+
+test('operator guidance offers the existing applicable action with conservative fallbacks', () => {
+  const approved = { state: 'approved' };
+  const now = Date.parse(later);
+  assert.equal(requestNextStep({ state: 'requested', plan: 'commercial' }, now).action, 'approve');
+  assert.equal(requestNextStep({ ...approved, canPreviewInvitation: true, linkExpiresAt: at }, now).action, 'extend-link');
+  assert.match(requestNextStep({ ...approved, setupLinkRecorded: true, setupLinkSuperseded: true }, now).detail, /generate a fresh/);
+  assert.equal(requestNextStep({ ...approved, replacementRequest: {} }, now).action, 'replace-installation');
+  assert.equal(requestNextStep({ ...approved, previewRolloverAvailable: true }, now).action, 'preview-rollover');
+  assert.equal(requestNextStep({ ...approved, replacementReady: true, canPreviewInvitation: true }, now).action, 'invitation');
+  assert.equal(requestNextStep({ ...approved, replacementReady: true, canPreviewInvitation: true, expiresAt: at }, now).action, undefined);
+  assert.match(requestNextStep({ ...approved, installationId: 'fixture', issuerLicenseStatus: 'unverified' }, now).detail, /Verify the issuer/);
 });

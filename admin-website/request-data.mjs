@@ -126,3 +126,47 @@ export function subscriptionInstallation(row, now = Date.now()) {
       : 'The available record does not establish whether a server activated.', tone: '',
   };
 }
+
+export function requestNextStep(row, now = Date.now()) {
+  const passed = value => {
+    const at = requestInstant(value);
+    return at !== null && at <= now;
+  };
+  if (row.state === 'rejected') return { detail: 'Review the decline record if the requester follows up.' };
+  if (row.state === 'closed') return row.installationId && row.replacementRevocationAvailable
+    ? { action: 'revocation', detail: 'If the old server is reachable, have its operator apply the signed revocation there.' }
+    : { detail: 'Review the closure record if the requester follows up.' };
+  if (row.archivedAt) return { action: 'unarchive', detail: 'Restore this record to the inbox if it needs review.' };
+  if (row.state === 'requested') return row.plan === 'support'
+    ? { detail: 'Review the requester’s message to decide how to respond.' }
+    : { action: 'approve', detail: 'Review the request and confirm the vault user limit before approving.' };
+  if (row.state === 'trial_pending') return { detail: 'Review the checkout status before advising the customer to install.' };
+  if (row.state !== 'approved') return { detail: 'Refresh the record and verify its status before making changes.' };
+  if (passed(row.expiresAt) || passed(row.entitlementExpiresAt)) return {
+    detail: 'Review the entitlement or billing before suggesting a fresh install. Replacement keeps the original expiry.',
+  };
+  if (row.replacementRequest && !row.replacementReady) return {
+    action: 'replace-installation', detail: 'Review the requested installation ID and confirm that the old server is retired before issuing the replacement.',
+  };
+  if (row.previewRolloverAvailable) return {
+    action: 'preview-rollover', detail: 'The issuer verified preview eligibility. Review the old binding and confirm retirement before beginning fresh setup.',
+  };
+  if (row.replacementReady) return {
+    action: row.canPreviewInvitation ? 'invitation' : undefined,
+    detail: 'Direct the customer to fresh setup with the existing expiry and limits. Recovery of old vault data requires the original backup and identity.',
+  };
+  if (row.installationId || row.activatedAt != null || row.retiredInstallations?.length) return {
+    detail: row.issuerLicenseStatus === 'unverified' || !row.installationId
+      ? 'Verify the issuer and installation history before changing a binding.'
+      : 'Ask the server operator to check the installed license and setup progress in local Server Admin.',
+  };
+  if (row.setupLinkRecorded || row.setupLinkIssuedAt != null) return {
+    detail: row.setupLinkSuperseded || passed(row.setupLinkExpiresAt)
+      ? 'Ask the customer to generate a fresh installer setup link from Downloads and setup in Manage.'
+      : 'Ask the customer to continue in the installer on their server computer. Activation will appear here after the issuer binds the license.',
+  };
+  if (row.canPreviewInvitation) return passed(row.linkExpiresAt)
+    ? { action: 'extend-link', detail: 'Review whether to extend the existing invitation or replace its URL before sharing it again.' }
+    : { action: 'invitation', detail: 'Review the invitation and its delivery status. The customer can then open Downloads and setup.' };
+  return { detail: 'Direct the customer to the approved access record in Manage when downloads are available.' };
+}

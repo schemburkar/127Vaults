@@ -68,6 +68,7 @@ try {
     await trail.getByText('Installer setup link issued', { exact: false }).waitFor();
     assert.equal(await trail.locator('time').count(), 3);
     assert.match(await trail.textContent(), /Installation start is unreported/);
+    assert.match(await trail.textContent(), /continue in the installer/);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open approved@example.invalid');
 
@@ -79,7 +80,11 @@ try {
     assert.match(await rowNamed('Activated').textContent(), /Current license.*Activation recorded/);
     await rowNamed('Legacy').getByRole('button', { name: 'Open legacy@example.invalid' }).click();
     await page.getByRole('heading', { name: 'Billing and server status' }).waitFor();
-    assert.equal(await page.getByRole('link', { name: 'Review access request' }).getAttribute('href'), '/access-admin?request=' + rows[2].id);
+    const review = page.getByRole('link', { name: 'Review access request' });
+    assert.equal(await review.getAttribute('href'), '/access-admin?request=' + rows[2].id);
+    await review.click();
+    await page.getByRole('button', { name: 'Move preview license to 0.1.28', exact: true }).waitFor();
+    assert.match(await page.locator('.request-journey').textContent(), /issuer verified preview eligibility/);
 
     await page.goto(manage.origin + '/setup-guide');
     await page.getByRole('heading', { name: 'Set up with the installer' }).waitFor();
@@ -96,13 +101,51 @@ try {
     await page.getByRole('link', { name: 'Manage subscription', exact: true }).click();
     const replace = page.getByRole('link', { name: 'Replace server', exact: true });
     assert.match(await replace.getAttribute('href'), /&action=replace$/);
+    const setupRoute = manage.origin + '/api/trials/' + 'a'.repeat(64);
+    const installationId = '12345678-1234-4234-8234-123456789abc';
+    let retired = false, granted = false, retirementCalls = 0;
+    await page.route(setupRoute + '/retire-installation', async route => {
+      retirementCalls++;
+      assert.deepEqual(route.request().postDataJSON(), { installationId, retired: true });
+      retired = true;
+      await route.fulfill({ json: { installationId: null, replacementReady: true, expiresAt: expiry, retiredInstallationId: installationId } });
+    });
+    await page.route(manage.origin + '/api/customer/installer-link', async route => {
+      const input = route.request().postDataJSON();
+      if (!input.read) granted = true;
+      const link = retired && !granted ? null : manage.origin + '/trial#' + 'a'.repeat(64) + '.' + (retired ? 'N' : 'O').repeat(43);
+      await route.fulfill({ json: { link, expiresAt: link ? new Date(Date.now() + 60000).toISOString() : undefined } });
+    });
+    await page.route(manage.origin + '/api/trials/' + 'b'.repeat(64), async route => {
+      const response = await route.fetch(), record = await response.json();
+      await route.fulfill({ response, json: { ...record, installationId: null, billingAvailable: false, personalPurchase: false, trialDays: 10 } });
+    });
     await replace.click();
     const confirm = page.getByRole('checkbox', { name: /confirm this server is lost or retired/ });
     await confirm.waitFor();
     assert.equal(await confirm.isChecked(), false);
     assert.equal(await page.locator('#trial-manual').evaluate(node => node.open), false);
     assert.equal(await page.locator('#replacement-heading').evaluate(node => node === document.activeElement), true);
+    assert.match(await page.locator('#trial-next').textContent(), /license is bound/);
+    await page.getByRole('button', { name: 'Copy setup link' }).waitFor();
+    const retire = page.getByRole('button', { name: 'Replace server', exact: true });
+    await retire.click();
+    assert.equal(retirementCalls, 0);
+    await confirm.check();
+    await retire.click();
+    const generate = page.getByRole('button', { name: 'Generate setup link', exact: true });
+    await generate.waitFor();
+    assert.equal(await page.locator('#trial-recommended-heading').evaluate(node => node === document.activeElement), true);
+    assert.equal(await page.locator('#installer-setup-value').inputValue(), '');
+    assert.match(await page.locator('#trial-next').textContent(), /previous binding is retired/);
+    await generate.click();
+    await page.getByRole('button', { name: 'Copy setup link' }).waitFor();
+    assert.match(await page.locator('#installer-setup-value').inputValue(), /N{43}$/);
+    assert.equal(retirementCalls, 1);
     await checkWidth('Replacement page');
+    await page.goto(manage.origin + '/trial?request=' + 'b'.repeat(64));
+    await page.locator('#trial-next').getByText(/Download the installer for your server/).waitFor();
+    assert.equal(await page.locator('#trial-recovery').isVisible(), false);
     assert.deepEqual(errors, []);
     await context.close();
   }
