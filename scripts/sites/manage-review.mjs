@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {assetDirectory,customerAssets} from './assets.mjs';
 export async function createManageReview(port=12970){
  const id='a'.repeat(64),trial='b'.repeat(64),now=Date.now(),day=86400000;
- const rows=[{id,plan:'personal',kind:'personal-purchase',state:'approved',billingStatus:'active',billingMode:'live_mode',maxUsers:5,installationId:'12345678-1234-4234-8234-123456789abc',paidThrough:new Date(now+240*day).toISOString(),createdAt:new Date(now-3*day).toISOString()},
+ const rows=[{id,plan:'personal',kind:'personal-purchase',state:'approved',billingStatus:'active',billingMode:'live_mode',maxUsers:5,installationId:'12345678-1234-4234-8234-123456789abc',paidThrough:new Date(now+240*day).toISOString(),expiresAt:new Date(now+240*day).toISOString(),createdAt:new Date(now-3*day).toISOString()},
  {id:trial,plan:'commercial',kind:'trial',state:'approved',maxUsers:10,linkExpiresAt:new Date(now+25*day).toISOString(),createdAt:new Date(now-day).toISOString()}];
  const artifacts=['windows','linux'].map((platform,i)=>({id:'review-installer-'+platform,product:'installer',platform,label:(i?'Linux':'Windows')+' / Setup installer',filename:'127vaults-installer-0.1.22-'+platform+'.zip',sizeBytes:9000000,sha256:'0'.repeat(64)}));
  const server=createServer(async(req,res)=>{
@@ -28,6 +28,8 @@ export async function createManageReview(port=12970){
    const requests=scope==='new'?[]:scope==='pending'?[{...rows[0],state:'purchase_pending',billingStatus:'checkout_pending',paidThrough:null,installationId:null}]:scope==='invitation'?[rows[1]]:rows;
    return json({scope:scope==='invitation'?'invitation':'email',email:scope==='invitation'?undefined:'alex@example.invalid',requests,canBuyPersonal:scope==='new',trialAction:['new','pending'].includes(scope)?'start':null,purchaseMode:'live_mode',cloudTenants:scope!=='cloud'?[]:[{slug:'northwind-family',canonicalUrl:'https://cloud.127vaults.com/t/northwind-family/',state:'active',maxActiveUsers:5}]});
   }
+  if(url.pathname==='/api/customer/installer-link'&&req.method==='POST'&&input.read===true)
+   return scope?json({link:null}):json({error:'access_required'},401);
   if(url.pathname==='/api/customer/passkeys')return scope?json({recentSignIn:true,passkeys:[]}):json({error:'access_required'},401);
   if(/^\/api\/billing\/[a-f0-9]{64}$/.test(url.pathname)&&req.method==='GET')return scope?json({status:'active',plan:'personal-annual',mode:'live_mode',paidThrough:rows[0].paidThrough,hasLicense:true,accessReady:true,hasSubscription:true,hasCustomerPortal:true,cancelAtPeriodEnd:false}):json({error:'access_required'},401);
   if(/^\/api\/trials\/[a-f0-9]{64}$/.test(url.pathname)&&req.method==='GET')return scope?json({...rows[0],personalPurchase:true,billingAvailable:true,artifacts,maxUsers:5,linkExpiresAt:new Date(now+25*day).toISOString(),publicKeys:{}}):json({error:'access_required'},401);

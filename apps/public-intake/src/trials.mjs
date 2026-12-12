@@ -167,7 +167,7 @@ export function createTrialHandler({ origin, key, dataFile, dataDir, operatorTok
         const requests = await readAccessRequests(dataFile, key);
         return json(res, 200, { requests: await Promise.all(requests.map(async request => {
           const record = await optional(request.id);
-          return { ...request, ...summary(record), updateAvailable: record?.state === 'approved' && record.releaseHash !== releaseHash };
+          return { ...request, ...summary(record), closedAt: record?.closedAt, invitationIssuedAt: record?.invitationIssuedAt, updateAvailable: record?.state === 'approved' && record.releaseHash !== releaseHash };
         })), sourceRevision: catalogue.sourceRevision, emailEnabled: Boolean(mailer), emailDryRun: mailer?.mode === 'dry-run' });
       }
       const route = /^\/api\/(access-admin\/requests|trials)\/([a-f0-9]{64})(?:\/(approve|extend|rotate|update-release|archive|unarchive|invitation|send-invitation|close|reject|erase|revocation|activate|license|public-keys|ticket|installer|artifacts\/[a-z0-9-]+))?$/.exec(path);
@@ -242,7 +242,7 @@ export function createTrialHandler({ origin, key, dataFile, dataDir, operatorTok
             const token = randomBytes(32).toString('base64url');
             record = { ...record, state: 'approved', maxUsers: record?.maxUsers ?? input.maxUsers,
               approvedAt: record?.approvedAt ?? now().toISOString(), payment: 'none', trialDays: 10,
-              tokenHash: hash(token), linkExpiresAt: new Date(now().getTime() + 30 * 86400000).toISOString(),
+              invitationIssuedAt: now().toISOString(), tokenHash: hash(token), linkExpiresAt: new Date(now().getTime() + 30 * 86400000).toISOString(),
               ticketHash: null, ticketUntil: 0,
               sourceRevision: action === 'update-release' ? catalogue.sourceRevision : record?.sourceRevision ?? catalogue.sourceRevision,
               releaseHash: action === 'update-release' ? releaseHash : record?.releaseHash ?? releaseHash };

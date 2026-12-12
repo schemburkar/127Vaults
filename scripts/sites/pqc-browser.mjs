@@ -10,8 +10,13 @@ import {createLocalSites} from './local.mjs';
 import {readLocalMail} from './mail.mjs';
 const require=createRequire(import.meta.url),playwright=require(process.env.VAULTS_PLAYWRIGHT_MODULE||'playwright');
 const args=process.argv.slice(2);
-if(args.some(arg=>!['--edge','--firefox','--no-receipt'].includes(arg))||new Set(args).size!==args.length||(args.includes('--edge')&&args.includes('--firefox')))throw Error('Usage: node scripts/sites/pqc-browser.mjs [--edge|--firefox] [--no-receipt]');
-const engine=args.includes('--edge')?'Edge':'Firefox';
+const engines = { '--edge': 'Edge', '--chromium': 'Chromium', '--firefox': 'Firefox' };
+const selections = args.filter(arg => Object.hasOwn(engines, arg));
+if (args.some(arg => !Object.hasOwn(engines, arg) && arg !== '--no-receipt') || new Set(args).size !== args.length || selections.length > 1) {
+  throw Error('Usage: node scripts/sites/pqc-browser.mjs [--edge|--chromium|--firefox] [--no-receipt]');
+}
+const engine = engines[selections[0]] ?? 'Firefox';
+const executablePath = process.env.VAULTS_BROWSER_EXECUTABLE;
 const directory=await mkdtemp(join(tmpdir(),'127v-pqc-browser-'));
 let local,browser;
 async function port(){const server=createServer();await new Promise(done=>server.listen(0,'127.0.0.1',done));const port=server.address().port;await new Promise(done=>server.close(done));return port;}
@@ -21,7 +26,8 @@ try{
  const post=(surface,path,value,headers={})=>local.request(surface,path,{method:'POST',headers:{Origin:origins[surface],'Content-Type':'application/json',...headers},body:JSON.stringify(value)});
  const email='pqc_'+randomBytes(8).toString('hex')+'@example.invalid';
  assert.equal((await post('public','/api/waitlist',{email,plan:'personal',requestedSeats:3,consent:true,organization:'',website:''})).status,202);
- browser=engine==='Edge'?await playwright.chromium.launch({channel:'msedge',headless:true}):await playwright.firefox.launch({headless:true});
+ browser = engine === 'Firefox' ? await playwright.firefox.launch({ headless: true })
+   : await playwright.chromium.launch({ headless: true, ...(engine === 'Edge' ? { channel: 'msedge' } : { executablePath }) });
  const errors=[];
  async function context(){const context=await browser.newContext();await context.route('**/*',route=>{const url=new URL(route.request().url());return ['localhost','admin.localhost','manage.localhost','127.0.0.1'].includes(url.hostname)?route.continue():route.abort();});const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));return{context,page};}
  const first=await context();
@@ -41,7 +47,7 @@ try{
  await signIn(first.page);await account(first.page);
  await first.page.getByRole('button',{name:'Sign-in & security',exact:true}).click();
  await first.page.locator('#pqc-recovery-rotate').click();await savedCode(first.page);
- if(engine==='Edge'){
+ if(engine!=='Firefox'){
   const cdp=await first.context.newCDPSession(first.page);await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   await first.page.locator('#passkey-compatibility').selectOption('legacy');await first.page.locator('#passkey-name').fill('Disposable legacy passkey');await first.page.locator('#passkey-add button[type=submit]').click();
@@ -62,10 +68,10 @@ try{
  await lost.page.getByRole('button',{name:'Sign-in & security',exact:true}).click();await lost.page.locator('#pqc-recovery-rotate').click();await savedCode(lost.page);
  assert.deepEqual(errors,[]);
  const digest=createHash('sha256');for(const path of ['packages/browser-auth/site-pqc-client.mjs','apps/public-intake/cloudflare/site-pqc.mjs','apps/public-intake/cloudflare/customer-portal.mjs','scripts/sites/local.mjs','customer-website/portal-client.mjs','customer-website/passkeys.mjs','customer-website/portal.css','apps/public-intake/cloudflare/customer-passkeys.mjs','apps/web/wasm/vaults_browser_fixture_bg.wasm','scripts/sites/pqc-browser.mjs'])digest.update(path).update(await readFile(path));
- const receipt={checkedAt:new Date().toISOString(),sourceDigest:digest.digest('hex'),browser:engine,checks:['actual Manage UI email sign-in with local mail capture','automatic ML-DSA enrollment without recovery acknowledgement','reload and repeat sign-in retain the device','optional PQ-authorized recovery-code replacement','new browser signs in without recovery and preserves prior devices','lost enrollment response resumes',...(engine==='Edge'?['actual WebAuthn legacy registration and passkey sign-in using a disposable virtual authenticator']:[])],productionAccounts:false,productionKeys:false,emailsSent:0,externalRequestsAllowed:false};
+ const receipt={checkedAt:new Date().toISOString(),sourceDigest:digest.digest('hex'),browser:engine,checks:['actual Manage UI email sign-in with local mail capture','automatic ML-DSA enrollment without recovery acknowledgement','reload and repeat sign-in retain the device','optional PQ-authorized recovery-code replacement','new browser signs in without recovery and preserves prior devices','lost enrollment response resumes',...(engine!=='Firefox'?['actual WebAuthn legacy registration and passkey sign-in using a disposable virtual authenticator']:[])],productionAccounts:false,productionKeys:false,emailsSent:0,externalRequestsAllowed:false};
  receipt.browser=engine; receipt.version=browser.version();
  receipt.sourceDigestAlgorithm='SHA-256';
- if(!args.includes('--no-receipt'))await writeFile(`docs/security/pqc-browser${engine==='Edge'?'-edge':''}-verification.json`,JSON.stringify(receipt,null,2)+'\n');
+ if(!args.includes('--no-receipt'))await writeFile(`docs/security/pqc-browser${engine==='Firefox'?'':'-'+engine.toLowerCase()}-verification.json`,JSON.stringify(receipt,null,2)+'\n');
  console.log(`Actual ${engine} Manage enrollment, regular sign-in and optional browser recovery passed.`);
 }finally{
  await browser?.close();await local?.close();

@@ -915,7 +915,16 @@ for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval
   assert.equal(readiness.status, 200, await readiness.clone().text());
   assert.equal((await readiness.json()).ready, true);
   assert.equal((await f.post('/api/waitlist', f.requestInput, null, 'https://evil.example')).status, 403);
-  const id = await f.submit(), a = await f.approve(id);
+  const id = await f.submit();
+  const listRow = async () => (await (await f.get(admin, f.operatorToken)).json()).requests.find(row => row.id === id);
+  // Receipt chronology follows the canonical column even when the older contact copy differs.
+  const canonicalReceivedAt = Date.now() - 60000;
+  await f.db.prepare('UPDATE access_requests SET received_at = ? WHERE id = ?').bind(canonicalReceivedAt, id).run();
+  assert.equal((await listRow()).receivedAt, new Date(canonicalReceivedAt).toISOString());
+  assert.equal((await listRow()).state, 'requested');
+  const a = await f.approve(id);
+  assert.equal((await listRow()).invitationIssuedAt, (await listRow()).approvedAt);
+  assert.equal((await listRow()).setupLinkRecorded, false);
   assert.equal((await f.post(`${admin}/${id}/approve`, { maxUsers: 5 }, f.operatorToken)).status, 409);
   assert.equal((await f.get(a.base)).status, 401);
   const view = await (await f.get(a.base, a.token)).json();
@@ -930,6 +939,8 @@ for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval
   const activation = await f.post(`${a.base}/activate`, { installationId }, a.token);
   assert.equal(activation.status, 200, await activation.clone().text());
   const dates = await activation.json(); assert.equal(Date.parse(dates.expiresAt) - Date.parse(dates.activatedAt), 10 * 86400000);
+  assert.equal((await listRow()).issuerLicenseStatus, 'verified');
+  assert.equal((await listRow()).activationEvidence, 'recorded');
   const license = await (await f.get(`${a.base}/license`, a.token)).text();
   const payload = verifyLicenseFile(license, f.publicKeys, installationId); assert.equal(payload.maxActiveUsers, 5);
   assert.equal((await f.post(`${a.base}/activate`, { installationId: randomUUID() }, a.token)).status, 409);
@@ -1406,7 +1417,10 @@ test('Admin rolls a verified preview license once; customer activates with the c
   assert.equal((await call({ ...base, retired: false })).status, 409);
   assert.equal((await store.get(id)).version, before.version);
   const response = await call(base);
-  assert.equal(response.status, 200, await response.clone().text()); assert.equal((await response.json()).replacementReady, true);
+  assert.equal(response.status, 200, await response.clone().text());
+  const stagedResponse = await response.json();
+  assert.equal(stagedResponse.replacementReady, true);
+  assert.equal(stagedResponse.replacementRevocationAvailable, false);
   const version = (await store.get(id)).version;
   assert.equal((await call(base)).status, 200);
   assert.equal((await store.get(id)).version, version, 'duplicate confirmation does not rotate grants');
@@ -1440,6 +1454,13 @@ test('a settled zero-cost purchase with no server activates on the current issue
     settlement: { version: 1, entitled: true, state: 'settled_discounted', mode, subscriptionId, periodEnd: paidThrough },
   } });
   assert.equal((await store.get(id)).trial.license, undefined);
+  const listBefore = await (await f.get(admin, f.operatorToken)).json();
+  const subscription = listBefore.requests.find(row => row.id === id);
+  assert.equal(subscription.billingStatus, 'active');
+  assert.equal(subscription.issuerLicenseStatus, 'none');
+  assert.equal(subscription.activationEvidence, 'none');
+  assert.equal(subscription.previewRolloverAvailable, false);
+  assert.equal(subscription.license, undefined);
   const installationId = randomUUID();
   assert.equal((await f.post(a.base + '/activate', { installationId }, a.token)).status, 200);
   const installed = await store.get(id);
@@ -1487,8 +1508,14 @@ test('Manage retirement enables ordinary fresh activation without renewing the e
 
 test('Manage retirement invalidates installer-only authority and client grants', async t => {
   const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
+  const listRow = async () => (await (await f.get(admin, f.operatorToken)).json()).requests.find(row => row.id === f.id);
   const generated = await f.managePost('/api/customer/installer-link', { requestId: f.id });
   const token = (await generated.json()).link.split('.').at(-1);
+  const issued = await listRow();
+  assert.equal(issued.setupLinkRecorded, true);
+  assert.equal(issued.setupLinkSuperseded, false);
+  assert.ok(Number.isFinite(Date.parse(issued.setupLinkIssuedAt)));
+  assert.ok(!JSON.stringify(issued).includes(token));
   const entered = await f.post('/api/customer/invitation', { requestId: f.id, token });
   const installerCookie = entered.headers.get('set-cookie').split(';')[0];
   assert.equal((await f.managePost(a.base + '/retire-installation', { installationId: previousInstallationId, retired: true }, installerCookie)).status, 403);
@@ -1497,6 +1524,11 @@ test('Manage retirement invalidates installer-only authority and client grants',
   const otherCookie = otherSession.headers.get('set-cookie').split(';')[0];
   assert.equal((await f.managePost(a.base + '/retire-installation', { installationId: previousInstallationId, retired: true }, otherCookie)).status, 401);
   assert.equal((await f.retire()).status, 200);
+  const retired = await listRow();
+  assert.equal(retired.setupLinkIssuedAt, issued.setupLinkIssuedAt);
+  assert.equal(retired.setupLinkSuperseded, true);
+  assert.equal(retired.replacementRevocationAvailable, true);
+  assert.ok(Number.isFinite(Date.parse(retired.retiredInstallations[0].retiredAt)));
   assert.equal((await f.get('/api/customer/me', null, installerCookie)).status, 401);
   assert.equal((await f.get(a.base + '/installer', token)).status, 401);
   assert.equal((await f.post(a.base + '/activate', { installationId: randomUUID() }, token)).status, 401);

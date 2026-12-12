@@ -1,5 +1,5 @@
 import { invitationStatus } from './invitation-status.mjs';
-import { loadRequests, billingModeLabel } from './request-data.mjs';
+import { loadRequests, billingModeLabel, compareRequestTimes, requestJourney, requestNextStep, requestTime } from './request-data.mjs';
 import { adminFetch } from './admin-shell.mjs';
 export function mountAccessDesk(root, { selected = null, embedded = false, onChange = async () => {} } = {}) {
 const $ = id => root.querySelector('#' + id);
@@ -94,11 +94,29 @@ async function refresh() {
   $('requests').replaceChildren();
   const view = $('request-view').value;
   const selected = selectedRequest;
+  root.querySelector('.request-journey')?.remove();
+  const selectedRow = selected && data.requests.find(row => row.id === selected);
+  const nextStep = embedded && selectedRow ? requestNextStep(selectedRow) : null;
+  if (embedded && selectedRow) {
+    const journey = requestJourney(selectedRow);
+    const section = document.createElement('section'); section.className = 'request-journey';
+    const heading = document.createElement('h3'); heading.textContent = 'Request journey';
+    const summary = document.createElement('p'); summary.textContent = journey.label;
+    const list = document.createElement('ul');
+    for (const { label, at } of journey.events) {
+      const entry = document.createElement('li'); entry.append(label + ' · ', requestTime(at)); list.append(entry);
+    }
+    const note = document.createElement('p');
+    note.textContent = 'Installation start is unreported. License activation records an issuer binding. Check local Server Admin for operating status.';
+    const nextHeading = document.createElement('h4'); nextHeading.textContent = 'Next step';
+    const nextDetail = document.createElement('p'); nextDetail.textContent = nextStep.detail;
+    section.append(heading, summary, list, note, nextHeading, nextDetail); $('inbox').before(section);
+  }
   if (selected && !embedded) {
     const all = document.createElement('a'); all.href = '/access-admin'; all.textContent = 'Show all requests';
     $('customer-email-status').append(document.createTextNode(' '), all);
   }
-  const rows = data.requests.filter(row => (!selected || row.id === selected)).filter(row => selected || view === 'all' || (view === 'archived' ? Boolean(row.archivedAt) : !row.archivedAt)).reverse();
+  const rows = data.requests.filter(row => (!selected || row.id === selected)).filter(row => selected || view === 'all' || (view === 'archived' ? Boolean(row.archivedAt) : !row.archivedAt)).sort((a,b)=>compareRequestTimes(a.receivedAt,b.receivedAt,-1));
   if (!embedded) status(`Operator access - ${rows.length} request${rows.length === 1 ? '' : 's'}`);
   if (!rows.length) {
     const empty = document.createElement('tr'), cell = document.createElement('td'); cell.colSpan = 9;
@@ -114,8 +132,7 @@ async function refresh() {
     if (row.contactName) { const name = document.createElement('small'); name.textContent = row.contactName; email.append(name); }
     if (row.requestAlertState) { const note = document.createElement('small'); note.textContent = ({ sending: 'Email alert pending', accepted: 'Email alert submitted', unconfirmed: 'Email alert unconfirmed' })[row.requestAlertState] || 'Email alert unconfirmed'; email.append(note); }
     cell(row.message ?? (row.organization || '—')); cell(row.plan.charAt(0).toUpperCase() + row.plan.slice(1));
-    const requested = cell(''); const time = document.createElement('time'); time.dateTime = row.receivedAt;
-    time.textContent = new Date(row.receivedAt).toLocaleString(); requested.append(time);
+    const requested = cell(''); requested.append(requestTime(row.receivedAt));
     cell(row.requestedSeats ?? '—');
     const usersCell = cell(row.maxUsers ?? '—');
     const state = cell(''); const badge = document.createElement('span'); badge.className = 'request-state';
@@ -263,7 +280,7 @@ async function refresh() {
         const preview = await (await api(`/${row.id}/preview-rollover`)).json();
         return { installationId: preview.installationId, licenseId: preview.licenseId, retired: true };
       }, 'Retire the old Manage binding and enable a fresh setup? Existing setup links and download grants will stop working. Expiry and seat limits stay the same. This does not stop or revoke a running offline server, or migrate vault data. Offline revocation is a separate operation.');
-      if (row.replacementRequest || row.replacementCount || row.replacementReady) act('Download old license revocation', 'revocation', undefined);
+      if (row.replacementRevocationAvailable ?? Boolean(row.replacementRequest || row.replacementCount)) act('Download old license revocation', 'revocation', undefined);
       if (row.canPreviewInvitation) act('Preview existing invitation', 'invitation', undefined);
       if (row.canPreviewInvitation) act('Extend link expiry (keep URL)', 'extend-link', () => {
         const answer = prompt('Extra days for this link (1–60). Keeps the same URL and does not extend the license or trial.', '30');
@@ -282,8 +299,12 @@ async function refresh() {
     if (embedded) {
       const slot=root.closest('.workspace-drawer')?.querySelector('.drawer-actions');
       if(slot){slot.replaceChildren();const label=document.createElement('span');label.className='record-action-label';label.textContent='Record actions';slot.append(label);
-        const preview=menuItems.querySelector('[data-action="approve"]')||menuItems.querySelector('[data-action="invitation"]');
-        if(preview){const shortcut=document.createElement('button');shortcut.className='button primary';shortcut.type='button';shortcut.textContent=preview.dataset.action==='approve'?'Approve request':'Preview invitation';shortcut.addEventListener('click',()=>preview.click());slot.append(shortcut);}
+        const suggested = [...menuItems.querySelectorAll('[data-action]')].find(button => button.dataset.action === nextStep?.action);
+        if (suggested) {
+          const shortcut = document.createElement('button'); shortcut.className = 'button primary'; shortcut.type = 'button';
+          shortcut.textContent = suggested.textContent;
+          shortcut.addEventListener('click', () => suggested.click()); slot.append(shortcut);
+        }
         slot.append(menuLabel);actionCell.hidden=true;
       }
     }

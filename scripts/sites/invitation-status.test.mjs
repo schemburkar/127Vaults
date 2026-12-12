@@ -5,6 +5,7 @@ test('preview distinguishes valid, expired, closed and unavailable invitation li
   assert.equal(invitationStatus(row,now).label,'Valid');
   assert.equal(invitationStatus({...row,linkExpiresAt:'2026-11-12T00:00:00Z'},now).label,'Expired');
   assert.equal(invitationStatus({...row,state:'closed'},now).usable,false);
+  assert.equal(invitationStatus({state:'requested'},now).label,'No invitation');
   assert.equal(invitationStatus({...row,canPreviewInvitation:false},now).label,'No invitation');
   assert.equal(invitationStatus({...row,linkExpiresAt:'invalid'},now).usable,false);
 });

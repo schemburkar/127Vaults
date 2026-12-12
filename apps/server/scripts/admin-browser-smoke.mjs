@@ -34,11 +34,13 @@ const invitations = accounts.map((account, index) => ({ id: uuid('b1', Math.floo
   expires_at: new Date(Date.now() + (index % 4 === 2 ? -1 : 1) * 86400_000).toISOString(),
   redeemed_at: index % 4 === 1 ? account.created_at : null, revoked_at: index % 4 === 3 ? account.created_at : null,
 }));
-let now = Date.now(), available = true, countLimit = accounts.length;
+let now = Date.now(), available = true, countLimit = accounts.length, licenseMode = 'active', reservedSeats = 5;
 const pool = { async query(sql, values = []) {
   if (!available) throw Error('Synthetic database outage');
+  if (sql.includes('SELECT id FROM vaults.installation')) return { rows: [{ id: uuid('a0', 1) }] };
+  if (sql.includes('AS reserved_seats')) return { rows: [{ active_users: 110, reserved_seats: reservedSeats }] };
   if (sql.includes('schema_version')) return { rows: [{ version: 6 }] };
-  if (sql.includes('AS active_users')) return { rows: [{ users: accounts.length, active_users: accounts.filter(a => a.enrollment_state === 'active').length, sign_in_blocked: 2 }] };
+  if (sql.includes('AS active_users')) return { rows: [{ users: accounts.length, active_users: accounts.filter(a => a.enrollment_state === 'active').length, active_owners: 1, sign_in_blocked: 2 }] };
   if (sql.includes('AS devices')) {
     const active = devices.filter(d => d.lifecycle_status === 'active');
     return { rows: [{ devices: active.length, rotation_required: active.filter(d => d.credential_state === 'rotation_required').length, stale: active.filter(d => d.credential_state === 'stale').length, unknown_protection: active.filter(d => d.protection_class === 'unknown').length }] };
@@ -66,6 +68,10 @@ const pool = { async query(sql, values = []) {
 } };
 pool.connect = async () => ({ query: (sql, values) => sql.startsWith('SELECT') ? pool.query(sql, values) : Promise.resolve({}), release() {} });
 const handler = createAdminHandler({ pool, operators: [operator, longOperator], origin, schemaVersion: 6, now: () => now,
+  loadEntitlement: async () => {
+    if (licenseMode === 'unavailable') throw Error('Synthetic license read failure');
+    return { mode: licenseMode, plan: 'commercial', maxActiveUsers: 125, expiresAt: new Date(now + 86400_000).toISOString() };
+  },
   smtpConfigured: true, tlsExpiresAt: '2027-10-10T00:00:00.000Z', backupStatus: () => ({ state: 'recorded', lastBackupAt: '2026-10-10T00:00:00.000Z',
     lastRestoreCheckAt: '2026-10-11T00:00:00.000Z' }) });
 const server = createServer(async (req, res) => { if (!await handler(req, res)) { res.writeHead(404); res.end(); } });
@@ -81,7 +87,8 @@ async function bounded(promise, label) {
   finally { clearTimeout(timer); }
 }
 try {
-  browser = await chromium.launch({ channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge', headless: true });
+  const executablePath = process.env.VAULTS_BROWSER_EXECUTABLE;
+  browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge' }), headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   let signoutFailure = false, malformedUsers = false, holdUsers, holdOverview, userStarted, overviewStarted;
   const intercept = async route => {
@@ -113,7 +120,26 @@ try {
   await waitText('h1', 'Overview');
   await waitText('.card', '137');
   assert.match(await page.locator('#session-status').textContent(), /30 minutes/);
+  assert.equal(await page.getByRole('heading', { name: 'Local license and seats' }).count(), 1);
+  await page.getByText('Active on this server', { exact: false }).waitFor();
+  await page.getByText('110 active · 5 reserved · 10 available · 125 seats').waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Setup progress' }).count(), 1);
+  await page.getByText('Enrollment email is configured and a user seat is available.', { exact: false }).waitFor();
   await screenshot('overview-desktop');
+  reservedSeats = 15;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByText('Review pending invitations and your licensed user limit.', { exact: false }).waitFor();
+  reservedSeats = 5;
+  licenseMode = 'unavailable';
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByText('License status unavailable.', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Review local license', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'local-license-heading');
+  assert.equal(new URL(page.url()).hash, '#settings');
+  await section('Overview');
+
+  await waitText('.card', '137');
+  licenseMode = 'active';
   await page.getByRole('button', { name: 'Review rotation', exact: true }).click();
   await waitText('#directory-summary', 'Showing 1–12 of 12 matching devices');
   assert.equal(await page.getByLabel('Credentials', { exact: true }).inputValue(), 'rotation_required');

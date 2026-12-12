@@ -72,8 +72,9 @@ function summary(record, mailer) {
     replacementRequest: record?.replacementRequest ? { installationId: record.replacementRequest.installationId, requestedAt: record.replacementRequest.requestedAt, reason: record.replacementRequest.reason } : null,
     replacementCount: record?.replacementCount ?? 0,
     replacementReady: Boolean(record?.replacementActivation),
+    replacementRevocationAvailable: Boolean(record?.revocation || record?.previousRevocation),
     retiredInstallationId: record?.replacementActivation?.installationId ?? null,
-    retiredInstallations: (record?.replacementHistory ?? []).map(item => ({ installationId: item.installationId, retiredAt: item.revokedAt, replacedAt: item.replacedAt ?? null })),
+    retiredInstallations: (record?.replacementHistory ?? []).map(item => ({ installationId: item.installationId, retiredAt: item.retiredAt ?? item.revokedAt, replacedAt: item.replacedAt ?? null })),
     billingStatus: record?.billing?.status ?? null, billingMode: record?.billing?.mode ?? null, billingPaidThrough: record?.billing?.paidThrough ?? null, billingLastCheckedAt: record?.billing?.lastCheckedAt ?? null,
     requestAlertState: record?.requestAlertState, requestAlertAttemptedAt: record?.requestAlertAttemptedAt };
 }
@@ -304,21 +305,48 @@ async function dispatch(request, env, now, schedule) {
     const { catalogue } = await release(env);
     const requests = await Promise.all((await store.list()).filter(row => row.trial?.kind !== 'personal-signup' && retained(row,at)).map(async row => {
       let updateAvailable = false, downloadAvailable = false, previewRolloverAvailable = false;
-      if (row.trial?.state === 'approved') {
+      const record = row.trial;
+      const licenseStatus = record?.revocation || record?.billing?.revocation ? 'revoked'
+        : record?.license ? 'unverified' : 'none';
+      let verifiedBinding = false;
+      if (record?.state === 'approved') {
         try {
           const selected = await entitledRelease(env, row.trial);
-          downloadAvailable = true; updateAvailable = row.trial.releaseHash !== selected.identity;
+          downloadAvailable = true; updateAvailable = record.releaseHash !== selected.identity;
+          if (licenseStatus === 'unverified' && installationUuid.test(record.installationId ?? '')) {
+            // entitledRelease has already checked the signature and bounded envelope size.
+            try {
+              const claims = JSON.parse(new TextDecoder().decode(from64(JSON.parse(record.license).payload)));
+              verifiedBinding = claims?.installationId === record.installationId && claims.expiresAt === record.expiresAt;
+            } catch { /* Keep the row visible with unverified license details. */ }
+          }
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
           const pin = previewIssuerPin(env);
-          if (error.message === 'license_issuer_changed' && pin && previewRolloverTarget(catalogue) && previewRolloverEligible(row.trial, at)) {
-            previewRolloverAvailable = Boolean(await verifiedPreviewLicense(row.trial, pin, at).catch(() => null));
+          if (error.message === 'license_issuer_changed' && pin && previewRolloverEligible(record, at)) {
+            const target = await entitledRelease(env, { ...record, license: null }).catch(() => null);
+            if (target?.signingKey.algorithm.name === 'ML-DSA-65' && previewRolloverTarget(target.catalogue)) {
+              previewRolloverAvailable = Boolean(await verifiedPreviewLicense(record, pin, at).catch(() => null));
+            }
           }
         }
       }
       const notifications = env.CUSTOMER_EMAIL_STORAGE === '1' || env.CUSTOMER_EMAIL_PROVIDER === 'resend'
         ? (await store.db.prepare('SELECT purpose, state FROM customer_email_receipts WHERE request_id = ? ORDER BY rowid DESC').bind(row.id).all()).results : [];
-      return { ...row.contact, id: row.id, ...summary(row.trial, mailer), updateAvailable, downloadAvailable, previewRolloverAvailable,
+      const receivedAt = Number.isSafeInteger(row.receivedAt) ? new Date(row.receivedAt).toJSON() ?? row.receivedAt : row.receivedAt;
+      return { ...row.contact, id: row.id, receivedAt, ...summary(row.trial, mailer),
+        closedAt: row.trial?.closedAt, invitationIssuedAt: row.trial?.invitationIssuedAt,
+        setupLinkRecorded: Boolean(row.trial?.portalInstallerHash || row.trial?.portalInstallerIssuedAt),
+        setupLinkSuperseded: Boolean(row.trial?.portalInstallerIssuedAt || row.trial?.portalInstallerHash)
+          && (!row.trial?.portalInstallerHash || !row.trial?.tokenHash
+            || row.trial.portalInstallerParent !== row.trial.tokenHash),
+        setupLinkIssuedAt: row.trial?.portalInstallerIssuedAt,
+        setupLinkExpiresAt: row.trial?.portalInstallerHash && Number.isSafeInteger(row.trial.portalInstallerUntil)
+          ? new Date(row.trial.portalInstallerUntil).toJSON() : undefined,
+        updateAvailable, downloadAvailable, previewRolloverAvailable,
+        issuerLicenseStatus: verifiedBinding ? 'verified' : licenseStatus,
+        activationEvidence: record?.conversionInstallationId || record?.activatedAt != null || record?.installationId || record?.license
+          || record?.replacementCount > 0 || record?.previousRevocation ? 'recorded' : 'none',
         customerNotifications: Object.fromEntries([...notifications].reverse().map(({purpose, state}) => [purpose, state])) };
     }));
     return json(200, { permissions: { download: true, manageInstallations: true, approveDevelopment:true }, requests, emailEnabled: Boolean(mailer),
@@ -384,6 +412,7 @@ async function dispatch(request, env, now, schedule) {
         ticketHash: null, ticketUntil: 0, clientDownloads: [], tokenHash: await hash(value),
         linkExpiresAt: new Date(Math.min(Date.parse(old.expiresAt), at + 30 * day)).toISOString(),
         sourceRevision: catalogue.sourceRevision, releaseHash: identity,
+        invitationIssuedAt: new Date(at).toISOString(),
         invitation: { subject: 'Fresh 127Vaults setup is ready',
           text: `Install a fresh server using this link:\n${link}\n\nThe original expiry and seat limit are unchanged. The old Manage binding and setup grants are retired. This does not stop or revoke a running offline server, or migrate vault data.` } };
       for (const field of ['licenseMonitor', 'portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil',
@@ -410,6 +439,7 @@ async function dispatch(request, env, now, schedule) {
       record = {...policy,state:'approved',approvedAt:new Date(at).toISOString(),payment:'none',trialDays:0,
         serverMajorVersion:serverMajor(catalogue),tokenHash:await hash(value),linkExpiresAt:new Date(at+30*day).toISOString(),
         ticketHash:null,ticketUntil:0,sourceRevision:catalogue.sourceRevision,releaseHash:identity,
+        invitationIssuedAt:new Date(at).toISOString(),
         invitation:{subject:'Your 127Vaults development access',text:`Development access is ready:\n${link}\n\nUse the normal installer to install or update this development server. Development license expiry: ${policy.entitlementExpiresAt}. Preserve existing server identity and data. No payment or 10-day trial is created.`}};
       await store.save(row,record);
       return json(200,{...summary(record,mailer),link,email:row.contact.email,subject:record.invitation.subject,message:record.invitation.text});
@@ -429,6 +459,7 @@ async function dispatch(request, env, now, schedule) {
       // A query forces document navigation even from a legacy trial page whose
       // script predates fragment-change handling. It contains no credentials.
       const link = `${customerOrigin}/trial?open=1#${id}.${value}`;
+      record.invitationIssuedAt = new Date(at).toISOString();
       record.invitation = { subject: 'Your private 10-day 127Vaults trial',
         text: `Your unpaid 127Vaults trial is ready. Open your private link:\n${link}\n\nDownload the server and clients, then activate one server installation. Your 10-day trial starts at activation. No payment or subscription is created. Use fictitious data only. The link is private; please do not forward it.\n\nAfter 10 days, server writes stop under the existing read-only policy; your encrypted data is preserved.` };
       delete record.emailState; delete record.emailAttemptedAt; delete record.emailAttemptId;
@@ -467,6 +498,7 @@ async function dispatch(request, env, now, schedule) {
       const value = token(), link = customerOrigin + '/trial?open=1#' + id + '.' + value;
       record = { ...record, license, expiresAt, extendedAt: issuedAt,
         tokenHash: await hash(value), linkExpiresAt: new Date(Math.max(Date.parse(expiresAt), at + 30 * day)).toISOString(), ticketHash: null, ticketUntil: 0,
+        invitationIssuedAt: issuedAt,
         invitation: { subject: 'Your 127Vaults trial has been extended', text: 'Your trial has been extended until ' + expiresAt + '. Open your private link:\n' + link + '\n\nDownload the updated license and install it on your existing server to apply the extension. Keep the existing installation, data and keys. Your user limit and major-version access are unchanged.' } };
       delete record.emailState; delete record.emailAttemptedAt; delete record.emailAttemptId;
       await store.save(row, record);
@@ -621,6 +653,7 @@ async function dispatch(request, env, now, schedule) {
     const freshLink = `${customerOrigin}/trial?open=1#${id}.${freshToken}`;
     record = { ...record, installationId: null, license: null, conversionInstallationId: null, previousRevocation: record.revocation,
       tokenHash: await hash(freshToken), linkExpiresAt: new Date(at + 30 * day).toISOString(),
+      invitationIssuedAt: new Date(at).toISOString(),
       invitation: { subject: 'Fresh 127Vaults setup is ready', text: `Your previous installation binding has been retired. Use a fresh setup link:\n${freshLink}\n\nOriginal expiry and seat limits are unchanged. This does not stop a running offline server or migrate vault data.` },
       replacementActivation: { installationId: previous, licenseId: old.licenseId, retiredAt },
       replacementHistory: [...(record.replacementHistory ?? []), history], ticketHash: null, ticketUntil: 0, clientDownloads: [] };

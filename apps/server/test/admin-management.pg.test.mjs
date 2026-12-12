@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { schemaSql, schemaV6Checksum, schemaV7Checksum, schemaV7MigrationSql, schemaV8MigrationSql, schemaV9MigrationSql, schemaV10MigrationSql } from '../src/schema.mjs';
-import { migrateSchema6To7 } from '../src/schema-migration.mjs';
+import { schemaVersion, schemaV6Checksum, schemaV7Checksum, schemaV1Sql, schemaV2MigrationSql, schemaV3MigrationSql,
+  schemaV4MigrationSql, schemaV5MigrationSql, schemaV6MigrationSql } from '../src/schema.mjs';
+import { migrateSchema6To7, migrateSchema7To8, migrateSchema8To9, migrateSchema9To10, migrateSchema10To11,
+  migrateSchema11To12 } from '../src/schema-migration.mjs';
 import { readSeatUsage } from '../src/license-seats.mjs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -35,9 +37,8 @@ test('PostgreSQL management preserves data, isolates permissions, audits denials
   const action = (name, fields = {}, actor = operatorOwner) => service.execute(actor, { action: name, requestId: randomUUID(), ...fields });
   const account = async id => (await pool.query('SELECT server_role,suspended_at FROM vaults.accounts WHERE tenant_id=$1 AND id=$2', [tenant, id])).rows[0];
   try {
-    const laterMigrations = ['', schemaV7MigrationSql, schemaV8MigrationSql, schemaV9MigrationSql, schemaV10MigrationSql].join('\n');
-    assert.ok(schemaSql.endsWith(laterMigrations));
-    await pool.query(schemaSql.slice(0, -laterMigrations.length));
+    await pool.query([schemaV1Sql, schemaV2MigrationSql, schemaV3MigrationSql,
+      schemaV4MigrationSql, schemaV5MigrationSql, schemaV6MigrationSql].join('\n'));
     await pool.query('INSERT INTO vaults.installation(id) VALUES($1)', [tenant]);
     for (const [id, username, role] of [[owner, 'OriginalOwner', 'owner'], [alice, 'AliceUser', 'user'], [bob, 'BobUser', 'user']]) {
       await pool.query("INSERT INTO vaults.accounts(tenant_id,id,username,display_name,email,server_role,enrollment_state) VALUES($1,$2,$3,$3,$4,$5,'active')", [tenant, id, username, `${username}@example.invalid`, role]);
@@ -59,6 +60,9 @@ test('PostgreSQL management preserves data, isolates permissions, audits denials
       assert.equal((await pool.query("SELECT to_regclass('vaults.ownership_grants') name")).rows[0].name, null);
       assert.deepEqual(await migrateSchema6To7(migrationClient), { from: 6, to: 7, dryRun: false });
       assert.deepEqual((await pool.query('SELECT version,checksum FROM vaults.schema_version')).rows[0], { version: 7, checksum: schemaV7Checksum });
+      for (const migrate of [migrateSchema7To8, migrateSchema8To9, migrateSchema9To10, migrateSchema10To11, migrateSchema11To12]) {
+        await migrate(migrationClient);
+      }
     } finally { migrationClient.release(); }
     const ciphertext = (await pool.query('SELECT account_id,opaque_record,wrapped_root_envelope FROM vaults.authentication_credentials ORDER BY account_id')).rows;
     assert.equal((await authStore.authenticate({ token: tokens.get(alice), now: new Date() })).accountId, alice);
@@ -134,13 +138,14 @@ async function browserManagement(pool, management) {
   const operator = { username: 'localowner', role: 'owner', salt: Buffer.from(hashed.salt, 'base64url'), hash: Buffer.from(hashed.hash, 'base64url') };
   const origin = 'https://admin-management.example.test';
   const vaultOrigin = 'https://vault-home.example.test:12780';
-  const handler = createAdminHandler({ pool, operators: [operator], origin, vaultOrigin, schemaVersion: 7, management });
+  const handler = createAdminHandler({ pool, operators: [operator], origin, vaultOrigin, schemaVersion, management });
   const server = createServer(async (req, res) => { if (!await handler(req, res)) { res.writeHead(404); res.end(); } });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
-    browser = await chromium.launch({ channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge', headless: true });
+    const executablePath = process.env.VAULTS_BROWSER_EXECUTABLE;
+    browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.VAULTS_BROWSER_CHANNEL || 'msedge' }), headless: true });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     context.setDefaultTimeout(10_000);
     await context.route(origin + '/**', async route => {
@@ -212,6 +217,6 @@ async function browserManagement(pool, management) {
       assert.deepEqual(Object.keys(event).sort(), ['action', 'createdAt', 'outcome']);
     }
     assert.deepEqual(errors, []);
-    console.log('Edge management walkthrough passed: suspension/reactivation, ownership request/cancel, invitation code clearing, audit and narrow layout.');
+    console.log('Chromium management walkthrough passed: suspension/reactivation, ownership request/cancel, invitation code clearing, audit and narrow layout.');
   } finally { await browser?.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); }
 }

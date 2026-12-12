@@ -63,10 +63,27 @@ export function mountChecklist(document, storage) {
   root.querySelector('#setup-reset').addEventListener('click', () => {
     progress = readProgress(null); root.querySelector('#setup-finished').hidden = true; save(); render(true);
   });
-  const anchor = document.defaultView?.location.hash.slice(1);
-  const initial = stepForAnchor(document, anchor);
-  if (initial >= 0) progress.step = initial;
+  const view = document.defaultView;
+  const openAnchor = () => {
+    const anchor = view?.location.hash.slice(1);
+    if (!anchor) return;
+    const target = document.getElementById(anchor);
+    const step = stepForAnchor(document, anchor);
+    if (step < 0) return;
+    const manual = root.closest('details');
+    if (manual) manual.open = true;
+    progress.step = step;
+    render();
+    const heading = target?.matches('section') ? target.querySelector('h2') : target;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    }
+  };
   render();
+  openAnchor();
+  view?.addEventListener('hashchange', openAnchor);
 }
 
 if (typeof document !== 'undefined') {

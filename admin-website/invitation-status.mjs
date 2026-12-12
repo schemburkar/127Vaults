@@ -1,6 +1,7 @@
 export function invitationStatus(row, now = Date.now()) {
-  if (row.state !== 'approved') return { label: 'Closed', usable: false, detail: 'This request no longer permits invitation access.' };
+  if (row.state === 'closed' || row.state === 'rejected') return { label: 'Closed', usable: false, detail: 'This request no longer permits invitation access.' };
   if (!row.canPreviewInvitation) return { label: 'No invitation', usable: false, detail: 'No shareable invitation is available for this record.' };
+  if (row.state !== 'approved') return { label: 'Unavailable', usable: false, detail: 'Approval is required for invitation access.' };
   const expiry = Date.parse(row.linkExpiresAt);
   if (!Number.isFinite(expiry)) return { label: 'Expiry unavailable', usable: false, detail: 'Refresh this request before sharing the link.' };
   return expiry > now

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { describe } from '../public-website/package-list.mjs';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('./trial.mjs', import.meta.url), 'utf8');
@@ -10,7 +11,7 @@ test('paid setup opens its subscription action before rendering downloads', asyn
   const body=source.slice(source.indexOf('async function open()'),source.indexOf("\n$('trial-activate').addEventListener"));
   const nodes=new Map(),links=[];
   const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',after:link=>links.push(link),replaceChildren(){},addEventListener(){},setAttribute(){}});return nodes.get(id);};
-  const context=vm.createContext({replacing:false,requestId:'a'.repeat(64),match:null,token:undefined,
+  const context=vm.createContext({requestId:'a'.repeat(64),match:null,token:undefined,replacementIntent:false,
     api:async()=>({json:async()=>({billingAvailable:true,artifacts:[],sourceRevision:'review-source'})}),
     document:{createElement:()=>({append(){}})},$:node,status:()=>{},showInstaller:()=>{},showLicense:()=>{},renderPackages:()=>{}});
   await vm.runInContext(body+'\nopen();',context);
@@ -22,13 +23,14 @@ test('paid setup opens its subscription action before rendering downloads', asyn
 
 test('installer offers setup link controls only when a package is available', () => {
   const renderer = source.slice(source.indexOf('function showInstaller'), source.indexOf('let setupLinkTimer'));
-  for (const [artifacts, available] of [[[ { product: 'installer' } ], true], [[{ product: 'server' }], false]]) {
+  for (const [artifacts, available] of [[[ { product: 'installer', platform: 'macOS Intel' } ], true], [[{ product: 'server' }], false]]) {
     const nodes = new Map();
     const node = id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); };
     let reads = 0;
-    vm.runInNewContext(renderer + '\nshowInstaller(record);', { $: node, record: { artifacts }, loadInstallerLink: () => { reads++; } });
+    vm.runInNewContext(renderer + '\nshowInstaller(record);', { $: node, describe, record: { artifacts }, loadInstallerLink: () => { reads++; } });
     assert.equal(node('trial-installer').hidden, !available);
     assert.equal(reads, Number(available));
+    if (available) assert.equal(node('trial-installer-command').textContent, '# macOS (Terminal)\n./127vaults-install');
   }
 });
 
@@ -96,16 +98,22 @@ test('a previous-release licence explains why retirement is blocked instead of a
 test('Manage replacement submits the current server identity without requiring a new server UUID', async () => {
   const match = source.match(/\$\('replacement-request'\)\.addEventListener\('submit', ([\s\S]*?)\n\}\);/);
   assert.ok(match);
-  const button = {}, requests = [], reads = [];
-  const nodes = { 'replacement-request': { reportValidity: () => true, querySelector: () => button }, 'replacement-retired': { checked: true } };
+  const button = {}, requests = [], reads = [], focused = [], cleared = [];
+  const nodes = { 'replacement-request': { reportValidity: () => true, querySelector: () => button }, 'replacement-retired': { checked: true },
+    'trial-installer': { hidden: false }, 'trial-recommended-heading': { focus: () => focused.push('installer') } };
   const record = { replacementReady: true, installationId: null };
   const context = vm.createContext({ $: id => nodes[id], currentInstallationId: 'current-public-installation-fixture',
     api: async (path, input) => { requests.push({ path, input }); return { json: async () => record }; },
-    showLicense: value => assert.equal(value, record), loadInstallerLink: async generate => reads.push(generate), status: () => {} });
+    loadedRecord: { conversionInstallationId: 'fixture-old-id' }, setupLinkRequest: 0, showSetupLink: value => cleared.push(Object.keys(value)),
+    showInstaller: (value, options) => { assert.equal(value.conversionInstallationId, null); assert.equal(options.readLink, false); },
+    showLicense: value => assert.equal(value.replacementReady, true), loadInstallerLink: async generate => reads.push(generate), status: () => {} });
   vm.runInContext('globalThis.submit = ' + match[1] + '\n};', context);
   await context.submit({ preventDefault() {} });
   assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ path: '/retire-installation', input: { installationId: 'current-public-installation-fixture', retired: true } }]);
   assert.deepEqual(reads, [false], 'retirement clears the old displayed setup link without silently generating a new one');
+  assert.deepEqual(focused, ['installer']);
+  assert.deepEqual(cleared, [[]]);
+  assert.equal(nodes['replacement-retired'].checked, false);
   assert.equal(button.disabled, false);
 });
 
@@ -121,8 +129,56 @@ test('a retired server is shown as ready for ordinary installation with the exis
   vm.runInContext(renderer + '\nshowLicense({replacementReady:true, installationId:null, retiredInstallationId:"retired-public-id", expiresAt:"2099-01-01T00:00:00Z", kind:"trial"});', context);
   assert.equal(node('replacement-request').hidden, true);
   assert.equal(node('trial-recovery').hidden, false);
-  assert.equal(node('current-installation-id').textContent, 'No active server');
+  assert.equal(node('current-installation-id').textContent, 'No current binding');
   assert.match(node('retired-installation-id').textContent, /retired-public-id/);
-  assert.match(node('trial-dates').textContent, /does not extend/);
+  assert.match(node('trial-dates').textContent, /License expiry for the replacement/);
+  assert.match(node('trial-next').textContent, /Generate a private setup link/);
   assert.match(node('trial-activate').textContent, /existing licence/);
+});
+
+test('Manage replacement navigation keeps the requested recovery intent and strips unrelated parameters', () => {
+  const id = 'a'.repeat(64), browser = new EventTarget(), paths = [];
+  browser.location = { pathname: '/trial', search: '?request=' + id + '&action=replace&review=1', hash: '' };
+  browser.history = { replaceState(_state, _title, path) { paths.push(path); } };
+  const context = vm.createContext({ URLSearchParams, window: browser, location: browser.location, history: browser.history });
+  vm.runInContext(startup + '\n globalThis.intent = replacementIntent;', context);
+  assert.equal(context.intent, true);
+  assert.deepEqual(paths, ['/trial?request=' + id + '&action=replace']);
+});
+
+
+test('a delayed setup link read cannot restore the retired binding’s link', async () => {
+  const render = source.slice(source.indexOf('let setupLinkTimer'), source.indexOf("$('generate-installer-link').addEventListener"));
+  let resolveRead;
+  const nodes = new Map();
+  const node = id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); };
+  const context = vm.createContext({ $: node, requestId: 'fixture', portalApi: () => new Promise(resolve => { resolveRead = resolve; }),
+    clearTimeout, setTimeout });
+  const first = vm.runInContext(render + '\nloadInstallerLink(false);', context);
+  vm.runInContext('setupLinkRequest++; showSetupLink({});', context);
+  resolveRead({ link: 'https://manage.example.invalid/old-link' });
+  await first;
+  assert.equal(node('installer-setup-value').value, '');
+  assert.equal(node('copy-installer-invitation').hidden, true);
+});
+
+test('retirement restores the manual activation form after conversion', () => {
+  const renderer = source.slice(source.indexOf('function showLicense('), source.indexOf('async function download('));
+  const nodes = new Map(), moved = [];
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      hidden: false, querySelector() { return this; }, nextElementSibling: {},
+      insertBefore: () => moved.push(id),
+    });
+    return nodes.get(id);
+  };
+  node('trial-installer').hidden = true;
+  const context = vm.createContext({ $: node, currentInstallationId: null, document: { querySelector: node } });
+  vm.runInContext(renderer + '\nshowLicense({ conversionInstallationId: "fixture-old-binding" });\n' +
+    'showLicense({ replacementReady: true, expiresAt: "2099-01-01" });', context);
+  assert.deepEqual(moved, ['trial-conversion', 'trial-prepare']);
+  assert.equal(node('installation-id').value, '');
+  assert.equal(node('installation-id').readOnly, false);
+  assert.equal(node('trial-prepare').hidden, false);
+  assert.match(node('trial-next').textContent, /Open Manual setup/);
 });
