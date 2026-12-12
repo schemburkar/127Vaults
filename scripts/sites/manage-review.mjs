@@ -26,7 +26,7 @@ export async function createManageReview(port=12970){
   if(url.pathname==='/api/customer/me'){
    if(!scope)return json({error:'access_required'},401);
    const requests=scope==='new'?[]:scope==='pending'?[{...rows[0],state:'purchase_pending',billingStatus:'checkout_pending',paidThrough:null,installationId:null}]:scope==='invitation'?[rows[1]]:rows;
-   return json({scope:scope==='invitation'?'invitation':'email',email:scope==='invitation'?undefined:'alex@example.invalid',requests,canBuyPersonal:scope==='new',purchaseMode:'live_mode',cloudTenants:scope!=='cloud'?[]:[{slug:'northwind-family',canonicalUrl:'https://cloud.127vaults.com/t/northwind-family/',state:'active',maxActiveUsers:5}]});
+   return json({scope:scope==='invitation'?'invitation':'email',email:scope==='invitation'?undefined:'alex@example.invalid',requests,canBuyPersonal:scope==='new',trialAction:['new','pending'].includes(scope)?'start':null,purchaseMode:'live_mode',cloudTenants:scope!=='cloud'?[]:[{slug:'northwind-family',canonicalUrl:'https://cloud.127vaults.com/t/northwind-family/',state:'active',maxActiveUsers:5}]});
   }
   if(url.pathname==='/api/customer/passkeys')return scope?json({recentSignIn:true,passkeys:[]}):json({error:'access_required'},401);
   if(/^\/api\/billing\/[a-f0-9]{64}$/.test(url.pathname)&&req.method==='GET')return scope?json({status:'active',plan:'personal-annual',mode:'live_mode',paidThrough:rows[0].paidThrough,hasLicense:true,accessReady:true,hasSubscription:true,hasCustomerPortal:true,cancelAtPeriodEnd:false}):json({error:'access_required'},401);

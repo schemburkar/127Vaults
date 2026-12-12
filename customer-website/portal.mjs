@@ -4,6 +4,7 @@ import { portalApi, establishInvitationSession, parseInvitation } from './portal
 import { mountBilling } from './billing.mjs';
 import { setupPasskeys, renderPasskeys } from './passkeys.mjs';
 const $ = id => document.getElementById(id);
+const trialActionLabel = action => action === 'continue' ? 'Continue trial checkout' : 'Start 15-day trial';
 let challengeId,accountSerial=0,accountValue,activeView='overview',initialViewApplied=false,authSerial=0;
 async function run(work,output=$('portal-status')) {
   const buttons = [...document.querySelectorAll('button')].filter(button=>!button.closest('form[method="dialog"]')).map(button=>[button,button.disabled]); buttons.forEach(([button])=>{button.disabled=true;});document.querySelector('main').setAttribute('aria-busy','true');
@@ -49,6 +50,15 @@ function renderWorkspace(value){
   else if(value.cloudTenants?.length){next.append(element('h2','Your Cloud workspace'),element('p','Review your family workspace and access its settings.'),viewButton('View Cloud workspaces','cloud'));}
   else if(value.cloudUnavailable){next.append(element('h2','Cloud details are unavailable'),element('p','Your account is signed in. Open Cloud workspaces for the current status, or try again later.'),viewButton('View Cloud status','cloud'));}
   else{next.append(element('h2','Your account is ready'),element('p',value.scope==='email'?'Choose a plan or open an invitation to get started.':'This invitation has no available access. Contact your inviter for help.'));if(value.scope==='email')next.append(viewButton('Explore plans','plans'));}
+  if (value.trialAction) {
+    const trial = element('button', trialActionLabel(value.trialAction), 'button primary');
+    trial.type = 'button';
+    trial.addEventListener('click', () => {
+      setAccountView('plans');
+      $('trial-consent').focus();
+    });
+    next.append(trial);
+  }
   overview.append(next);
   if(value.scope!=='email')overview.append(element('p','This session is limited to the invitation you opened. Sign out and verify your email to see all of your account.','manage-scope-note'));
   function viewButton(text,view){const button=element('button',text,'button primary');button.type='button';button.addEventListener('click',()=>setAccountView(view));return button;}
@@ -66,8 +76,8 @@ const planName = plan => ({
 function renderPlans(value) {
   $('portal-plans').hidden = value.scope !== 'email';
   $('personal-buy').hidden = !value.canBuyPersonal;
-  $('personal-trial').hidden = !value.trialAction || !value.canBuyPersonal;
-  $('personal-trial-button').textContent = value.trialAction === 'continue' ? 'Continue trial checkout' : 'Start 15-day trial';
+  $('personal-trial').hidden = !value.trialAction;
+  $('personal-trial-button').textContent = trialActionLabel(value.trialAction);
   const target = $('personal-installation');
   const selected = target.value;
   const options = value.requests.filter(row => row.convertible);

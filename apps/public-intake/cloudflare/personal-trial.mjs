@@ -1,7 +1,7 @@
 import { compatiblePersonalMajor } from '../../server/src/license-version.mjs';
 import { serverMajor } from './catalogue.mjs';
 import { hash, limitIdentity, token } from './crypto.mjs';
-import { DodoError, dodo, reject } from './dodo.mjs';
+import { DodoError, dodo, paidPersonalAccess, reject } from './dodo.mjs';
 
 export const personalTrialDays = 15;
 const sessionId = /^cks_[A-Za-z0-9]{1,100}$/;
@@ -11,6 +11,17 @@ const oneProduct = (cart, id) => Array.isArray(cart) && cart.length === 1
 
 export async function personalTrialId(store, mode, email) {
   return hash(await limitIdentity(store.limiterKey, `personal-trial:${mode}:${email}`));
+}
+
+export function personalTrialBlocked(rows, email, mode, now) {
+  return rows.some(({ contact, trial }) => {
+    if (contact?.plan !== 'personal' || contact.email?.trim().toLowerCase() !== email || !trial) return false;
+    if (trial.billing) {
+      return trial.billing.mode === mode && (mode === 'live_mode' ? paidPersonalAccess(trial, now)
+        : Date.parse(trial.billing.paidThrough) > now);
+    }
+    return mode === 'live_mode' && Boolean(trial.activatedAt) && !['development', 'personal-trial'].includes(trial.kind);
+  });
 }
 
 export async function confirmPersonalTrial(env, store, row, now, fetcher, payment) {
@@ -38,13 +49,11 @@ export async function confirmPersonalTrial(env, store, row, now, fetcher, paymen
 export async function startPersonalTrial(env, store, principal, config, release, now, fetcher, safeLink) {
   const id = await personalTrialId(store, config.mode, principal.email);
   let row = await store.get(id);
+  if (row?.trial?.state !== 'approved' && personalTrialBlocked(await store.list(), principal.email, config.mode, now)) {
+    reject(409, 'trial_unavailable');
+  }
   if (!row) {
     const plan = config.plans['personal-annual'];
-    const existing = (await store.list()).some(candidate => candidate.contact?.email?.trim().toLowerCase() === principal.email
-      && candidate.contact.plan === 'personal' && candidate.trial
-      && (candidate.trial.billing?.mode === config.mode || (config.mode === 'live_mode'
-        && candidate.trial.activatedAt && !['development', 'personal-trial'].includes(candidate.trial.kind))));
-    if (existing) reject(409, 'trial_unavailable');
     const { catalogue, identity } = await release(env);
     if (!compatiblePersonalMajor(plan.majorVersion, serverMajor(catalogue))) reject(409, 'licensed_major_unavailable');
     await store.insertOrder(id, { email: principal.email, plan: 'personal', name: principal.email }, {

@@ -664,6 +664,26 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
   const post = (path, body) => f.mf.dispatchFetch(origin + path, { method: 'POST', headers: {
     Origin: origin, Cookie: cookie, 'Content-Type': 'application/json',
   }, body: JSON.stringify(body) });
+  const account = async () => (await f.get('/api/customer/me', null, cookie)).json();
+  assert.equal((await account()).trialAction, 'start');
+  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'),
+    () => Date.now(), await limiterKey(f.intakeKey));
+  const annualId = randomBytes(32).toString('hex');
+  const annual = { kind: 'personal-purchase', state: 'approved', maxUsers: 5,
+    billing: { mode: 'live_mode', planSlug: 'personal-annual', productId: 'pdt_Paid', status: 'checkout_pending' } };
+  await store.insertOrder(annualId, { email, plan: 'personal', name: email }, annual);
+  const pending = await account();
+  assert.equal(pending.canBuyPersonal, false);
+  assert.equal(pending.trialAction, 'start');
+  const paidBilling = { ...annual.billing, status: 'cancelled', lastPayment: { status: 'succeeded', amount: 2000 },
+    paidThrough: new Date(Date.now() + 86400000).toISOString() };
+  await store.save(await store.get(annualId), { ...annual, billing: paidBilling });
+  assert.equal((await account()).trialAction, null);
+  const blocked = await post(trialPath, { acceptTerms: true });
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).error, 'trial_unavailable');
+  await store.save(await store.get(annualId), { ...annual, billing: { ...paidBilling, paidThrough: new Date(0).toISOString() } });
+  assert.equal((await account()).trialAction, 'start');
   assert.equal((await post(trialPath, { acceptTerms: true, productId: 'pdt_Paid' })).status, 400);
   assert.equal((await post(trialPath, { acceptTerms: true })).status, 409);
   price = 0; recurring = true;
@@ -673,6 +693,8 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
   const started = starts.find(response => response.ok) ?? starts[0];
   assert.equal(started.status, 200, await started.clone().text());
   const { requestId } = await started.json();
+  assert.equal((await account()).trialAction, 'continue');
+  await f.db.prepare('DELETE FROM access_requests WHERE id = ?').bind(annualId).run();
   const base = '/api/trials/' + requestId;
   const installationId = randomUUID();
   assert.equal((await post(base + '/activate', { installationId })).status, 404);
@@ -696,6 +718,7 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
   }, body: event });
   assert.equal((await deliver()).status, 200);
   assert.equal((await deliver()).status, 200);
+  assert.equal((await account()).trialAction, null);
   assert.deepEqual(await (await post(trialPath, { acceptTerms: true })).json(), { requestId, ready: true });
   assert.equal(checkoutCalls, 1);
   assert.equal((await post(base + '/activate', { installationId })).status, 200);
@@ -710,8 +733,6 @@ test('Dodo Personal trial verifies one free transaction and signs one expiring i
   assert.equal(licenseStatus(license, new Date(expiry + 30 * day)).mode, 'locked');
   assert.equal((await post(base + '/activate', { installationId })).status, 200);
   assert.equal(await (await f.get(base + '/license', undefined, cookie)).text(), file);
-  const store = new TrialStore(f.db, await encryptionKey(f.intakeKey, 'contacts'), await encryptionKey(f.intakeKey, 'trials'),
-    () => Date.now(), await limiterKey(f.intakeKey));
   const row = await store.get(requestId);
   await store.save(row, { ...row.trial, expiresAt: new Date(Date.now() - 1000).toISOString() });
   await f.db.prepare('UPDATE access_requests SET received_at = ? WHERE id = ?').bind(Date.now() - 91 * day, requestId).run();

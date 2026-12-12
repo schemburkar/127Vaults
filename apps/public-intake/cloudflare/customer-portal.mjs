@@ -2,7 +2,7 @@ import {privilegedFetch} from '../../server/src/privileged-channel.mjs';
 import {sitePqcState,handleSitePqc} from './site-pqc.mjs';
 import { encryptionKey, hash, equal, token, seal, unseal, limitIdentity } from './crypto.mjs';
 import { rawBody, reject, paidPersonalAccess, personalBuyerAllowed, convertibleInstallation, billingConfig, customerRecheckStatus } from './dodo.mjs';
-import { personalTrialId } from './personal-trial.mjs';
+import { personalTrialBlocked, personalTrialId } from './personal-trial.mjs';
 import { personalTrialAccess } from './client-downloads.mjs';
 import { createCloudflareTrialMailer } from '../src/cloudflare-email.mjs';
 import { productionRecipient } from '../src/resend-email.mjs';
@@ -238,11 +238,11 @@ export async function handleCustomerPortal(request, env, store, now) {
     let trialAction = null;
     if (principal.kind === 'email' && personalBuyerAllowed(env, principal.email) && personalOffered(env) && env.DODO_PERSONAL_TRIAL) {
       const config = billingConfig(env);
-      const trial = await store.get(await personalTrialId(store, config.mode, principal.email));
-      const previouslyActivated = config.mode === 'live_mode' && rows.some(row => normalize(row.contact?.email) === principal.email
-        && row.contact.plan === 'personal' && row.trial?.activatedAt
-        && !['development', 'personal-trial'].includes(row.trial.kind));
-      if (config.trial && !previouslyActivated && (!trial || trial.trial?.state === 'trial_pending')) trialAction = trial ? 'continue' : 'start';
+      if (config.trial && !personalTrialBlocked(rows, principal.email, config.mode, now)) {
+        const trial = await store.get(await personalTrialId(store, config.mode, principal.email));
+        if (!trial) trialAction = 'start';
+        else if (trial.trial?.state === 'trial_pending' && trial.trial.trialCheckout.productId === config.trial.productId) trialAction = 'continue';
+      }
     }
     return json(200, { scope: principal.installationOnly ? 'installer' : principal.kind, email: principal.kind === 'email' ? principal.email : null,
       purchaseMode: personalOffered(env) && personalBuyerAllowed(env, principal.email) ? env.DODO_MODE : null,
