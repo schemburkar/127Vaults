@@ -176,3 +176,43 @@ git bundle verify 127Vaults-admin-onboarding.bundle
 git fetch ./127Vaults-admin-onboarding.bundle \
   refs/heads/admin-onboarding-revamp:refs/heads/admin-onboarding-revamp
 ```
+
+## Attention and recovery backlog
+
+1. [x] Give Access Requests, Licenses, and Subscriptions a counted,
+   searchable follow-up filter over their authorized records. Keep billing,
+   verified rollover, an unverified binding, missing evidence, and a confirmed
+   absence of activation distinct.
+2. [x] Make recovery guidance reachable when Manage downloads are unavailable.
+   Route self-hosted license and enrollment follow-ups to the relevant local
+   panels.
+3. [x] Verify mixed synthetic records across paging and viewport widths,
+   then attach the verified branch bundle.
+
+### Attention and recovery verification
+
+The Follow-up selector uses existing request, billing and issuer evidence. Its
+counts cover the selected tab before search, and a customer can match several
+reasons. Needs attention excludes records whose only reason is awaiting
+activation. Licenses includes recorded and retired bindings, including a prior
+binding whose current details are unavailable. The Current view requires a
+verified binding with a future expiry. Subscriptions keeps a separate billing
+view and can find an unactivated purchase through Awaiting activation.
+
+For a Manage record with known installation history and unavailable downloads,
+the account and access details lead to the recovery guide. A blocked downloads
+page links back to Manage and to that guide. Local Server Admin takes the
+operator to the relevant license or enrollment email panel. The APIs,
+authorization and confirmations are unchanged.
+
+The browser fixtures exercised the filter at 1440, 390 and 320 pixels and
+paged through 15 unverified bindings. They verified search and filter resets,
+retired records, confirmed no activation, unavailable details, and the
+recovery route for unavailable downloads. The local admin browser fixture
+verified that license guidance focuses the license panel. Targeted axe checks
+passed for Access Requests and Subscriptions tables and both onboarding panels.
+
+The branch retains the passing native Linux Desktop compile check from the
+previous slice. Signed Windows and Mac packages, OS trust prompts, and
+first-owner enrollment on a real installation still require platform
+acceptance. No further actionable Cloud backlog is identified for this slice.
