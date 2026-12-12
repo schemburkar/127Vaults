@@ -74,7 +74,12 @@ export function mountChecklist(document, storage) {
     if (manual) manual.open = true;
     progress.step = step;
     render();
-    target?.scrollIntoView();
+    const heading = target?.matches('section') ? target.querySelector('h2') : target;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    }
   };
   render();
   openAnchor();

@@ -332,9 +332,13 @@ async function dispatch(request, env, now, schedule) {
       }
       const notifications = env.CUSTOMER_EMAIL_STORAGE === '1' || env.CUSTOMER_EMAIL_PROVIDER === 'resend'
         ? (await store.db.prepare('SELECT purpose, state FROM customer_email_receipts WHERE request_id = ? ORDER BY rowid DESC').bind(row.id).all()).results : [];
-      return { ...row.contact, id: row.id, receivedAt: row.receivedAt, ...summary(row.trial, mailer),
+      const receivedAt = Number.isSafeInteger(row.receivedAt) ? new Date(row.receivedAt).toJSON() ?? row.receivedAt : row.receivedAt;
+      return { ...row.contact, id: row.id, receivedAt, ...summary(row.trial, mailer),
         closedAt: row.trial?.closedAt, invitationIssuedAt: row.trial?.invitationIssuedAt,
-        setupLinkRecorded: Boolean(row.trial?.portalInstallerHash),
+        setupLinkRecorded: Boolean(row.trial?.portalInstallerHash || row.trial?.portalInstallerIssuedAt),
+        setupLinkSuperseded: Boolean(row.trial?.portalInstallerIssuedAt || row.trial?.portalInstallerHash)
+          && (!row.trial?.portalInstallerHash || !row.trial?.tokenHash
+            || row.trial.portalInstallerParent !== row.trial.tokenHash),
         setupLinkIssuedAt: row.trial?.portalInstallerIssuedAt,
         setupLinkExpiresAt: row.trial?.portalInstallerHash ? new Date(row.trial.portalInstallerUntil).toJSON() : undefined,
         updateAvailable, downloadAvailable, previewRolloverAvailable,
@@ -410,7 +414,7 @@ async function dispatch(request, env, now, schedule) {
         invitation: { subject: 'Fresh 127Vaults setup is ready',
           text: `Install a fresh server using this link:\n${link}\n\nThe original expiry and seat limit are unchanged. The old Manage binding and setup grants are retired. This does not stop or revoke a running offline server, or migrate vault data.` } };
       for (const field of ['licenseMonitor', 'portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil',
-        'portalInstallerParent', 'portalInstallerIssuedAt', 'emailState', 'emailAttemptedAt', 'emailAttemptId']) delete record[field];
+        'portalInstallerParent', 'emailState', 'emailAttemptedAt', 'emailAttemptId']) delete record[field];
       if (record.billing) {
         record.billing = { ...record.billing };
         delete record.billing.refreshToken; delete record.billing.refreshHash;
@@ -653,7 +657,7 @@ async function dispatch(request, env, now, schedule) {
       replacementHistory: [...(record.replacementHistory ?? []), history], ticketHash: null, ticketUntil: 0, clientDownloads: [] };
     delete record.revocation; delete record.replacementRequest;
     delete record.licenseMonitor;
-    for (const field of ['portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil', 'portalInstallerParent', 'portalInstallerIssuedAt']) delete record[field];
+    for (const field of ['portalInstallerSealed', 'portalInstallerHash', 'portalInstallerUntil', 'portalInstallerParent']) delete record[field];
     if (record.billing) {
       record.billing = { ...record.billing };
       delete record.billing.refreshToken; delete record.billing.refreshHash;

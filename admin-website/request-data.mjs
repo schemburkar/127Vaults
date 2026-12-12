@@ -58,7 +58,7 @@ export function requestJourney(row, now = Date.now()) {
   add('Request received', row.receivedAt);
   if (row.approvedAt != null || row.state === 'approved') add('Access approved', row.approvedAt);
   if (invitationIssued) add('Access invitation issued', row.invitationIssuedAt);
-  if (installerIssued) add('Installer setup link issued', row.setupLinkIssuedAt);
+  if (installerIssued) add(row.setupLinkSuperseded ? 'Previous installer setup link issued' : 'Installer setup link issued', row.setupLinkIssuedAt);
   if (bound || (installationHistory && row.activatedAt != null)) add('Initial license activation recorded', row.activatedAt);
   if (row.replacementRequest) add('Replacement requested', row.replacementRequest.requestedAt);
   for (const item of retired) {
@@ -79,7 +79,9 @@ export function requestJourney(row, now = Date.now()) {
   else if (expired(row.expiresAt)) { label = 'License expired'; tone = 'warning'; }
   else if (bound) { label = 'License activated'; tone = 'success'; }
   else if (installationHistory || row.installationId) label = 'Activation details incomplete';
-  else if (installerIssued) { label = expired(row.setupLinkExpiresAt) ? 'Setup link expired' : 'Setup link issued'; tone = expired(row.setupLinkExpiresAt) ? 'warning' : ''; }
+  else if (installerIssued && row.setupLinkSuperseded) { label = 'Setup link superseded'; tone = 'warning'; }
+  else if (installerIssued && expired(row.setupLinkExpiresAt)) { label = 'Setup link expired'; tone = 'warning'; }
+  else if (installerIssued) label = 'Setup link issued';
   else if (invitationIssued) label = expired(row.linkExpiresAt) ? 'Access invitation expired' : 'Access invitation issued';
   else if (row.state === 'approved') label = 'Approved';
   else if (row.state === 'requested') label = 'Request received';

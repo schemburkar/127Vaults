@@ -125,11 +125,12 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
   const tools=el('div',undefined,'grid-tools'); const clear=actionButton('Clear search',()=>{query='';search.value='';page=0;render();search.focus();});tools.append(clear,...toolbarActions); toolbar.append(searchWrap,tools);
   const result = el('p',undefined,'grid-result'); result.setAttribute('role','status');
   const wrap=el('div',undefined,'request-table-wrap'), table=el('table',undefined,'request-table workspace-table');
+  wrap.tabIndex = 0; wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', title + ' table');
   const thead=el('thead'), header=el('tr'), body=el('tbody');
   for(const column of columns) {
     const th=el('th'); th.scope='col';
     const button=actionButton(column.label,()=>{direction=sortKey===column.key?-direction:1;sortKey=column.key;page=0;render();});
-    button.className='column-sort'; th.append(button); th.dataset.key=column.key;header.append(th);
+    button.className='column-sort'; button.setAttribute('aria-label', column.label); th.append(button); th.dataset.key=column.key;header.append(th);
   }
   const th=el('th','Actions','grid-actions-heading');th.scope='col';header.append(th);thead.append(header);table.append(thead,body);wrap.append(table);
   const footer=el('footer',undefined,'grid-footer'), range=el('span'), paging=el('div');

@@ -917,8 +917,10 @@ for (const pqIssuer of [false,true]) test('Cloudflare runtime: request, approval
   assert.equal((await f.post('/api/waitlist', f.requestInput, null, 'https://evil.example')).status, 403);
   const id = await f.submit();
   const listRow = async () => (await (await f.get(admin, f.operatorToken)).json()).requests.find(row => row.id === id);
-  const stored = await f.db.prepare('SELECT received_at FROM access_requests WHERE id = ?').bind(id).first();
-  assert.equal((await listRow()).receivedAt, stored.received_at);
+  // Receipt chronology follows the canonical column even when the older contact copy differs.
+  const canonicalReceivedAt = Date.now() - 60000;
+  await f.db.prepare('UPDATE access_requests SET received_at = ? WHERE id = ?').bind(canonicalReceivedAt, id).run();
+  assert.equal((await listRow()).receivedAt, new Date(canonicalReceivedAt).toISOString());
   assert.equal((await listRow()).state, 'requested');
   const a = await f.approve(id);
   assert.equal((await listRow()).invitationIssuedAt, (await listRow()).approvedAt);
@@ -1503,8 +1505,14 @@ test('Manage retirement enables ordinary fresh activation without renewing the e
 
 test('Manage retirement invalidates installer-only authority and client grants', async t => {
   const f = await manageReplacementFixture(t), { a, previousInstallationId } = f;
+  const listRow = async () => (await (await f.get(admin, f.operatorToken)).json()).requests.find(row => row.id === f.id);
   const generated = await f.managePost('/api/customer/installer-link', { requestId: f.id });
   const token = (await generated.json()).link.split('.').at(-1);
+  const issued = await listRow();
+  assert.equal(issued.setupLinkRecorded, true);
+  assert.equal(issued.setupLinkSuperseded, false);
+  assert.ok(Number.isFinite(Date.parse(issued.setupLinkIssuedAt)));
+  assert.ok(!JSON.stringify(issued).includes(token));
   const entered = await f.post('/api/customer/invitation', { requestId: f.id, token });
   const installerCookie = entered.headers.get('set-cookie').split(';')[0];
   assert.equal((await f.managePost(a.base + '/retire-installation', { installationId: previousInstallationId, retired: true }, installerCookie)).status, 403);
@@ -1513,6 +1521,10 @@ test('Manage retirement invalidates installer-only authority and client grants',
   const otherCookie = otherSession.headers.get('set-cookie').split(';')[0];
   assert.equal((await f.managePost(a.base + '/retire-installation', { installationId: previousInstallationId, retired: true }, otherCookie)).status, 401);
   assert.equal((await f.retire()).status, 200);
+  const retired = await listRow();
+  assert.equal(retired.setupLinkIssuedAt, issued.setupLinkIssuedAt);
+  assert.equal(retired.setupLinkSuperseded, true);
+  assert.ok(Number.isFinite(Date.parse(retired.retiredInstallations[0].retiredAt)));
   assert.equal((await f.get('/api/customer/me', null, installerCookie)).status, 401);
   assert.equal((await f.get(a.base + '/installer', token)).status, 401);
   assert.equal((await f.post(a.base + '/activate', { installationId: randomUUID() }, token)).status, 401);

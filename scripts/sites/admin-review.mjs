@@ -25,6 +25,7 @@ export async function createAdminReview(port=12969) {
     const json=(value,code=200)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
     if(req.method==='POST'&&url.pathname==='/cloud-tenants/api/list')return json(tenants);
     if(req.method!=='GET')return json({error:'read_only_design_review'},405);
+    if(url.pathname==='/api/access-admin/pqc/status')return json({required:false,authenticated:false,devices:[]});
     if(url.pathname==='/api/access-admin/requests')return json({requests:rows,permissions:{approveDevelopment:false},emailEnabled:true,emailDryRun:true,automaticCustomerEmail:false});
     const invitation=/^\/api\/access-admin\/requests\/([a-f0-9]{64})\/invitation$/.exec(url.pathname);
     if(invitation){const row=rows.find(r=>r.id===invitation[1]);return row?json({...row,subject:'Your private 127Vaults setup link',message:'Sample invitation for design review only.\n\nhttps://manage.example.invalid/trial?open=1#sample-link\n\nThis is sample data, not a working setup credential.'}):json({},404);}
