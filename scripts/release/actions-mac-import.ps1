@@ -7,7 +7,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$root = Join-Path (Split-Path $repo) "127Vaults-Releases/actions/actions-release-$RunId"
+. (Join-Path $PSScriptRoot 'actions-paths.ps1')
+$paths = Get-ReleaseRunnerPaths $repo
+Set-Location -LiteralPath $repo
+Assert-RunnerCheckout $Revision $paths.Isolated
+$root = Join-Path $paths.Output "actions/actions-release-$RunId"
 if (-not (Test-Path -LiteralPath (Join-Path $root 'request.json') -PathType Leaf)) { throw 'Prepare the protected release run with the source stage first.' }
 $destination = Join-Path $root 'mac-packages'
 $verifier = Join-Path $PSScriptRoot 'experimental-mac.mjs'

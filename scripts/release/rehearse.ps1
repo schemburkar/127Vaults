@@ -8,17 +8,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location -LiteralPath $repository
-if ((git branch --show-current) -ne 'main') { throw 'The workstation checkout must be on main.' }
-if ((git rev-parse HEAD) -ne $Revision) { throw 'Requested source differs from workstation HEAD; synchronize main before running.' }
-if (git status --porcelain) { throw 'Commit or preserve workstation edits before running.' }
-$receiptRoot = Join-Path (Split-Path $repository) '127Vaults-Rehearsals'
+. (Join-Path $PSScriptRoot 'actions-paths.ps1')
+$paths = Get-ReleaseRunnerPaths $repository
+Assert-RunnerCheckout $Revision $paths.Isolated
+$receiptRoot = if ($paths.Isolated) { Join-Path $paths.Output 'rehearsals' } else { Join-Path (Split-Path $repository) '127Vaults-Rehearsals' }
 New-Item -ItemType Directory -Force -Path $receiptRoot | Out-Null
 $receipt = Join-Path $receiptRoot "$Label.log"
 $recordPath = Join-Path $receiptRoot "$Label.json"
 $configPath = Join-Path $receiptRoot "$Label-release-set.json"
 if ((Test-Path -LiteralPath $receipt) -or (Test-Path -LiteralPath $recordPath) -or (Test-Path -LiteralPath $configPath)) { throw 'Use a new rehearsal label; previous receipts are retained.' }
 # Rehearsals must not claim production output paths or change the production candidate pointer.
-$originalConfig = Join-Path $repository '.cloudflare-deploy/release-set.json'
+$originalConfig = Join-Path $paths.Config 'release-set.json'
 $originalDirectory = Split-Path $originalConfig
 $settings = if (Test-Path -LiteralPath $originalConfig) { Get-Content -LiteralPath $originalConfig -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
 foreach ($field in @('deploymentConfig', 'cacheRoot', 'composeProvider', 'sevenZip', 'r2CredentialsFile')) {

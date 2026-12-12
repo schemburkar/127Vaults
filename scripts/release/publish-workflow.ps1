@@ -8,19 +8,23 @@ param(
     [string]$MacPackages,
     [switch]$Plan,
     [switch]$BuildOnly,
-    [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
+    [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Plan -and -not $Stage) { throw 'Specify a release workflow stage, or use -Plan.' }
 if ($Plan -and $Stage) { throw 'Specify either a release workflow stage or -Plan.' }
-$publishStages = @('CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')
+$publishStages = @('RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')
 if ($BuildOnly -and $Stage -in $publishStages) { throw 'Build-only requests cannot call publish stages.' }
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'Never'
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location -LiteralPath $repository
-if ((git branch --show-current) -ne 'main' -or (git rev-parse HEAD) -ne $Revision -or (git status --porcelain)) { throw 'Use clean local main at the exact dispatched release source; no checkout is reset.' }
-$runRoot = Join-Path (Split-Path $repository) "127Vaults-Releases/actions/$Label"
+. (Join-Path $PSScriptRoot 'actions-paths.ps1')
+$paths = Get-ReleaseRunnerPaths $repository
+Assert-RunnerCheckout $Revision $paths.Isolated
+$sourceGate = if ($paths.Isolated) { 'actions' } else { 'sync' }
+$mainRefspec = '+refs/heads/main:refs/remotes/origin/main'
+$runRoot = Join-Path $paths.Output "actions/$Label"
 New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $runRoot /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' | Out-Null
@@ -32,7 +36,7 @@ if (Test-Path -LiteralPath $requestPath) {
     $old=Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
     if ($old.sourceRevision -ne $Revision -or $old.version -ne $Version -or $old.label -ne $Label -or [bool]$old.buildOnly -ne [bool]$BuildOnly) { throw 'This run label belongs to a different source or version.' }
 } else {
-    $originalConfig=Join-Path $repository '.cloudflare-deploy/release-set.json'
+    $originalConfig=Join-Path $paths.Config 'release-set.json'
     $originalDirectory=Split-Path $originalConfig
     $settings=if(Test-Path -LiteralPath $originalConfig){Get-Content -LiteralPath $originalConfig -Raw | ConvertFrom-Json -AsHashtable}else{@{}}
     foreach($field in @('deploymentConfig','cacheRoot','composeProvider','sevenZip','r2CredentialsFile','issuerPublicKeys','acceptanceIssuerPrivateKey')) {
@@ -71,8 +75,8 @@ try {
         Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
         Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
     } elseif ($Stage -eq 'Source') {
-        Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin','main')
-        Invoke-ReleaseStep 'Pinned source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
+        Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin',$mainRefspec)
+        Invoke-ReleaseStep 'Pinned source and pushed main' 'node' @('scripts/release/workflow-gates.mjs',$sourceGate,$Revision)
     } elseif ($Stage -eq 'Sites') {
         Invoke-ReleaseStep 'Local sites' 'pnpm' @('test:sites')
     } elseif ($Stage -eq 'WorkspaceCheck') {
@@ -99,6 +103,13 @@ try {
             }
         }
         switch ($Stage) {
+            { $_ -in 'RunnerSignIn','RunnerSignInBeforeDeploy' } {
+                if ($Stage -eq 'RunnerSignInBeforeDeploy' -and $paths.Isolated) {
+                    Invoke-ReleaseStep 'Refresh main before deployment' 'git' @('fetch','origin',$mainRefspec)
+                    Invoke-ReleaseStep 'Dispatched source remains reachable from main' 'node' @('scripts/release/workflow-gates.mjs','actions',$Revision)
+                }
+                Invoke-ReleaseStep 'Sign in with the enrolled Admin runner device' 'node' @('scripts/ops/admin-runner-device.mjs','check',$settings.deploymentConfig)
+            }
             'CodeQL' {
                 Invoke-ReleaseStep 'Exact-source CodeQL review' 'node' @('scripts/release/codeql-gate.mjs',$Revision,(Join-Path $runRoot "codeql-attempt-$Attempt.json"))
             }
@@ -119,19 +130,27 @@ try {
             }
             'GitHub' {
                 Invoke-ReleaseStep 'Verify tested package checksums before GitHub upload' 'pwsh' ($setArgs + @('publish') + $configArgs + @('-Plan'))
-                Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main')
-                Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin','main')
-                Invoke-ReleaseStep 'Reachable source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
+                if (-not $paths.Isolated) { Invoke-ReleaseStep 'Push completed main' 'git' @('push','origin','main') }
+                Invoke-ReleaseStep 'Fetch immediately before GitHub tag creation' 'git' @('fetch','origin',$mainRefspec)
+                if ($paths.Isolated) {
+                    Invoke-ReleaseStep 'Dispatched source remains reachable from main' 'node' @('scripts/release/workflow-gates.mjs','actions',$Revision)
+                } else {
+                    Invoke-ReleaseStep 'Reachable source and synchronized main' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
+                }
                 Invoke-ReleaseStep 'GitHub release with verified installer assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--publish',$settings.outputRoot,$settings.outputRoot)
             }
             'VerifyGitHub' {
                 Invoke-ReleaseStep 'Verify GitHub release and uploaded assets' 'node' @('scripts/release/github.mjs',"v$Version",$Revision,"docs/release/$Version.md",'--plan',$settings.outputRoot,$settings.outputRoot)
             }
             'Finalize' {
-                Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main')
-                Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin','main')
-                Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
-                Copy-Item -LiteralPath (Join-Path $runRoot 'latest-release-set.json') -Destination (Join-Path $repository '.cloudflare-deploy/latest-release-set.json') -Force
+                if (-not $paths.Isolated) { Invoke-ReleaseStep 'Push final related main state' 'git' @('push','origin','main') }
+                Invoke-ReleaseStep 'Final remote synchronization' 'git' @('fetch','origin',$mainRefspec)
+                if ($paths.Isolated) {
+                    Invoke-ReleaseStep 'Dispatched source remains reachable from main' 'node' @('scripts/release/workflow-gates.mjs','actions',$Revision)
+                } else {
+                    Invoke-ReleaseStep 'Final source gate' 'node' @('scripts/release/workflow-gates.mjs','tag',$Revision,$Version)
+                }
+                Copy-Item -LiteralPath (Join-Path $runRoot 'latest-release-set.json') -Destination (Join-Path $paths.Config 'latest-release-set.json') -Force
                 $record.githubRelease = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/v$Version"
             }
         }

@@ -17,6 +17,8 @@ concurrency:
   group: workstation-release
   cancel-in-progress: false
 env:
+  VAULTS_RUNNER_CONFIG: 'C:\Projects\127Vaults\.cloudflare-deploy'
+  VAULTS_RUNNER_OUTPUT: 'C:\Projects\127Vaults-Releases'
   RELEASE_SOURCE: ${{ github.sha }}
   RELEASE_VERSION: ${{ inputs.version }}
   RELEASE_BUILD_ONLY: ${{ inputs.build_only }}
@@ -98,10 +100,15 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: C:\Projects\127Vaults
     timeout-minutes: 360
     steps:
-      - name: Check release notes and synchronized source
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release notes and exact pushed source
         run: ./scripts/release/actions-stage.ps1 -Stage Source
       - name: Download encrypted Mac handoff
         uses: actions/download-artifact@v4
@@ -112,6 +119,8 @@ jobs:
         run: |
           $handoff = Join-Path $env:RUNNER_TEMP "mac-handoff-$env:RELEASE_RUN-$env:RELEASE_ATTEMPT/mac-packages.tar.age"
           ./scripts/release/actions-mac-import.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -RunId $env:RELEASE_RUN -EncryptedBundle $handoff
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Prepare browser cryptography
         run: ./scripts/release/actions-stage.ps1 -Stage Preflight
       - name: Run local site tests
@@ -139,11 +148,21 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: C:\Projects\127Vaults
     timeout-minutes: 120
     steps:
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Run packaged server acceptance and restore
         run: ./scripts/release/actions-stage.ps1 -Stage Accept
+      - name: Verify enrolled Admin runner sign-in before production approval
+        if: ${{ !inputs.build_only }}
+        run: ./scripts/release/actions-stage.ps1 -Stage RunnerSignIn
   publish:
     name: Publish Cloudflare and GitHub release
     needs: acceptance
@@ -152,7 +171,6 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: C:\Projects\127Vaults
     environment: production
     timeout-minutes: 360
     permissions:
@@ -162,8 +180,20 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       RELEASE_GITHUB_VISIBILITY: ${{ vars.RELEASE_GITHUB_VISIBILITY || 'private' }}
     steps:
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck enrolled Admin runner sign-in before deployment
+        run: ./scripts/release/actions-stage.ps1 -Stage RunnerSignInBeforeDeploy
       - name: Check exact-source CodeQL results
         run: ./scripts/release/actions-stage.ps1 -Stage CodeQL
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare browser cryptography for deployment
+        run: node scripts/build-fixture.mjs
       - name: Back up, upload privately and deploy to Cloudflare
         run: ./scripts/release/actions-stage.ps1 -Stage Deploy
       - name: Verify Cloudflare protected downloads

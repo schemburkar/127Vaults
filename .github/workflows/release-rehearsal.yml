@@ -10,6 +10,9 @@ concurrency:
   group: workstation-release
   cancel-in-progress: false
 
+env:
+  VAULTS_RUNNER_CONFIG: 'C:\Projects\127Vaults\.cloudflare-deploy'
+  VAULTS_RUNNER_OUTPUT: 'C:\Projects\127Vaults-Releases'
 jobs:
   rehearse:
     if: >-
@@ -21,12 +24,23 @@ jobs:
     runs-on: [self-hosted, Windows, X64, vaults-release]
     environment: production
     timeout-minutes: 720
+    defaults:
+      run:
+        shell: pwsh
     steps:
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Build and validate locally
         shell: pwsh
         env:
           RELEASE_SOURCE: ${{ github.sha }}
           RELEASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          & C:\Projects\127Vaults\scripts\release\rehearse.ps1 -Revision $env:RELEASE_SOURCE -Label "actions-$env:RELEASE_RUN"
+          & ./scripts/release/rehearse.ps1 -Revision $env:RELEASE_SOURCE -Label "actions-$env:RELEASE_RUN"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

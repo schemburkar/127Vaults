@@ -12,6 +12,9 @@ permissions:
 concurrency:
   group: workstation-release
   cancel-in-progress: false
+env:
+  VAULTS_RUNNER_CONFIG: 'C:\Projects\127Vaults\.cloudflare-deploy'
+  VAULTS_RUNNER_OUTPUT: 'C:\Projects\127Vaults-Releases'
 jobs:
   publish:
     if: >-
@@ -23,10 +26,20 @@ jobs:
     runs-on: [self-hosted, Windows, X64, vaults-release]
     environment: production
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
     steps:
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Test, back up, deploy and verify websites
         shell: pwsh
-        working-directory: C:\Projects\127Vaults
         env:
           SITE_SOURCE: ${{ github.sha }}
           SITE_PORTALS_ONLY: ${{ inputs.portals_only }}

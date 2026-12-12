@@ -21,6 +21,20 @@ export function assertMainSynchronized(revision, directory = process.cwd(), { ta
   }
   return { sourceRevision: revision, localMain: head, remoteMain: remote, unpushedCommits: 0 };
 }
+// CI has no local main to synchronize or push. Its separate checkout must
+// remain pinned, and the dispatched commit must still be in pushed main.
+export function assertActionsSource(revision,directory=process.cwd(),{requireTip=false}={}) {
+  if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Expected the exact 40-character release source.');
+  const git = args => execFileSync('git',args,{cwd:directory,encoding:'utf8',windowsHide:true}).trim();
+  const head=git(['rev-parse','HEAD']);
+  if (head!==revision||git(['branch','--show-current'])||git(['status','--porcelain']))
+    throw Error('Expected a clean, detached runner checkout of the dispatched source.');
+  const remoteMain=git(['rev-parse','refs/remotes/origin/main']);
+  try { git(['merge-base','--is-ancestor',revision,remoteMain]); }
+  catch { throw Error('The dispatched source is no longer reachable from origin/main.'); }
+  if(requireTip&&head!==remoteMain)throw Error('Refusing to deploy stale site source; dispatch at the current origin/main.');
+  return {sourceRevision:revision,remoteMain};
+}
 export async function checkReleaseNotes(version, directory = process.cwd()) {
   if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw Error('Expected a coordinated X.Y.Z release version.');
   const entries = JSON.parse(await readFile(resolve(directory,'public-website/release-notes.json'),'utf8'));
@@ -37,8 +51,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     let result;
     if (action === 'sync' && version === undefined) result = assertMainSynchronized(value);
     else if (action === 'tag' && version !== undefined) result = assertMainSynchronized(value, process.cwd(), { tagVersion: version });
+    else if (action === 'actions' && version === undefined) result = assertActionsSource(value);
+    else if (action === 'actions-tip' && version === undefined) result = assertActionsSource(value,process.cwd(),{requireTip:true});
     else if (action === 'notes' && version === undefined) result = await checkReleaseNotes(value);
-    else throw Error('Use workflow-gates.mjs sync REVISION | tag REVISION VERSION | notes VERSION');
+    else throw Error('Use workflow-gates.mjs sync REVISION | tag REVISION VERSION | actions REVISION | actions-tip REVISION | notes VERSION');
     console.log(JSON.stringify(result));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

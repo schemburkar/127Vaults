@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Set-Location -LiteralPath $repository
-if ((git branch --show-current) -ne 'main' -or (git rev-parse HEAD) -ne $Revision -or (git status --porcelain)) { throw 'Use clean local main at the dispatched source. No checkout is reset.' }
+. (Join-Path $PSScriptRoot '../release/actions-paths.ps1')
+$paths = Get-ReleaseRunnerPaths $repository
+Assert-RunnerCheckout $Revision $paths.Isolated
+if (-not $PSBoundParameters.ContainsKey('Config')) { $Config = Join-Path $paths.Config 'config.json' }
 $settings = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
 if (-not $settings.sites) { throw 'Configure the three site origins and admin allowlist first.' }
 $stateRoot = if ([IO.Path]::IsPathRooted($settings.stateDirectory)) { $settings.stateDirectory } else { Join-Path (Split-Path ([IO.Path]::GetFullPath($Config))) $settings.stateDirectory }
@@ -32,8 +35,10 @@ try {
     if ($PortalsOnly) { Invoke-SiteStep 'Admin and Manage dry-run' 'node' @('scripts/cloudflare/deploy.mjs','dry-run-portals',$Config) }
     else { Invoke-SiteStep 'Four Worker dry-run' 'node' @('scripts/cloudflare/deploy.mjs','dry-run',$Config) }
     if (-not $Plan) {
-        Invoke-SiteStep 'Fetch remote main' 'git' @('fetch','origin','main')
-        Invoke-SiteStep 'Exact pushed source' 'node' @('scripts/release/workflow-gates.mjs','sync',$Revision)
+        Invoke-SiteStep 'Fetch remote main' 'git' @('fetch','origin','+refs/heads/main:refs/remotes/origin/main')
+        $sourceGate = if ($paths.Isolated) { 'actions-tip' } else { 'sync' }
+        Invoke-SiteStep 'Exact pushed source' 'node' @('scripts/release/workflow-gates.mjs',$sourceGate,$Revision)
+        Invoke-SiteStep 'Verify enrolled Admin runner sign-in' 'node' @('scripts/ops/admin-runner-device.mjs','check',$Config)
         if ($PortalsOnly) { Invoke-SiteStep 'Verify existing admin Access and MFA' 'node' @('scripts/cloudflare/site-access.mjs','verify',$Config) }
         else { Invoke-SiteStep 'Configure and verify admin Access and MFA' 'node' @('scripts/cloudflare/site-access.mjs','configure',$Config) }
         # Capture the export's temporary signed URL, keeping it out of CI/terminal output.

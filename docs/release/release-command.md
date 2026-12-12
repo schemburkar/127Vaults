@@ -131,10 +131,10 @@ decisions remain separate from the release workflow.
 The manually dispatched `Publish coordinated release` workflow runs the same
 complete process on the provisioned Windows workstation (including Linux builds
 through WSL). Prepare, commit and push the versioned Markdown/public notes first;
-select main and provide that coordinated version. The workstation must remain
-clean at the dispatched source. The job publishes Cloudflare and GitHub through
-the existing scripts, retains private receipts, and verifies exact source,
-installer assets and synchronized main before completing. See
+select main and provide that coordinated version. The runner checks out the
+dispatched commit separately; the developer checkout can keep moving. The job
+publishes Cloudflare and GitHub through the existing scripts, retains private
+receipts, and verifies that the exact package source remains on pushed main. See
 [self-hosted runner and workflow setup](self-hosted-runner.md).
 
 The workflow first builds experimental Intel Mac Desktop and meta-installer

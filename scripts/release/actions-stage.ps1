@@ -6,7 +6,10 @@ if ($env:RELEASE_RUN -notmatch '^[1-9][0-9]{0,19}$' -or $env:RELEASE_ATTEMPT -no
     throw 'Expected a valid GitHub run and attempt.'
 }
 $label = "actions-release-$env:RELEASE_RUN"
-$runRoot = Join-Path (Split-Path (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path) "127Vaults-Releases/actions/$label"
+. (Join-Path $PSScriptRoot 'actions-paths.ps1')
+$repository = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$paths = Get-ReleaseRunnerPaths $repository
+$runRoot = Join-Path $paths.Output "actions/$label"
 $parameters = @{
     Revision = $env:RELEASE_SOURCE
     Version = $env:RELEASE_VERSION
