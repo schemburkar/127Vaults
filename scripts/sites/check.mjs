@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { repository } from './assets.mjs';
 
 const checks = [
+  ['--check', 'scripts/sites/user-experience-browser.mjs'],
+  ['--test', 'public-website/support-safety.test.mjs'],
+  ['--check', 'public-website/faq.mjs'], ['--check', 'public-website/build-pages.mjs'],
+  ['--check', 'admin-website/request-data.mjs'], ['--check', 'admin-website/access-admin.mjs'],
   ['--test','--test-name-pattern','real workerd enforces','apps/public-intake/test/cloudflare-worker.test.mjs'],
   ['--check','packages/browser-auth/site-pqc-client.mjs'],['--check','apps/public-intake/cloudflare/admin-auth.mjs'],['--check','apps/server/src/privileged-channel.mjs'],['--check','apps/public-intake/cloudflare/site-pqc.mjs'],['--check','apps/public-intake/cloudflare/cloud-admin.mjs'],
   ['--check', 'scripts/sites/local.mjs'], ['--check', 'scripts/sites/admin-onboarding-browser.mjs'], ['--check', 'scripts/sites/assets.mjs'],

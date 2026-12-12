@@ -63,6 +63,8 @@
     "test:acceptance:check": "node --test tests/acceptance/structure.test.mjs",
     "website:release-notes": "node public-website/build-release-notes.mjs",
     "sites:local": "node scripts/build-fixture.mjs && node scripts/sites/local.mjs",
+    "test:desktop:experience": "node scripts/item-workspace-desktop-smoke.mjs --isolated",
+    "test:sites:experience": "node scripts/sites/user-experience-browser.mjs",
     "test:sites": "node scripts/sites/check.mjs",
     "sites:mail": "node scripts/sites/mail.mjs",
     "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs",
