@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createLocalSites } from './local.mjs';
+import { enrollLocalAdminFixture } from './fixtures/admin-device.mjs';
 
 test('operator can copy an encrypted sign-in message; customer/public cannot read it; the code is single-use', { timeout: 60000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), '127v-manual-mail-'));
@@ -14,6 +15,7 @@ test('operator can copy an encrypted sign-in message; customer/public cannot rea
   const post = (surface, path, value, token) => local.testRequest(surface, path, { method: 'POST',
     headers: { Origin: local.origins[surface], 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(value) });
   const get = (surface, path, token) => local.testRequest(surface, path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  await enrollLocalAdminFixture(local);
   const email = 'manual@example.com';
   assert.equal((await post('public', '/api/waitlist', { email, plan: 'personal', requestedSeats: 2, consent: true, organization: '', website: '' })).status, 202);
   const requests = await (await get('admin', '/api/access-admin/requests', local.operatorToken)).json();

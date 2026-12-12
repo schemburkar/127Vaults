@@ -1,4 +1,4 @@
-import {adminDeviceDriver} from './fixtures/admin-device.mjs';
+import {adminDeviceDriver, enrollLocalAdminFixture} from './fixtures/admin-device.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
@@ -24,8 +24,12 @@ test('release runner enrolls beside an existing Admin device and can verify read
   const fetchImpl = (url, options) => local.testRequest('admin', new URL(url).pathname, options);
   const readiness = origin + '/api/access-admin/readiness';
   const signIn = secretsDirectory => adminSessionHeaders({ origin, secretsDirectory }, local.operatorToken, { fetchImpl });
+  await assert.rejects(signIn(directory), /device record is missing/);
+  await enrollLocalAdminFixture(local);
   const original = await signIn(directory);
   assert.equal((await fetchImpl(readiness, { headers: original })).status, 200);
+  await assert.rejects(signIn(runnerDirectory), /device record is missing/);
+  await enrollLocalAdminFixture(local, runnerDirectory);
   for (let attempt = 0; attempt < 2; attempt++) {
     const runner = await signIn(runnerDirectory);
     assert.equal((await fetchImpl(readiness, { headers: runner })).status, 200);
@@ -185,6 +189,7 @@ test('local public request reaches the private admin; public and customer routes
   const login = await post('admin', '/api/access-admin/session', {}, local.operatorToken);
   assert.equal(login.status, 200, await login.clone().text()); const cookie = login.headers.get('set-cookie'); assert.ok(cookie.includes('HttpOnly')); assert.ok(!cookie.includes('Domain='));
   assert.equal((await get('admin','/api/access-admin/requests',null,cookie)).status,403);
+  await enrollLocalAdminFixture(local);
   const inbox = await get('admin', '/api/access-admin/requests', local.operatorToken); assert.equal(inbox.status, 200, await inbox.clone().text());
   const requests = (await inbox.json()).requests; assert.equal(requests.length, 1); assert.equal(requests[0].email, submission.email);
   assert.equal((await post('admin', '/api/access-admin/session', {}, local.operatorToken, local.origins.public)).status, 403);

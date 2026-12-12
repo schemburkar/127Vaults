@@ -1,6 +1,15 @@
 // Synthetic operator driver: complete the production primary + PQ ceremonies.
 // Never enable a compatibility flag or inject trusted database rows.
 import assert from 'node:assert/strict';
+import { provisionAdminDevice } from '../../ops/admin-session.mjs';
+
+// Only used with a disposable createLocalSites instance. Its in-process
+// request adapter addresses Miniflare, never a live host.
+export function enrollLocalAdminFixture(local, secretsDirectory = local.directory) {
+ return provisionAdminDevice({ origin: local.origins.admin, secretsDirectory }, local.operatorToken, 'enroll', {
+  fetchImpl: (url, options) => local.request('admin', new URL(url).pathname, options),
+ });
+}
 import {generateKeyPairSync,randomBytes} from 'node:crypto';
 import {pqcPublicKey,signPqcSignature} from '../../../packages/sync/src/pqc.mjs';
 export function adminDeviceDriver({request,origin,operatorToken,headers:extra={},devices=new Map(),initialCookie=''} ){
