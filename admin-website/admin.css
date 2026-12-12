@@ -80,3 +80,25 @@ body .button.danger { color:#ffbcc6; border-color:#8f3e51; background:#38202d; }
 .grid-follow-up { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: 12px; }
 .grid-follow-up select { background: #0d1423; color: var(--text); border: 1px solid #35435b; border-radius: 7px; padding: .6rem; max-width: 100%; min-width: 0; }
 .grid-follow-up select:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+
+.request-toolbar { flex-wrap:wrap; }
+.request-filters, .request-filters label { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; }
+.request-filters input { width:auto; }
+.request-filters [aria-pressed=true] { border-color:var(--highlight); color:var(--highlight); }
+
+.request-queue-guidance {
+  margin:0 20px 14px;
+  padding:12px 14px;
+  border-left:3px solid var(--highlight);
+  border-radius:0 8px 8px 0;
+  background:#ffffff08;
+  color:var(--text);
+  font-size:13px;
+  line-height:1.55;
+}
+
+.request-triage { margin:0 0 16px; padding:16px 20px; border:1px solid var(--border); border-radius:11px; background:#11192a; }
+.request-triage h2 { color:var(--text); margin:0; font-size:16px; }
+.request-triage p { color:var(--muted); margin:5px 0 12px; font-size:13px; }
+.request-triage > div { display:flex; gap:8px; flex-wrap:wrap; }
+.request-triage button { font-size:12px; }

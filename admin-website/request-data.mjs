@@ -188,9 +188,32 @@ export function hasInstallationEvidence(row) {
 
 export const billingNeedsAttention = row => ['failed', 'on_hold', 'past_due', 'checkout_pending'].includes(row.billingStatus);
 
+const requestGuidance = new Map([
+  ['review', 'Review the requested plan and organization before approving or declining.'],
+  ['overdue-review', 'These requests have waited at least 48 hours. Start with the oldest, then confirm the customer still needs access.'],
+  ['bounced', 'The invitation bounced. Confirm the address with the requester using an established contact method before trying again.'],
+  ['uncertain', 'Submission is pending or delivery is unconfirmed. Check existing delivery activity before resending to avoid duplicate invitations.'],
+  ['manual', 'These invitations need manual delivery. Confirm the recipient and expiry before privately sharing the existing invitation.'],
+  ['expired-link', 'The invitation has expired. Verify who should have access before renewing or replacing it. Do not share the expired link.'],
+  ['invitation', 'Review link validity and the previous delivery result before any resend. Provider acceptance does not confirm inbox delivery.'],
+  ['replacement', 'Confirm the intended server and review previous license bindings before authorizing a replacement.'],
+  ['unactivated', 'Activation is unreported. Confirm whether the customer has completed setup before asking them to repeat it.'],
+]);
+
+export function requestQueueGuidance(key, simulated = false) {
+  const explanation = requestGuidance.get(key) ?? '';
+  const notice = simulated ? 'Email simulation is enabled. Delivery results here do not confirm customer contact.' : '';
+  return [notice, explanation].filter(Boolean).join(' ');
+}
+
 export function followUpFilter(surface) {
   const reasons = [
-    ...(surface === 'requests' ? [['review', 'Request review'], ['invitation', 'Invitation follow-up']] : []),
+    ...(surface === 'requests' ? [['review', 'Request review'], ['invitation', 'Invitation follow-up'],
+      ['overdue-review', 'Waiting 48 hours or more'],
+      ['bounced', 'Invitation bounced'],
+      ['uncertain', 'Check delivery before resend'],
+      ['manual', 'Manual delivery'],
+      ['expired-link', 'Expired invitation link']] : []),
     ...(surface === 'subscriptions' ? [['billing', 'Billing issue']] : []),
     ['replacement', 'Replacement'],
     ['rollover', 'Verified preview rollover'],
@@ -202,6 +225,12 @@ export function followUpFilter(surface) {
   ];
   return {
     reasons,
+    guidance: surface === 'requests' ? requestQueueGuidance : undefined,
+    // Queueing alone does not signal a failure. Preserve the distinction
+    // between inspection before a resend and a required operator action.
+    needsAttention(matches) {
+      return [...matches].some(reason => !['unactivated', 'uncertain'].includes(reason));
+    },
     classify(row, now) {
       const installation = subscriptionInstallation(row, now);
       const expired = value => {
@@ -211,6 +240,22 @@ export function followUpFilter(surface) {
       const matches = new Set();
       if (surface === 'requests') {
         if (row.state === 'requested' || row.state === 'trial_pending') matches.add('review');
+        const received = requestInstant(row.receivedAt);
+        if (matches.has('review') && received !== null && now - received >= 48 * 3600000) {
+          matches.add('overdue-review');
+        }
+        if (row.state === 'approved' && row.kind !== 'development' && !hasInstallationEvidence(row)) {
+          if (row.canPreviewInvitation && expired(row.linkExpiresAt)) matches.add('expired-link');
+          if (row.emailState === 'bounced') matches.add('bounced');
+          if (['unknown', 'unconfirmed', 'sending', 'claimed', 'queued'].includes(row.emailState)) {
+            matches.add('uncertain');
+          }
+          if (row.canPreviewInvitation && requestInstant(row.linkExpiresAt) > now &&
+              (['suppressed', 'limited'].includes(row.emailState) ||
+                row.emailState === 'not_sent' && row.canSendEmail === false)) {
+            matches.add('manual');
+          }
+        }
         if (row.state === 'approved' && !hasInstallationEvidence(row)
           && (row.setupLinkSuperseded || expired(row.setupLinkExpiresAt)
             || row.canPreviewInvitation && (expired(row.linkExpiresAt)
@@ -225,4 +270,42 @@ export function followUpFilter(surface) {
       return matches;
     },
   };
+}
+
+export function requestAge(value, now = Date.now()) {
+  const at = requestInstant(value);
+  if (at === null || !Number.isFinite(now)) return 'Age unavailable';
+  const elapsed = now - at;
+  if (elapsed < 0) return 'Check received time';
+  if (elapsed < 60000) return 'Just received';
+  const minutes = Math.floor(elapsed / 60000);
+  if (minutes < 60) return minutes + ' min ago';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+  const days = Math.floor(hours / 24);
+  return days + (days === 1 ? ' day ago' : ' days ago');
+}
+
+export function requestTriage(requests, now = Date.now()) {
+  const filter = followUpFilter('requests');
+  const queues = [
+    ['overdue-review', 'Waiting 48h'],
+    ['bounced', 'Bounced'],
+    ['uncertain', 'Check delivery'],
+    ['manual', 'Manual delivery'],
+    ['expired-link', 'Expired links'],
+  ].map(([key, label]) => ({ key, label, count: 0 }));
+  const customers = requests.filter(row => !row.archivedAt && row.kind !== 'development');
+  let outstanding = 0;
+  for (const row of customers) {
+    const reasons = filter.classify(row, now);
+    let included = false;
+    for (const queue of queues) {
+      if (!reasons.has(queue.key)) continue;
+      included = true;
+      queue.count++;
+    }
+    if (included) outstanding++;
+  }
+  return { outstanding, queues };
 }

@@ -116,7 +116,7 @@ export function matchRecords(rows, query, text = row => Object.values(row).filte
   return rows.filter(row => words.every(word => text(row).toLocaleLowerCase().includes(word)));
 }
 
-export function createDataView(host, { title, columns, searchLabel, searchText, views = [], onOpen, empty = 'No records yet.', toolbarActions = [], defaultSort = {}, followUp }) {
+export function createDataView(host, { title, columns, searchLabel, searchText, views = [], onOpen, empty = 'No records yet.', toolbarActions = [], defaultSort = {}, followUp, requestTools = false }) {
   let initialized = false, rows = [], view = views[0]?.id, query = '', page = 0, sortKey = defaultSort.key??'', direction = defaultSort.direction??1;
   const size = 12;
   const root = el('section', undefined, 'data-view'), tabs = el('div', undefined, 'view-tabs'); tabs.setAttribute('role','group'); tabs.setAttribute('aria-label', `${title} views`);
@@ -134,6 +134,40 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
     field.append(followUpSelect); toolbar.append(field);
     followUpSelect.addEventListener('change', () => { page = 0; render(); });
   }
+  const guidance = el('p', undefined, 'request-queue-guidance');
+  let simulated = false;
+  let exactEmail, oldest, reset;
+  if (requestTools) {
+    search.maxLength = 320;
+    search.autocomplete = 'off';
+    search.spellcheck = false;
+    const controls = el('div', undefined, 'request-filters');
+    const label = el('label', 'Exact email');
+    exactEmail = el('input');
+    exactEmail.type = 'checkbox';
+    exactEmail.addEventListener('change', () => { page = 0; render(); search.focus(); });
+    label.prepend(exactEmail);
+    oldest = actionButton('Oldest first', () => {
+      sortKey = 'receivedAt';
+      direction = 1;
+      page = 0;
+      render();
+    });
+    reset = actionButton('Reset filters', () => {
+      exactEmail.checked = false;
+      search.value = query = '';
+      view = views[0]?.id;
+      if (followUpSelect) followUpSelect.value = 'all';
+      sortKey = defaultSort.key;
+      direction = defaultSort.direction;
+      page = 0;
+      render();
+      search.focus();
+    });
+    controls.append(label, oldest, reset);
+    toolbar.append(controls);
+    toolbar.classList.add('request-toolbar');
+  }
   const result = el('p',undefined,'grid-result'); result.setAttribute('role','status');
   const wrap=el('div',undefined,'request-table-wrap'), table=el('table',undefined,'request-table workspace-table');
   wrap.tabIndex = 0; wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', title + ' table');
@@ -146,7 +180,8 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
   const th=el('th','Actions','grid-actions-heading');th.scope='col';header.append(th);thead.append(header);table.append(thead,body);wrap.append(table);
   const footer=el('footer',undefined,'grid-footer'), range=el('span'), paging=el('div');
   const previous=actionButton('Previous',()=>{page--;render();}), next=actionButton('Next',()=>{page++;render();});paging.append(previous,next);footer.append(range,paging);
-  root.append(tabs,toolbar,result,wrap,footer);host.replaceChildren(root);
+  root.append(tabs,toolbar,result,wrap,footer);
+  if (followUp?.guidance) result.after(guidance);host.replaceChildren(root);
   function render() {
     clear.hidden=!query;
     tabs.replaceChildren();
@@ -154,16 +189,23 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
     const selected = views.find(item => item.id === view);
     let visible = selected ? rows.filter(selected.test) : rows;
     if (followUpSelect) {
+      if (followUp.guidance) {
+        guidance.textContent = initialized ? followUp.guidance(followUpSelect.value, simulated) : '';
+        guidance.hidden = !guidance.textContent;
+      }
       const now = Date.now();
       const classified = visible.map(row => ({ row, reasons: followUp.classify(row, now) }));
       const matches = ({ reasons }, key) => key === 'all'
-        || (key === 'attention' ? [...reasons].some(reason => reason !== 'unactivated') : reasons.has(key));
+        || (key === 'attention' ? (followUp.needsAttention?.(reasons) ?? [...reasons].some(reason => reason !== 'unactivated')) : reasons.has(key));
       followUpOptions.forEach(([key, label], index) => {
         followUpSelect.options[index].textContent = `${label} (${classified.filter(entry => matches(entry, key)).length})`;
       });
       visible = classified.filter(entry => matches(entry, followUpSelect.value)).map(entry => entry.row);
     }
-    let filtered = matchRecords(visible,query,searchText);
+    if (oldest) oldest.setAttribute('aria-pressed', String(sortKey === 'receivedAt' && direction === 1));
+    let filtered = exactEmail?.checked && query.trim()
+      ? visible.filter(row => row.email?.trim().toLowerCase() === query.trim().toLowerCase())
+      : matchRecords(visible,query,searchText);
     if(sortKey) {const column=columns.find(item=>item.key===sortKey); filtered=[...filtered].sort((a,b)=>column.compare ? column.compare(a,b,direction) : String(column.value?.(a)??a[sortKey]??'').localeCompare(String(column.value?.(b)??b[sortKey]??''),undefined,{numeric:true})*direction);}
     page=Math.max(0,Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1)));
     body.replaceChildren();
@@ -181,8 +223,40 @@ export function createDataView(host, { title, columns, searchLabel, searchText, 
     previous.disabled=page===0;next.disabled=(page+1)*size>=filtered.length;
     for(const node of header.children)if(node.dataset.key)node.setAttribute('aria-sort',node.dataset.key===sortKey?(direction===1?'ascending':'descending'):'none');
   }
+  document.addEventListener('admin-session-ended', () => {
+    initialized = false;
+    rows = [];
+    page = 0;
+    search.value = query = '';
+    view = views[0]?.id;
+    if (followUpSelect) followUpSelect.value = 'all';
+    if (exactEmail) exactEmail.checked = false;
+    render();
+  });
   search.addEventListener('input',()=>{query=search.value;page=0;render();});
-  render();return {setRows(value){initialized=true;rows=value;render();},root};
+  render();
+  return {
+    showQueue(viewId, reason) {
+      if (!followUpSelect || !views.some(item => item.id === viewId) ||
+          !followUpOptions.some(([key]) => key === reason)) return;
+      view = viewId;
+      query = search.value = '';
+      if (exactEmail) exactEmail.checked = false;
+      page = 0;
+      sortKey = defaultSort.key;
+      direction = 1;
+      followUpSelect.value = reason;
+      render();
+      followUpSelect.focus();
+    },
+    setRows(value, options = {}) {
+      initialized = true;
+      rows = value;
+      simulated = options.emailDryRun === true;
+      render();
+    },
+    root,
+  };
 }
 
 export function formatBytes(value) {
