@@ -106,3 +106,56 @@ admin-website/access-desk.mjs already confirms recipient and email effects. Impr
 - [ ] A08 Separate development requests from customer cases.
 - [ ] A09 Show queue counts so staff can prioritize affected customers.
 - [ ] A10 Recover from an empty filtered queue without refreshing or changing a request.
+
+## Continuity and recovery
+
+The first pass above focuses on finding the right item or record. These additional scenarios address what happens next, especially when a user is changing devices or needs to recover access. The existing sync status, backup receipts and portal records provide the evidence. Avoid implying that any automated check proves an offline unlock or restore will succeed.
+
+- [ ] D11 Open an offline preparation review even when the sync queue is empty. Show the oldest verified sync, unsent work, conflicts and next steps, including a manual offline test.
+- [ ] C11 Read the equivalent redacted offline preparation report as text or JSON without starting a network sync or listing any vault names.
+- [ ] E11 Explain stale or unverified local source data beside the account chooser and suggest how to refresh it before filling.
+- [ ] S11 Separate backup and rehearsal history in local Server Admin with dates, evidence limits and a prioritized next action.
+- [ ] W11 Choose a symptom in the FAQ to get a short recovery path and direct links to relevant answers, without entering private details.
+- [ ] M11 Review upcoming terms together on Overview and open the correct subscription directly, distinguishing cancellation from normal period end.
+- [ ] A11 Review what each delivery queue means and its safe next step before opening a customer record. Make simulation status explicit.
+
+## Guided follow-through
+
+These additions give users a way to complete the review, retain a reminder privately or make a choice when several entries look alike.
+
+- [ ] D12 Prioritize password health by affected account, vault and issue severity. Show all affected fields for one item together, keep the existing opt-in breach lookup and avoid copying passwords into review state.
+- [ ] C12 Produce an aggregate index review with repeated-title groups, missing websites, site coverage and type totals without printing titles, usernames, vault identifiers or passwords.
+- [ ] E12 Distinguish otherwise identical site accounts by source-local vault and entry labels. Keep all credential requests tied to the original item and current origin.
+- [ ] S12 Offer a printable, redacted recovery checklist linked to the two most recent verification records. Omit server addresses, usernames, file paths, installation identifiers and keys.
+- [ ] W12 Build a printable travel or device-switch checklist with optional, local-only progress. No credentials or server addresses are requested or saved.
+- [ ] M12 Save a private calendar reminder for an upcoming term, with no customer, server or payment details embedded and no calendar service connection.
+- [ ] A12 Show the age of each request and a read-only summary of outstanding customer follow-ups, with one-click navigation into the relevant queue. Keep simulations and development records distinct.
+
+## Safer everyday actions
+
+- [ ] D13 Guard an unsaved edit when a search action starts another item. Cancelling keeps the draft, and continuing through the existing new-item flow opens one fresh editor.
+- [ ] C13 Offer a selection-code-only item list for shared terminals with no plaintext title or website columns. Reject malformed labels instead of printing untrusted data.
+- [ ] E13 Cancel a multi-form fill choice, restore keyboard focus and invalidate a previous choice when the selected account or source changes.
+- [ ] S13 Let a server operator save an allowlisted diagnostic summary for support without including usernames, addresses, keys, installation IDs or raw errors.
+- [ ] W13 Warn locally before a support message can include a recognizable invitation, one-time code, private key or explicit password assignment. Keep the message editable without echoing the sensitive value.
+- [ ] M13 Show email code lifetime for both sign-in and signup, support safe paste of a formatted six-digit code and provide a clear route back to request a fresh one. Never auto-submit.
+- [ ] A13 Provide an aggregate follow-up handoff with queue totals and age buckets. Omit customer identities, message text, order IDs and raw delivery logs.
+
+## Pause checkpoint ? 12 December 2026, 22:39 IST
+
+Paused at the user's request. About 43 minutes of implementation elapsed since 21:55 IST. Allow another 47 minutes of active implementation before local verification under the original timing instruction. Time spent paused does not count. All entries remain unchecked. The public page generator was used for authoring. No tests, builds, format checks, release checks or deployments ran.
+
+| Scope | Initial implementation, awaiting verification | Commit |
+| --- | --- | --- |
+| Desktop and shared Password Health | D01-D13 | 4dc6095 |
+| CLI and local agent | C01-C13 | 57f78fe |
+| Extension | E01-E13 | 03540f3 |
+| Server and maintenance | S01-S13 | 80ec0f9 |
+| Public site | W01-W13 | 674d847 |
+| Manage | M01-M13 | 3d93e21 |
+| Admin | A01-A12 | 57bc399 |
+| Local browser scenarios | Desktop and portal entry points | 00ca1e2 |
+
+Resume with A13, then add coverage for M13 timer cleanup, paste rejection and both access modes using mocked responses. Complete keyboard, lock and stale-data handling and address any remaining acceptance gaps. Review the new CLI status response bound, extension stale choices, diagnostic allowlists and receipt handling. Keep production email and external services out of tests.
+
+After the timing gate, format touched Rust sources and run the scripted CLI gate with a local receipt. Run the desktop, shared UI, extension, server, maintenance, site and affected web checks. Include the new test:desktop:experience and test:sites:experience scripts and extension test:popup. Review dev.ps1, scripts/dev.mjs, the site and release workflow commands, asset staging and receipts. Use local tests and static checks only. Fix failures, record evidence per item and commit on main without pushing.

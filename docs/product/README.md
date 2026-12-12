@@ -5,6 +5,10 @@ web/PWA, desktop, CLI, extension and admin-management paths are implemented to
 varying degrees; wider platform and security acceptance remains open. Source or
 license publication is not a supported-release decision.
 
+The [cross-product user experience backlog](user-experience-backlog.md)
+covers Desktop, CLI, the extension, server, public website, Manage and Admin.
+It tracks customer workflows separately from broader release readiness.
+
 These six component backlogs track current work. Each row has an ID, state,
 priority and acceptance condition; record evidence before marking a row Done.
 Older task prompts and dated in-progress summaries are archived privately rather
