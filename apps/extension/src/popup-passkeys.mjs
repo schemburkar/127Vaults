@@ -105,7 +105,17 @@ export function setupPasskeyPopup({ getTab, getSource, status, listSavedPasskeys
     try { await send({ kind: 'passkey.cancel', id: request.id, useBrowser }); await refresh(); }
     catch (error) { status(String(error?.message || error), true); }
   };
+  let savedRevision = 0;
+  function clearSaved() {
+    savedRevision++;
+    savedContext = '';
+    $('passkey-save-status').textContent = '';
+    $('saved-passkey-items').replaceChildren();
+    $('saved-passkeys').hidden = true;
+  }
+
   async function refreshSaved() {
+    const ticket = ++savedRevision;
     if (!getTab()?.url || !listSavedPasskeys) return;
     const origin = originOf(getTab().url);
     const selectedSource = getSource();
@@ -114,7 +124,7 @@ export function setupPasskeyPopup({ getTab, getSource, status, listSavedPasskeys
     savedContext = context;
     try {
       const saved = await listSavedPasskeys(origin);
-      if (getSource() !== selectedSource || originOf(getTab()?.url) !== origin) return;
+      if (ticket !== savedRevision || getSource() !== selectedSource || originOf(getTab()?.url) !== origin) return;
       onSavedPasskeys?.(saved || []);
       $('saved-passkey-items').replaceChildren();
       for (const entry of saved || []) {
@@ -125,7 +135,10 @@ export function setupPasskeyPopup({ getTab, getSource, status, listSavedPasskeys
         row.append(detail); row.title = `Vault: ${entry.vaultId} · Item: ${entry.itemId}`; $('saved-passkey-items').append(row);
       }
       $('saved-passkeys').hidden = !$('passkey-save-status').textContent;
-    } catch { $('saved-passkeys').hidden = !$('passkey-save-status').textContent; }
+    } catch {
+      if (ticket !== savedRevision) return;
+      $('saved-passkeys').hidden = !$('passkey-save-status').textContent;
+    }
   }
   async function selectSaved(entry) {
     await send({ kind: 'passkey.select', tabId: getTab().id, source: getSource(), itemId: entry.itemId, vaultId: entry.vaultId });
@@ -136,5 +149,5 @@ export function setupPasskeyPopup({ getTab, getSource, status, listSavedPasskeys
     }
     status(`Passkey selected: ${entry.metadata.displayName || entry.metadata.username || entry.metadata.rpId}.`);
   }
-  return { refresh, refreshSaved, selectSaved };
+  return { refresh, refreshSaved, selectSaved, clearSaved };
 }

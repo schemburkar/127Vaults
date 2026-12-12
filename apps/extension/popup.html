@@ -24,9 +24,26 @@
       <section id="loading-view" role="status"><span class="loading-spinner" aria-hidden="true"></span>Checking your vault…</section>
       <section id="locked-view" hidden><div class="locked-symbol" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h1 id="locked-title">Your vault is locked</h1><p id="locked-description" class="hint">Unlock Desktop to use your saved sign-ins here.</p><button id="unlock-desktop" type="button">Unlock desktop</button></section>
       <section id="results" hidden>
-        <input id="search" type="search" placeholder="Search sign-ins" aria-label="Search sign-ins">
+        <p id="freshness" class="hint" hidden></p>
+        <input id="search" type="search" maxlength="160" autocomplete="off" spellcheck="false" aria-keyshortcuts="ArrowDown" placeholder="Search sign-ins" aria-label="Search sign-ins">
+        <div class="result-controls">
+          <select id="credential-kind" aria-label="Sign-in type">
+            <option value="all">All sign-ins</option>
+            <option value="login">Passwords</option>
+            <option value="passkey">Passkeys</option>
+            <option value="pending">Waiting to sync (passkeys)</option>
+          </select>
+          <select id="search-field" aria-label="Search in">
+            <option value="all">All fields</option>
+            <option value="username">Username</option>
+          </select>
+          <button id="account-order" class="text-button" type="button" aria-pressed="false" title="Sort by username">A-Z</button>
+        </div>
+        <div class="section-heading"><span class="hint" role="status" id="result-count"></span>
+          <button id="clear-search" class="text-button" type="button" hidden>Reset</button>
+        </div>
         <div id="items"></div>
-        <div id="frames" hidden></div>
+        <div id="frames" role="group" aria-labelledby="frame-choice-title" hidden></div>
       </section>
       <section id="source-controls" hidden><div class="source-options"><div class="header-actions"><select id="source-select" aria-label="Credential source" title="Credential source" hidden></select><button id="refresh-sources" class="icon-button" type="button" title="Refresh sources" aria-label="Refresh sources" hidden><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-2l2 3M4 16l2 3a7 7 0 0 0 12-2"/></svg></button></div></div>
       <section id="source-panel" hidden>

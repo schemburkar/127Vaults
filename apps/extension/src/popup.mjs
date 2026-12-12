@@ -1,8 +1,8 @@
 import { chooseSource } from './source-choice.mjs';
 import { connectionHelp, diagnosticReport } from './shared/connection-help.mjs';
-import { matchingLogin, originOf, permissionPattern } from './match.mjs';
+import { signInResults, matchingLogin, originOf, permissionPattern } from './match.mjs';
 import { probeFrame, fillFrame } from './fill.mjs';
-import { sourceStatus } from './source-status.mjs';
+import { freshnessAdvice, sourceStatus } from './source-status.mjs';
 import { findUnlockedVaultTab } from './vault-tab.mjs';
 import { setupPasskeyPopup } from './popup-passkeys.mjs';
 
@@ -13,13 +13,21 @@ let vaultTab = null;
 let vaultId = null;
 let items = [], savedPasskeyEntries = [];
 let pending = false;
+let choiceVersion = 0;
+let choiceTrigger = null;
 let selectedSource = null;
 let localSources = [];
 let sourceSignature = '';
 let refreshInProgress = false;
 let userSelectedSource = false;
 let sourceLoadRevision = 0;
-const passkeys = setupPasskeyPopup({ getTab: () => targetTab, getSource: () => selectedSource, status, onSavedPasskeys: entries => { savedPasskeyEntries = entries; renderItems(); }, listSavedPasskeys: async origin => {
+const passkeys = setupPasskeyPopup({ getTab: () => targetTab, getSource: () => selectedSource, status, onSavedPasskeys: entries => {
+  if ($('results').hidden || !Array.isArray(entries)) return;
+  // Keep keyboard focus on the selected account during background refreshes.
+  if (JSON.stringify(savedPasskeyEntries) === JSON.stringify(entries)) return;
+  savedPasskeyEntries = entries;
+  renderItems();
+}, listSavedPasskeys: async origin => {
   if (selectedSource !== 'web') return native({ action: 'passkey.list', source: selectedSource, siteOrigin: origin });
   if (!vaultTab?.id) return [];
   return (await script(vaultTab.id, site => window.__vaultsExtensionActions?.passkeyList(site), [origin], {}, 'MAIN'))[0]?.result || [];
@@ -37,7 +45,15 @@ function showSourceControls(open) {
   $('source-controls').hidden = !open;
   $('change-source').setAttribute('aria-expanded', String(open));
 }
+function showFreshness() {
+  const advice = freshnessAdvice(localSources.find(row => row.id === selectedSource));
+  const hint = $('freshness');
+  if (hint.textContent !== advice) hint.textContent = advice;
+  hint.hidden = !advice || $('results').hidden;
+}
 function updatePopupView() {
+  showFreshness();
+  if ($('results').hidden) clearResults();
   const locked = $('results').hidden && ['desktop', 'cli'].includes(selectedSource);
   $('locked-view').hidden = !locked;
   $('unlock-desktop').hidden = selectedSource !== 'desktop';
@@ -67,14 +83,23 @@ async function native(request) {
   return response.value;
 }
 function renderItems() {
-  const query = $('search').value.trim().toLowerCase();
-  const matching = items.filter(item => matchingLogin(item.website, targetTab.url) && `${item.title} ${item.username || ''} ${item.website}`.toLowerCase().includes(query));
+  if (!$('frames').hidden) cancelFormChoice(false);
+  const query = $('search').value.trim();
+  const kind = $('credential-kind').value;
+  const usernameOnly = $('search-field').value === 'username';
+  const alphabetical = $('account-order').getAttribute('aria-pressed') === 'true';
+  const { logins: matching, keys: matchingPasskeys, available, labels } = signInResults(
+    items, savedPasskeyEntries, targetTab.url, { query, kind, usernameOnly, alphabetical }
+  );
+  $('clear-search').hidden = !query && kind === 'all' && !usernameOnly && !alphabetical;
   $('items').replaceChildren();
   for (const item of matching) {
     const button = document.createElement('button');
     button.className = 'item';
     button.type = 'button';
-    button.setAttribute('aria-label', `Fill ${item.title} on this site`);
+    const reference = labels.get(item);
+    const label = [item.title, item.username, reference].filter(Boolean).join(', ');
+    button.setAttribute('aria-label', 'Fill ' + label + ' on this site');
     const title = document.createElement('span');
     title.textContent = item.title;
     const action = document.createElement('span');
@@ -86,10 +111,15 @@ function renderItems() {
     const site = document.createElement('small');
     site.textContent = item.username || item.website;
     button.append(heading, site);
-    button.onclick = () => choose(item);
+    if (reference) {
+      const detail = document.createElement('small');
+      detail.className = 'account-reference';
+      detail.textContent = reference;
+      button.append(detail);
+    }
+    button.onclick = () => choose(item, button);
     $('items').append(button);
   }
-  const matchingPasskeys = savedPasskeyEntries.filter(entry => `${entry.title} ${entry.metadata.username} ${entry.metadata.displayName} ${entry.metadata.rpId}`.toLowerCase().includes(query));
   for (const entry of matchingPasskeys) {
     const button = document.createElement('button'); button.type = 'button'; button.className = 'item';
     button.setAttribute('aria-label', `Select passkey for ${entry.metadata.displayName || entry.metadata.username || entry.metadata.rpId}`);
@@ -99,7 +129,11 @@ function renderItems() {
     const detail = document.createElement('small'); detail.textContent = [entry.metadata.rpId, entry.vaultName, entry.sync?.pending ? 'Waiting to sync' : entry.sync?.pending === false ? 'Synced' : ''].filter(Boolean).join(' · ');
     button.append(heading, detail); button.onclick = () => passkeys.selectSaved(entry).catch(error => status(errorMessage(error), true)); $('items').append(button);
   }
-  status(matching.length || matchingPasskeys.length ? '' : query ? 'No matching sign-ins.' : 'No sign-ins saved for this site.');
+  const count = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
+  $('result-count').textContent = matching.length || matchingPasskeys.length
+    ? count(matching.length, 'password') + ' / ' + count(matchingPasskeys.length, 'passkey')
+    : available ? 'No matches. Reset to see all sign-ins.' : 'No sign-ins for this site. Check your vault source.';
+  status('');
 }
 async function findVaultTab() {
   const tabs = await chrome.tabs.query({});
@@ -188,6 +222,8 @@ async function refresh() {
   setLoading(true);
   status('');
   sourceLoadRevision++;
+  cancelFormChoice(false);
+  const previousOrigin = originOf(targetTab?.url);
   const previousSource = $('source-select').value;
   const storedPreference = (await chrome.storage.local.get('preferredSource')).preferredSource;
   try {
@@ -235,35 +271,61 @@ async function refresh() {
   $('source-select').hidden = false;
   $('refresh-sources').hidden = false;
   const choice=chooseSource(options,userSelectedSource?previousSource:storedPreference);
+  if (choice.id !== selectedSource || previousOrigin !== originOf(targetTab.url)) clearResults();
   $('source-select').value=choice.id;
   await loadSelectedSource();
   if(choice.fallback) $('source-state').textContent += ' Your preferred source is unavailable; this available source is selected for now. Your preference is retained.';
   } finally { updatePopupView(); setLoading(false); refreshInProgress = false; void passkeys.refresh().catch(error => status(errorMessage(error), true)); }
 }
-async function choose(item) {
-  if (pending) return;
-  pending = true;
+function cancelFormChoice(restoreFocus = true) {
+  choiceVersion++;
+  const trigger = choiceTrigger;
+  choiceTrigger = null;
+  $('frames').replaceChildren();
   $('frames').hidden = true;
+  if (restoreFocus) {
+    status('Fill cancelled. Choose a sign-in to try again.');
+    (trigger?.isConnected ? trigger : $('search')).focus();
+  }
+}
+
+async function choose(item, trigger) {
+  if (pending) return;
+  cancelFormChoice(false);
+  const version = choiceVersion;
+  const source = selectedSource;
+  const revision = sourceLoadRevision;
+  const tabId = targetTab.id;
+  const expectedOrigin = originOf(targetTab.url);
+  const current = () => version === choiceVersion && revision === sourceLoadRevision &&
+    selectedSource === source && targetTab?.id === tabId && !$('results').hidden;
+  pending = true;
   try {
     status('Checking the page and login fields…');
-    const fresh = await chrome.tabs.get(targetTab.id);
-    if (!matchingLogin(item.website, fresh.url) || fresh.id !== targetTab.id) throw Error('The page changed. Reopen 127Vaults on the intended login page.');
+    const fresh = await chrome.tabs.get(tabId);
+    if (!current()) return;
+    if (!matchingLogin(item.website, fresh.url) || fresh.id !== tabId || originOf(fresh.url) !== expectedOrigin) throw Error('The page changed. Reopen 127Vaults on the intended login page.');
     const origin = originOf(fresh.url);
     const probes = await script(targetTab.id, probeFrame, [origin], { allFrames: true });
+    if (!current()) return;
     const candidates = probes.filter(row => row.result?.eligible && row.result.frameOrigin === origin);
     if (!candidates.length) {
       const rejected = probes.find(row => row.result?.frameOrigin === origin && row.result?.reason);
       throw Error(rejected?.result.reason || 'No usable login fields were found on this page.');
     }
     const fill = async frameId => {
-      const latest = await chrome.tabs.get(targetTab.id);
-      if (!matchingLogin(item.website, latest.url)) throw Error('The page changed before fill.');
+      if (!current()) return;
+      const latest = await chrome.tabs.get(tabId);
+      if (!current()) return;
+      if (latest.id !== tabId || originOf(latest.url) !== origin || !matchingLogin(item.website, latest.url)) throw Error('The page changed before fill.');
       status('Filling sign-in…');
       const credential = selectedSource === 'web'
         ? (await script(vaultTab.id, async (id, selectedVault, entryId, site) => window.__vaultsExtensionActions?.credential(id, selectedVault, entryId, site), [item.itemId, vaultId, item.entryId || '', origin], {}, 'MAIN'))[0]?.result
         : await native({ action: 'get', source: selectedSource, vaultId: item.vaultId, itemId: item.itemId, entryId: item.entryId || '', siteOrigin: origin });
+      if (!current()) return;
       if (!credential || !matchingLogin(credential.website, latest.url) || credential.itemId !== item.itemId || (credential.entryId || '') !== (item.entryId || '')) throw Error('The vault or selected login changed.');
       const filled = (await script(targetTab.id, fillFrame, [origin, { username: credential.username, password: credential.password }], { frameIds: [frameId] }))[0]?.result;
+      if (!current()) return;
       if (!filled?.ok) throw Error(filled?.reason || 'The page did not accept the fill.');
       status('');
       $('frames').hidden = true;
@@ -271,23 +333,54 @@ async function choose(item) {
     };
     if (candidates.length === 1) await fill(candidates[0].frameId);
     else {
+      choiceTrigger = trigger;
       $('frames').replaceChildren();
       const note = document.createElement('p');
-      note.textContent = 'Choose the same-site frame containing the login form:';
+      note.id = 'frame-choice-title';
+      note.textContent = 'Choose the form for ' + (item.username || item.title) + ' on ' + new URL(origin).host + '.';
       $('frames').append(note);
       for (const candidate of candidates) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = candidate.frameId === 0 ? 'Main page' : `Frame ${candidate.frameId}${candidate.result.focused ? ' (focused)' : ''}`;
-        button.onclick = () => fill(candidate.frameId).catch(error => status(errorMessage(error), true));
+        button.onclick = async () => {
+          if (pending || !current()) return;
+          pending = true;
+          $('frames').hidden = true;
+          $('frames').replaceChildren();
+          try { await fill(candidate.frameId); }
+          catch (error) {
+            if (current()) {
+              status(errorMessage(error), true);
+              trigger?.focus();
+            }
+          } finally {
+            pending = false;
+            choiceTrigger = null;
+          }
+        };
         $('frames').append(button);
       }
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'text-button';
+      cancel.textContent = 'Cancel fill';
+      cancel.onclick = () => cancelFormChoice();
+      $('frames').append(cancel);
       $('frames').hidden = false;
-      status('Several login forms were found. Choose the correct frame.');
+      cancel.focus();
+      status('Several login forms were found. Choose the correct form.');
     }
-  } catch (error) { status(errorMessage(error), true); }
+  } catch (error) { if (current()) status(errorMessage(error), true); }
   finally { pending = false; }
 }
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('frames').hidden && !pending) {
+    event.preventDefault();
+    cancelFormChoice();
+  }
+});
 
 $('connect').onclick = async () => {
   const origin = originOf($('vault-url').value);
@@ -304,7 +397,7 @@ $('connect').onclick = async () => {
     await refresh();
   } catch (error) { status(errorMessage(error), true); }
 };
-$('source-select').onchange = () => { setLoading(true); status(''); userSelectedSource = true; void chrome.storage.local.set({preferredSource:$('source-select').value}); loadSelectedSource().then(() => { if (!$('results').hidden) showSourceControls(false); return passkeys.refresh(true); }).catch(error => status(errorMessage(error), true)).finally(() => { updatePopupView(); setLoading(false); }); };
+$('source-select').onchange = () => { clearResults(); setLoading(true); status(''); userSelectedSource = true; void chrome.storage.local.set({preferredSource:$('source-select').value}); loadSelectedSource().then(() => { if (!$('results').hidden) showSourceControls(false); return passkeys.refresh(true); }).catch(error => status(errorMessage(error), true)).finally(() => { updatePopupView(); setLoading(false); }); };
 $('connection-report').onclick = () => {
   const report = diagnosticReport('extension', {source:selectedSource, connectorAvailable:localSources.length > 0, unlocked:!$('results').hidden});
   const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
@@ -330,12 +423,13 @@ $('open-vault').onclick = async () => {
   await chrome.tabs.create({ url: origin });
 };
 $('lock-vault').onclick = async () => {
+  cancelFormChoice(false);
   try {
     if (selectedSource === 'web') {
       if (!vaultTab?.id) return;
       await script(vaultTab.id, () => window.__vaultsExtensionActions?.lock(), [], {}, 'MAIN');
     } else await native({ action: 'lock', source: selectedSource });
-    items = []; savedPasskeyEntries = [];
+    clearResults();
     $('results').hidden = true;
     $('lock-vault').hidden = true;
     status('Connector locked. Unlock the source before filling again.');
@@ -344,7 +438,7 @@ $('lock-vault').onclick = async () => {
 };
 async function refreshLocalItems() {
   const source = selectedSource, revision = sourceLoadRevision;
-  if (!['desktop', 'cli'].includes(source) || !$('frames').hidden || pending) return;
+  if ($('results').hidden || !['desktop', 'cli'].includes(source) || !$('frames').hidden || pending) return;
   const listed = await native({ action: 'list', source, siteOrigin: originOf(targetTab.url) });
   if (source !== selectedSource || revision !== sourceLoadRevision || pending || !$('frames').hidden || document.hidden) return;
   const next = Array.isArray(listed) ? listed : [];
@@ -354,7 +448,45 @@ async function refreshLocalItems() {
   }
 }
 
+function clearResults() {
+  sourceLoadRevision++;
+  items = [];
+  savedPasskeyEntries = [];
+  passkeys.clearSaved();
+  resetSearch();
+  cancelFormChoice(false);
+}
+
+function resetSearch() {
+  $('search').value = '';
+  $('credential-kind').value = 'all';
+  $('search-field').value = 'all';
+  $('account-order').setAttribute('aria-pressed', 'false');
+  $('items').replaceChildren();
+  $('result-count').textContent = '';
+}
+
 $('search').oninput = renderItems;
+$('credential-kind').onchange = renderItems;
+$('search-field').onchange = renderItems;
+$('account-order').onclick = event => {
+  const button = event.currentTarget;
+  button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+  renderItems();
+};
+$('clear-search').onclick = () => {
+  resetSearch();
+  renderItems();
+  $('search').focus();
+};
+$('search').onkeydown = event => {
+  if (event.key !== 'ArrowDown' || event.isComposing || !$('frames').hidden) return;
+  const first = $('items').querySelector('button');
+  if (first) {
+    event.preventDefault();
+    first.focus();
+  }
+};
 refresh().catch(error => status(errorMessage(error), true));
 let pollingSources = false;
 setInterval(async () => {
@@ -364,9 +496,13 @@ setInterval(async () => {
     const sources = (await native({ action: 'sources' })).sources || [];
     const next = JSON.stringify(sources.map(source => [source.id, source.configured, source.active, source.localUnlocked, source.online]));
     if (next !== sourceSignature) await refresh();
-    else await refreshLocalItems();
+    else {
+      localSources = sources;
+      showFreshness();
+      await refreshLocalItems();
+    }
     void passkeys.refresh().catch(() => {});
-    void passkeys.refreshSaved().catch(() => {});
+    if (!$('results').hidden) void passkeys.refreshSaved().catch(() => {});
   } catch { /* Manual refresh reports connector errors without interrupting the current form. */ }
   finally { pollingSources = false; }
 }, 3000);

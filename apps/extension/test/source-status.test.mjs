@@ -16,3 +16,24 @@ test('legacy replicas report unknown sync time', () => {
 test('online agent state does not claim the server is reachable', () => {
   assert.match(sourceStatus({ active: true, online: true, sync: { lastVerifiedSyncAt: null } }), /server not checked/);
 });
+
+test('freshness advice prioritizes trust and changes over snapshot age', async () => {
+  const { freshnessAdvice } = await import('../src/source-status.mjs');
+  const now = 1900000000000;
+  const client = { id: 'desktop', active: true, online: true };
+  const advice = sync => freshnessAdvice({ ...client, sync }, now);
+  assert.equal(freshnessAdvice(null, now), '');
+  assert.equal(freshnessAdvice({ ...client, active: false }, now), '');
+  assert.equal(advice({ lastVerifiedSyncAt: now / 1000 }), '');
+  assert.equal(advice({ lastVerifiedSyncAt: now / 1000 - 86399 }), '');
+  assert.match(advice({ lastVerifiedSyncAt: now / 1000 - 86400 }), /at least a day/);
+  assert.match(advice({ lastVerifiedSyncAt: now / 1000 + 1 }), /unavailable/);
+  assert.match(advice({ lastVerifiedSyncAt: null }), /unavailable/);
+  assert.match(advice({ lastVerifiedSyncAt: 'invalid', pending: -1 }), /unavailable/);
+  assert.match(advice({ conflicts: 1, peerTrustRequired: true }), /identity/);
+  assert.match(advice({ conflicts: 1, pending: 4 }), /Conflicting/);
+  assert.match(advice({ pending: 1 }), /waiting to sync/);
+  assert.match(advice({ syncErrors: 1 }), /Sync errors/);
+  assert.match(advice({ unverifiedAcknowledgements: 1 }), /verification/);
+  assert.match(freshnessAdvice({ active: true, id: 'cli', online: false }, now), /Offline copy.*CLI/);
+});

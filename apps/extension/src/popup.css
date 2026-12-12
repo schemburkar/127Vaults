@@ -95,3 +95,20 @@ footer{display:flex;flex-wrap:wrap;gap:6px;align-items:start}
 
 /* Loading replaces the prior view, including stale messages and actions. */
 body[data-loading=true] :is(#status,#locked-view,#results,#source-controls,#passkey-request,#saved-passkeys,#source-badge,#lock-vault,#extension-settings){display:none!important}
+
+.result-controls { display:grid; grid-template-columns:minmax(0, 1.35fr) minmax(0, 1fr) auto; gap:6px; margin:6px 0; }
+.result-controls select { padding:6px; font-size:12px; }
+#account-order[aria-pressed=true] { background:#414b63; text-decoration:underline; }
+#result-count { margin:0; }
+#results #items:not(:empty) { min-height:65px; }
+
+#freshness { margin:2px 0 7px; color:#e0bb95; }
+#results:has(#freshness:not([hidden])) { max-height:360px; }
+
+.item .account-reference { color:#e0bb95; white-space:normal; overflow-wrap:anywhere; line-height:1.45; font-size:11px; }
+
+#frames { min-height:0; max-height:200px; overflow:auto; overflow-wrap:anywhere; }
+#frames:not([hidden]) { flex:1 0 auto; }
+#frames p { margin:0 0 6px; font-size:13px; }
+#results:has(#frames:not([hidden])) { max-height:420px; }
+#results:has(#frames:not([hidden])) #items { max-height:90px; }
