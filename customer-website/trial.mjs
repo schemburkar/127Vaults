@@ -262,6 +262,29 @@ $('trial-activate').addEventListener('submit', async event => {
   catch (error) { status(error.message); }
   finally { button.disabled = false; }
 });
+$('refresh-license-status').addEventListener('click', async event => {
+  const button = event.currentTarget, previous = loadedRecord;
+  button.disabled = true;
+  try {
+    const record = await (await api()).json();
+    if (loadedRecord !== previous) return;
+    loadedRecord = record;
+    const bindingChanged = previous.installationId !== record.installationId
+      || previous.replacementReady !== record.replacementReady
+      || previous.conversionInstallationId !== record.conversionInstallationId;
+    if (bindingChanged) {
+      setupLinkRequest++;
+      showSetupLink({});
+      showInstaller(record, { readLink: false });
+      if (!$('trial-installer').hidden) void loadInstallerLink();
+    }
+    showLicense(record);
+    const summary = $('trial-dates').textContent;
+    status(record.installationId || record.replacementReady ? summary : 'License status refreshed. No current binding is recorded.');
+  } catch (error) { status(error.message); }
+  finally { button.disabled = false; }
+});
+
 $('download-license').addEventListener('click', () => download('/license', 'trial-license.json').catch(error => status(error.message)));
 $('download-subscription').addEventListener('click', () => download('/subscription', 'subscription.json').catch(error => status(error.message)));
 $('download-keys').addEventListener('click', () => download('/public-keys', 'trial-issuer-keys.json').catch(error => status(error.message)));
