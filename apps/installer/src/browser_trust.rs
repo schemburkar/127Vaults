@@ -82,15 +82,15 @@ pub fn guide(
         return Ok(());
     }
     cliclack::note(
-        "Browser HTTPS trust",
+        "Browser trust · optional for native Desktop",
         format!(
-            "Server: {origin}\nPublic CA: {}\nSHA-256 of exact CA file bytes: {expected}\nDesktop/CLI connection import trusts the CA only inside those apps. Browser sign-in, installed web apps and offline web setup need browser trust separately. Never bypass certificate warnings.",
+            "Server: {origin}\nPublic CA: {}\nSHA-256 of exact CA file bytes: {expected}\nVerify this CA before trusting it for Server Admin or web access. Native Desktop and CLI pin it from the connection file. Never bypass certificate warnings.",
             ca.display()
         ),
     )?;
     if cfg!(target_os = "macos") {
         cliclack::log::info(
-            "macOS: in Finder, choose Go → Go to Folder and open the certificate path printed above. Double-click the .crt file and add it to your login keychain. In Keychain Access, open that certificate → Trust → Secure Sockets Layer (SSL) → Always Trust. Close the certificate window and authenticate if macOS asks, then reopen your browser. Only trust it after verifying the printed fingerprint. The installer has not changed your trust settings.",
+            "For browser access on macOS, in Finder, choose Go → Go to Folder and open the certificate path printed above. Double-click the .crt file and add it to your login keychain. In Keychain Access, open that certificate → Trust → Secure Sockets Layer (SSL) → Always Trust. Close the certificate window and authenticate if macOS asks, then reopen your browser. Only trust it after verifying the printed fingerprint. The installer has not changed your trust settings.",
         )?;
         return Ok(());
     }

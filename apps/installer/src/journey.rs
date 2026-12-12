@@ -103,6 +103,26 @@ pub struct Connection {
     ca_sha256: String,
 }
 impl Connection {
+    pub fn host(
+        origin: &url::Url,
+        installation_id: String,
+        ca: &Path,
+        fingerprint: &str,
+    ) -> Result<Self> {
+        let mut pem = String::new();
+        fs::File::open(ca)?.take(16385).read_to_string(&mut pem)?;
+        let value = Self {
+            schema_version: 1,
+            kind: "127vaults-server-connection".into(),
+            server_name: "127Vaults private server".into(),
+            server_url: origin.origin().ascii_serialization(),
+            installation_id,
+            ca_certificate: pem,
+            ca_sha256: fingerprint.into(),
+        };
+        value.validate()?;
+        Ok(value)
+    }
     pub fn read(path: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
         if path.to_string_lossy().starts_with("https:")
@@ -118,6 +138,11 @@ impl Connection {
             return Err("Connection file is too large".into());
         }
         let value: Self = serde_json::from_slice(&bytes)?;
+        value.validate()?;
+        Ok(value)
+    }
+    fn validate(&self) -> Result<()> {
+        let value = self;
         let url = url::Url::parse(&value.server_url)?;
         if value.schema_version != 1
             || value.kind != "127vaults-server-connection"
@@ -131,13 +156,14 @@ impl Connection {
             || url.fragment().is_some()
             || url.path() != "/"
             || uuid::Uuid::parse_str(&value.installation_id).is_err()
+            || value.ca_certificate.len() > 16384
             || value.ca_certificate.contains("PRIVATE KEY")
             || hex::encode(Sha256::digest(value.ca_certificate.as_bytes())) != value.ca_sha256
         {
             return Err("Invalid public server connection file".into());
         }
         reqwest::Certificate::from_pem(value.ca_certificate.as_bytes())?;
-        Ok(value)
+        Ok(())
     }
     pub fn save(&self, root: &Path) -> Result<std::path::PathBuf> {
         let path = root.join("server-connection.127vaults-server");
@@ -177,9 +203,7 @@ pub fn next_step(product: Product, installed: bool) -> NextStep {
             "not-installed"
         },
         action: match product {
-            Product::Server => {
-                "Open your server web address to finish owner setup; use Server administration to check readiness."
-            }
+            Product::Server => "Check owner status with 127vaults-install --local-server setup.",
             Product::Desktop => {
                 "Open Desktop, import the shared server connection, sign in and approve this device."
             }
@@ -199,7 +223,7 @@ pub fn save_progress(root: &Path, steps: &[NextStep]) -> Result<()> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let steps: Vec<_> = steps.iter().map(|step| {
-        let confirmed = step.package_state == "installed" && ready.contains(&step.component);
+        let confirmed = step.component != Product::Server.name() && step.package_state == "installed" && ready.contains(&step.component);
         serde_json::json!({"component":step.component,"packageState":step.package_state,
             "state":if confirmed {"ready"} else {step.state},
             "readinessBasis":if confirmed {"user-confirmed; check current client status"} else {step.readiness_basis},"action":step.action})
@@ -218,20 +242,49 @@ pub fn progress_step(root: &Path, product: Product, installed: bool) -> NextStep
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    if installed && ready.iter().any(|name| name == product.name()) {
+    if product != Product::Server && installed && ready.iter().any(|name| name == product.name()) {
         step.state = "ready";
         step.readiness_basis = "user-confirmed; check current client status";
     }
     step
 }
 
-pub fn review(root: &Path, products: &[Product]) -> Result<()> {
+pub fn server_step(required: Option<bool>) -> NextStep {
+    let mut step = next_step(Product::Server, true);
+    step.readiness_basis = "verified local server";
+    (step.state, step.action) = match required {
+        Some(true) => (
+            "First vault owner still needed",
+            "Use Desktop with the connection file and owner code. For a new code run 127vaults-install --local-server setup.",
+        ),
+        Some(false) => (
+            "Ready to sign in",
+            "Sign in to Desktop with your existing vault account.",
+        ),
+        None => {
+            step.readiness_basis = "not-checked";
+            (
+                "Server installed",
+                "Could not verify first vault owner status. Check the local server and run 127vaults-install --local-server setup.",
+            )
+        }
+    };
+    step
+}
+
+pub fn review(root: &Path, products: &[Product], server: Option<NextStep>) -> Result<()> {
     let previous: Vec<String> = fs::read(root.join("setup-checklist.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let mut ready = Vec::new();
     for product in products {
+        if *product == Product::Server {
+            if let Some(step) = &server {
+                cliclack::log::info(format!("{} · {}", step.state, step.action))?;
+            }
+            continue;
+        }
         cliclack::log::info(next_step(*product, true).action)?;
         if cliclack::confirm(format!("Is {} configured and working? This records your confirmation, not a live health check.", product.name()))
             .initial_value(previous.iter().any(|name| name == product.name())).interact()? {
@@ -245,13 +298,18 @@ pub fn review(root: &Path, products: &[Product]) -> Result<()> {
         root,
         &products
             .iter()
+            .filter(|p| **p != Product::Server)
             .map(|product| next_step(*product, true))
+            .chain(server)
             .collect::<Vec<_>>(),
     )
 }
 
+pub const MAC_APP: &str = "installed/127Vaults Desktop.app";
+
 /// Launch only the installed Desktop with a public file; never pass setup credentials.
-pub fn open_desktop(root: &Path) -> Result<()> {
+pub fn launcher(root: &Path, desktop: &crate::Record) -> Result<PathBuf> {
+    let _ = (root, desktop);
     #[cfg(windows)]
     let executable = {
         let output = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command",
@@ -261,23 +319,203 @@ pub fn open_desktop(root: &Path) -> Result<()> {
         }
         std::path::PathBuf::from(String::from_utf8(output.stdout)?.trim())
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let executable = {
+        let app = desktop.directory.join(MAC_APP);
+        verify_mac(&app)?;
+        app
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
     let executable = root.join("127vaults-desktop.AppImage");
-    if !executable.is_absolute() || !executable.is_file() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if executable.metadata()?.permissions().mode() & 0o111 == 0 {
+            return Err("Desktop is not executable".into());
+        }
+    }
+    if !executable.is_absolute() || (!cfg!(target_os = "macos") && !executable.is_file()) {
         return Err("Desktop launcher not found; open the installed Desktop app".into());
     }
-    let mut command = std::process::Command::new(executable);
+    Ok(executable)
+}
+
+fn verify_mac(app: &Path) -> Result<()> {
+    if !app.is_dir()
+        || app.is_symlink()
+        || !app.join("Contents/Info.plist").is_file()
+        || !std::process::Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(app)
+            .output()?
+            .status
+            .success()
+    {
+        return Err("Cannot verify Desktop bundle".into());
+    }
+    let binary = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()?;
+    let name = std::str::from_utf8(&binary.stdout)?.trim();
+    if !binary.status.success() || Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err("Invalid Desktop executable".into());
+    }
+    let file = app.join("Contents/MacOS").join(name);
+    if !file.is_file() || file.is_symlink() {
+        return Err("Missing Desktop executable".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if file.metadata()?.permissions().mode() & 0o111 == 0 {
+            return Err("Desktop is not executable".into());
+        }
+    }
+    Ok(())
+}
+
+pub fn install_mac(package: &Path, digest: &str) -> Result<()> {
+    let dir = package.parent().ok_or("Missing package directory")?;
+    if crate::transport::file_hash(package)? != digest {
+        return Err("Desktop archive changed".into());
+    }
+    if package.extension().is_none_or(|ext| ext != "zip") {
+        return Err("Manual disk image installation required".into());
+    }
+    let staging = dir.join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&staging)?;
+    let installed = dir.join("installed");
+    let result = (|| -> Result<()> {
+        if !std::process::Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .arg(package)
+            .arg(&staging)
+            .output()?
+            .status
+            .success()
+        {
+            return Err("Desktop extraction failed".into());
+        }
+        let app = staging.join("127Vaults Desktop.app");
+        verify_mac(&app)?;
+        if installed.exists() {
+            if installed.is_symlink()
+                || !std::process::Command::new("/usr/bin/diff")
+                    .arg("-qr")
+                    .arg(&app)
+                    .arg(installed.join("127Vaults Desktop.app"))
+                    .output()?
+                    .status
+                    .success()
+            {
+                return Err("Installed Desktop differs from verified package".into());
+            }
+        } else {
+            fs::rename(&staging, &installed)?;
+        }
+        Ok(())
+    })();
+    if staging.exists() {
+        fs::remove_dir_all(staging)?;
+    }
+    result
+}
+
+pub fn open_desktop(root: &Path, executable: &Path, with_connection: bool) -> Result<()> {
+    let mut command =
+        desktop_command(root, executable, with_connection, cfg!(target_os = "macos"))?;
+    if cfg!(target_os = "macos") {
+        if !command.output()?.status.success() {
+            return Err("Desktop could not open".into());
+        }
+    } else {
+        command.spawn()?;
+    }
+    Ok(())
+}
+
+fn desktop_command(
+    root: &Path,
+    executable: &Path,
+    with_connection: bool,
+    mac: bool,
+) -> Result<std::process::Command> {
+    let mut command = if mac {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg("-n").arg(executable).arg("--args");
+        open
+    } else {
+        std::process::Command::new(executable)
+    };
     let file = root.join("server-connection.127vaults-server");
-    if file.is_file() {
+    if with_connection {
         Connection::read(&file)?;
         command.arg("--connection-file").arg(file);
     }
-    command.spawn()?;
-    Ok(())
+    Ok(command)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mac_handoff_requires_bundle_and_passes_only_public_connection() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let app = root.join("installed/127Vaults Desktop.app");
+        assert!(verify_mac(&app).is_err());
+        assert!(desktop_command(&root, &app, true, true).is_err());
+        let certificate = std::process::Command::new("node")
+            .args([
+                "-e",
+                "process.stdout.write(require('tls').rootCertificates[0])",
+            ])
+            .output()
+            .unwrap();
+        let ca = root.join("public.crt");
+        fs::write(&ca, certificate.stdout).unwrap();
+        let hash = crate::transport::file_hash(&ca).unwrap();
+        let origin = url::Url::parse("https://127.0.0.1:12780/").unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let file = Connection::host(&origin, id.clone(), &ca, &hash)
+            .unwrap()
+            .save(&root)
+            .unwrap();
+        assert_eq!(Connection::read(&file).unwrap().installation_id, id);
+        let command = desktop_command(&root, &app, true, true).unwrap();
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "-n".as_ref(),
+                app.as_os_str(),
+                "--args".as_ref(),
+                "--connection-file".as_ref(),
+                file.as_os_str()
+            ]
+        );
+        fs::write(&file, b"{}").unwrap();
+        assert!(desktop_command(&root, &app, true, true).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn live_server_status_overrides_old_checklist() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("setup-checklist.json"), r#"["server"]"#).unwrap();
+        for (required, label) in [
+            (Some(true), "First vault owner still needed"),
+            (Some(false), "Ready to sign in"),
+            (None, "Server installed"),
+        ] {
+            save_progress(&root, &[server_step(required)]).unwrap();
+            let receipt = fs::read_to_string(root.join("next-steps.json")).unwrap();
+            assert!(!receipt.contains("127V-B1-"));
+            let json: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+            assert_eq!(json["steps"][0]["state"], label);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn connection_paths_accept_terminal_drag_drop_quotes_home_and_file_urls() {
         let home = Path::new("/Users/example");

@@ -17,3 +17,19 @@ compatibility. Explicit strict PQ and older ML-DSA installations are preserved;
 Keychain import cannot add a missing signature algorithm. Use Desktop's native first-owner form with the verified
 connection file and the installer's local code. The standalone CLI is currently
 packaged for Windows/Linux; Mac users use the Desktop native ceremony.
+
+## First run and resume
+
+The installer verifies the Desktop ZIP and extracts `127Vaults Desktop.app`
+inside its per-package installation directory. It checks the bundle signature
+and executable before offering to launch it. Run
+`./127vaults-install --local-server setup` to resume a previous setup using the
+recorded package and server identity. The terminal shows the actual Server
+Admin and vault URLs. Use the public `.127vaults-server` file for Desktop.
+The separate CA certificate is for browser trust.
+
+If the server needs its first owner, copy the one-time code, confirm the
+connection in Desktop and create the account. Return to the installer to
+check the server. An existing owner can sign in directly. For troubleshooting,
+set `VAULTS_INSTALL_VERBOSE=1` to show server stage output in the terminal.
+Keep terminal history private and never share the owner code.

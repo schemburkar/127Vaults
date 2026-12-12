@@ -1,3 +1,4 @@
+import { provisionAdminDevice } from "../ops/admin-session.mjs";
 import {protectFixtureSession} from './fixtures/pqc-device.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,6 +16,10 @@ async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), '127v-portal-')); let local;
   t.after(async () => { await local?.close(); await rm(directory, { recursive: true, force: true }); });
   local = await createLocalSites({ directory });
+  // Enroll only the disposable local operator, using the same gate as a real session.
+  await provisionAdminDevice({ origin: local.origins.admin, secretsDirectory: directory }, local.operatorToken, 'enroll', {
+    fetchImpl: (url, options) => local.request('admin', new URL(url).pathname, options),
+  });
   const post = (surface, path, body, headers = {}) => local.testRequest(surface, path, { method: 'POST',
     headers: { Origin: local.origins[surface], 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const get = (path, cookie) => local.testRequest('customer', path, { headers: cookie ? { Cookie: cookie } : {} });

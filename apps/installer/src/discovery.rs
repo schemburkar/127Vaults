@@ -340,7 +340,13 @@ pub fn installation_identity(directory: &Path, engine: &str) -> Result<String> {
 }
 
 pub fn owner_setup_required(directory: &Path, engine: &str) -> Result<bool> {
-    server_status(directory, engine)?["bootstrapRequired"]
+    let status = server_status(directory, engine)?;
+    verified_owner_required(directory, &status)
+}
+
+fn verified_owner_required(directory: &Path, status: &Value) -> Result<bool> {
+    identity_from_status(directory, status)?;
+    status["bootstrapRequired"]
         .as_bool()
         .ok_or_else(|| "Cannot determine whether the first owner is enrolled".into())
 }
@@ -385,6 +391,12 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let status = serde_json::json!({"installationId":id,"license":{"mode":"missing"}});
         assert_eq!(identity_from_status(&root, &status).unwrap(), id);
+        assert!(verified_owner_required(&root, &status).is_err());
+        let mut enrolled = status.clone();
+        enrolled["bootstrapRequired"] = true.into();
+        assert!(verified_owner_required(&root, &enrolled).unwrap());
+        enrolled["bootstrapRequired"] = false.into();
+        assert!(!verified_owner_required(&root, &enrolled).unwrap());
         fs::write(root.join("installation-id"), &id).unwrap();
         assert_eq!(identity_from_status(&root, &status).unwrap(), id);
         fs::write(
@@ -393,6 +405,7 @@ mod tests {
         )
         .unwrap();
         assert!(identity_from_status(&root, &status).is_err());
+        assert!(verified_owner_required(&root, &enrolled).is_err());
         assert!(identity_from_status(&root, &serde_json::json!({})).is_err());
         assert!(
             identity_from_status(&root, &serde_json::json!({"installationId":"invalid"})).is_err()

@@ -1,3 +1,4 @@
+import { ownerSetupCode } from "./owner-code.mjs";
 import { accountInvitation } from "./onboarding.mjs";
 import { connectionHelp, diagnosticReport } from '../../../packages/domain/src/connection-help.mjs';
 import { ConfirmationProvider, useConfirmation } from "./components/confirmation-dialog";
@@ -132,7 +133,8 @@ function DesktopApp() {
   const dirtyRef = useRef(false);
   const [enrolling, setEnrolling] = useState(false);
   const [registrationSuccess, setRegistrationSuccess] = useState(false);
-  const [ownerRequired, setOwnerRequired] = useState(false);
+  const [ownerRequired, setOwnerRequired] = useState<boolean | null>(null);
+  const [ownerError, setOwnerError] = useState("");
   const [ownerEmail, setOwnerEmail] = useState(""), [ownerCode, setOwnerCode] = useState(""), [ownerConfirm, setOwnerConfirm] = useState(""), [ownerSecretSaved, setOwnerSecretSaved] = useState(false);
   const [approvalCode, setApprovalCode] = useState<string | null>(null);
   const [memberInvitation, setMemberInvitation] = useState("");
@@ -489,14 +491,19 @@ function DesktopApp() {
     void save(merged, conflict.operationId ?? null, conflict.vaultId);
   };
   const createFirstOwner = async () => {
-    if (busy || masterPassword !== ownerConfirm || !ownerSecretSaved) return;
+    if (busy) return;
+    const setupCode = ownerSetupCode(ownerCode);
+    if (!setupCode) return setOwnerError("Paste the complete 127V-B1- code from the installer.");
+    if (masterPassword !== ownerConfirm) return setOwnerError("The master passwords do not match.");
+    if (!ownerSecretSaved) return setOwnerError("Save your account secret and confirm it below.");
+    setOwnerError("");
     setBusy(true); setStatus("Creating the first owner over the verified native connection…");
     try {
-      await invoke("create_first_owner", {username, email:ownerEmail, setupCode:ownerCode, accountSecret, masterPassword});
+      await invoke("create_first_owner", {username, email:ownerEmail, setupCode, accountSecret, masterPassword});
       setOwnerRequired(false); setOwnerCode(""); setOwnerConfirm(""); setMasterPassword("");
       setDesktopInfo(await invoke<DesktopInfo>("desktop_info")); setRegistrationOpen(false);
       setStatus("First owner created. Unlock this Desktop with your saved account secret and master password.");
-    } catch(error) { setStatus(String(error)); }
+    } catch(error) { setOwnerError(String(error)); }
     finally { setBusy(false); }
   };
 
@@ -1278,9 +1285,10 @@ function DesktopApp() {
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
   useEffect(() => {
-    setOwnerRequired(false);
+    setOwnerRequired(null);
+    setOwnerError("");
     let cancelled = false;
-    if (desktopInfo?.registrationUrl) void invoke<{ownerRequired:boolean}>("server_setup_status").then(result => { if (!cancelled) setOwnerRequired(result.ownerRequired); }).catch(() => undefined);
+    if (desktopInfo?.registrationUrl) void invoke<{ownerRequired:boolean}>("server_setup_status").then(result => { if (!cancelled) setOwnerRequired(result.ownerRequired); }).catch(() => { if (!cancelled) setStatus("Could not verify first owner status. Check the connection and reopen Desktop."); });
     return () => { cancelled = true; };
   }, [desktopInfo?.registrationUrl, desktopInfo?.installationId]);
   const exportConnectionReport = () => {
@@ -1319,7 +1327,7 @@ function DesktopApp() {
       if(separateProfile){setUsername("");setAccountSecret("");setMasterPassword("");setRegistrationUsername("");setRememberedSecret(false);}
       setDesktopInfo(await invoke<DesktopInfo>("desktop_info"));
       setServerConnection(null);
-      setStatus(changeAddress ? "Server address updated. Unlock online to check the connection." : "Server connection saved. Create its first owner if needed, or register this desktop with an existing account.");
+      setStatus(changeAddress ? "Server address updated. Unlock online to check the connection." : "Server connection saved.");
     } catch (error) { setStatus(friendlyError(error)); }
     finally { setTrustBusy(false); }
   };
@@ -1494,20 +1502,20 @@ function DesktopApp() {
                 </p>
                 <h1 className="mt-1 text-2xl font-bold">Set up this desktop</h1>
                 <p className="mt-2 text-sm text-slate-400">
-                  Import your administrator’s connection file, then register this computer. No passwords are kept when you leave setup.
+                  Use the connection file from your installer or server administrator.
                 </p>
               </div>
               <ol aria-label="Setup progress" className="mb-5 flex flex-wrap gap-3 text-xs"><li>{desktopInfo?.registrationUrl ? "✓" : "1"} Connect server</li><li>{desktopInfo?.deviceId ? "✓" : "2"} Account and approval</li><li>3 Unlock vault</li></ol>
               <div className="grid gap-5">
                 <section className="rounded-2xl border border-amber-300/20 bg-amber-300/5 p-5">
                   <h2 className="font-bold">{desktopInfo?.registrationUrl ? "Change server address" : "Connect to your private server"}</h2>
-                  <p className="mb-3 mt-1 text-sm text-slate-400">Ask your administrator for a server connection file. Receive it through a channel you trust, then import it here. The same file works across supported desktop platforms.</p>
+                  <p className="mb-3 mt-1 text-sm text-slate-400">Choose the .127vaults-server file, not the browser CA certificate.</p>
                   <input ref={connectionInput} type="file" accept=".127vaults-server,.json" className="hidden" aria-label="Server connection file" onChange={event => void readServerConnection(event.target.files?.[0])} />
                   <Button className="mb-3 w-full" disabled={trustBusy} onClick={() => connectionInput.current?.click()}>Import server connection</Button>
                   {serverConnection && <section className="mb-4 rounded-xl border border-white/15 p-4" aria-label="Confirm server connection">
                     <h3 className="font-bold">{serverConnection.serverName}</h3>
                     <p className="break-all">{serverConnection.serverUrl}</p>
-                    <p className="mt-2 text-sm text-slate-400">Only continue if this file came from your administrator. Importing the file configures the server; you still need your own account and device approval.</p>
+                    <p className="mt-2 text-sm text-slate-400">Check this address against your installer or confirm it with your server administrator before connecting.</p>
                     <Button className="mt-3" disabled={trustBusy} onClick={() => void importServerConnection()}>{trustBusy ? "Checking server…" : desktopInfo?.installationId && desktopInfo.installationId !== serverConnection.installationId ? "Verify and connect as a separate vault" : "Verify and connect"}</Button>
                     <Button className="ml-2 mt-3" variant="secondary" disabled={trustBusy} onClick={() => setServerConnection(null)}>Cancel</Button>
                   </section>}
@@ -1529,7 +1537,7 @@ function DesktopApp() {
                   <Input aria-label="Cloud family vault address" placeholder="https://cloud.127vaults.com/t/your-family/" value={cloudUrl} onChange={event => setCloudUrl(event.target.value)} />
                   <Button className="mt-3 w-full" disabled={trustBusy || !cloudUrl.trim()} onClick={() => void configureTrust(true)}>Connect to a Cloud vault</Button></details>
                 </section>}
-                {desktopInfo?.registrationUrl && <section className="rounded-2xl border border-white/8 bg-white/3 p-5">
+                {desktopInfo?.registrationUrl && ownerRequired === false && !desktopInfo.deviceId && <section className="rounded-2xl border border-white/8 bg-white/3 p-5">
                   <p className="mb-3 break-all text-sm">Connected server: {desktopInfo.serverAddress}</p>
                   <h2 className="font-bold">I already have an account</h2>
                   {desktopInfo?.cloudVaultUrl && <p className="mt-1 break-all text-xs text-slate-400">{desktopInfo.cloudVaultUrl}</p>}
@@ -1557,23 +1565,24 @@ function DesktopApp() {
                   {approvalLink && <Button className="mt-2 w-full" variant="secondary" onClick={() => void openUrl(approvalLink).catch(() =>
                     setStatus("Open your web vault and enter the approval code under Settings → Devices."))}>Open browser approval</Button>}
                 </section>}
-                {desktopInfo?.registrationUrl && !ownerRequired && <section className="rounded-2xl border border-white/8 p-5"><h2 className="font-bold">Need an account?</h2><p className="my-3 text-sm text-slate-400">Ask your administrator for an account invitation. Create your account in the web vault, then return here for approval.</p><Input aria-label="Account invitation link" type="password" autoComplete="off" value={memberInvitation} onChange={event => setMemberInvitation(event.target.value)} placeholder="Paste account invitation" /><Button className="mt-3" disabled={!memberInvitation || enrolling} onClick={() => void openMemberInvitation()}>Open account invitation</Button></section>}
+                {desktopInfo?.registrationUrl && ownerRequired === false && !desktopInfo.deviceId && <section className="rounded-2xl border border-white/8 p-5"><h2 className="font-bold">Need an account?</h2><p className="my-3 text-sm text-slate-400">Ask your administrator for an account invitation. Create your account in the web vault, then return here for approval.</p><Input aria-label="Account invitation link" type="password" autoComplete="off" value={memberInvitation} onChange={event => setMemberInvitation(event.target.value)} placeholder="Paste account invitation" /><Button className="mt-3" disabled={!memberInvitation || enrolling} onClick={() => void openMemberInvitation()}>Open account invitation</Button></section>}
+                {ownerRequired === false && desktopInfo?.deviceId && <Button onClick={() => setRegistrationOpen(false)}>Sign in to this vault</Button>}
                 {ownerRequired && <section className="rounded-2xl border border-white/8 bg-white/3 p-5">
-                  <h2 className="font-bold">This is my first device</h2>
+                  <h2 className="font-bold">Create the first vault owner</h2>
                   <p className="mb-4 mt-1 text-sm text-slate-400">
-                    Create the first owner account using the server’s secure
-                    setup ceremony.
+                    Paste the one-time code from the installer. Use a separate vault password from your Server Admin password.
                   </p>
                   <form className="grid gap-3" onSubmit={event => {event.preventDefault();void createFirstOwner();}}>
                     <Input aria-label="New owner username" autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required maxLength={128} placeholder="Username" />
                     <Input aria-label="Owner email" type="email" value={ownerEmail} onChange={e=>setOwnerEmail(e.target.value)} required maxLength={254} placeholder="Email" />
-                    <Input aria-label="First-owner setup code" type="password" autoComplete="off" value={ownerCode} onChange={e=>setOwnerCode(e.target.value)} required maxLength={51} placeholder="Code from your installer" />
+                    <Input aria-label="First-owner setup code" type="password" autoComplete="off" value={ownerCode} onChange={e=>{setOwnerCode(e.target.value.slice(0,257));setOwnerError("");}} required placeholder="Code from your installer" />
+                    {ownerError && <p role="alert" className="text-sm text-red-400">{ownerError}</p>}
                     <Button type="button" variant="secondary" disabled={busy} onClick={()=>void invoke<string>("generate_owner_secret").then(secret=>{setAccountSecret(secret);setOwnerSecretSaved(false);}).catch(error=>setStatus(String(error)))}>Generate account secret</Button>
                     <Input aria-label="New owner account secret" value={accountSecret} onChange={e=>{setAccountSecret(e.target.value);setOwnerSecretSaved(false);}} required pattern="[a-fA-F0-9]{64}" autoComplete="off" spellCheck={false} placeholder="Save this 64-character account secret securely" />
                     <label className="text-sm"><input type="checkbox" checked={ownerSecretSaved} onChange={e=>setOwnerSecretSaved(e.target.checked)} required /> I saved my account secret outside this app</label>
                     <Input aria-label="New owner master password" type="password" autoComplete="new-password" value={masterPassword} onChange={e=>setMasterPassword(e.target.value)} required minLength={20} maxLength={1024} placeholder="Master password (20+ characters)" />
                     <Input aria-label="Confirm owner master password" type="password" autoComplete="new-password" value={ownerConfirm} onChange={e=>setOwnerConfirm(e.target.value)} required placeholder="Confirm master password" />
-                    <Button type="submit" disabled={busy || !ownerSecretSaved || masterPassword!==ownerConfirm}>{busy?"Creating owner…":"Create first owner account"}</Button>
+                    <Button type="submit" disabled={busy}>{busy?"Creating owner…":"Create first owner account"}</Button>
                   </form>
                   <p className="mt-3 text-xs text-slate-400">Setup uses this app’s pinned native connection. No browser or operating-system CA import is required. Your account secret and master password are needed to unlock your vault.</p>
                 </section>}

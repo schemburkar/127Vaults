@@ -31,6 +31,21 @@ pub fn preview(server: bool, engine: Option<&str>) -> Vec<String> {
     rows
 }
 
+/// Keep child process output out of normal setup and never persist it.
+/// Bootstrap uses a separate private pipe and must never run through this helper.
+pub fn stage(label: &str, command: &mut Command) -> Result<()> {
+    let verbose = std::env::var_os("VAULTS_INSTALL_VERBOSE").is_some_and(|v| v == "1");
+    if !verbose {
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    cliclack::log::info(label)?;
+    run(command).map_err(|error| {
+        format!("{label} failed: {error}. Set VAULTS_INSTALL_VERBOSE=1 for terminal details.")
+    })?;
+    cliclack::log::success(format!("{label} complete"))?;
+    Ok(())
+}
+
 pub fn run(command: &mut Command) -> Result<()> {
     let label = command.get_program().to_string_lossy().into_owned();
     let status = command

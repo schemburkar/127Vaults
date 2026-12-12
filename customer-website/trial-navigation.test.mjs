@@ -10,7 +10,7 @@ test('paid setup opens its subscription action before rendering downloads', asyn
   const body=source.slice(source.indexOf('async function open()'),source.indexOf("\n$('trial-activate').addEventListener"));
   const nodes=new Map(),links=[];
   const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',after:link=>links.push(link),replaceChildren(){},addEventListener(){},setAttribute(){}});return nodes.get(id);};
-  const context=vm.createContext({requestId:'a'.repeat(64),match:null,token:undefined,
+  const context=vm.createContext({replacing:false,requestId:'a'.repeat(64),match:null,token:undefined,
     api:async()=>({json:async()=>({billingAvailable:true,artifacts:[],sourceRevision:'review-source'})}),
     document:{createElement:()=>({append(){}})},$:node,status:()=>{},showInstaller:()=>{},showLicense:()=>{},renderPackages:()=>{}});
   await vm.runInContext(body+'\nopen();',context);

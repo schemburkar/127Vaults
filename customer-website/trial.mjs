@@ -7,6 +7,7 @@ window.addEventListener('hashchange', () => {
   if (location.hash) location.reload();
 });
 const match = /^([a-f0-9]{64})\.([A-Za-z0-9_-]{43})$/.exec(fragment);
+const replacing = !match && new URLSearchParams(location.search).get('action') === 'replace';
 const selected = new URLSearchParams(location.search).get('request');
 const requestId = match?.[1] ?? (/^[a-f0-9]{64}$/.test(selected ?? '') ? selected : null);
 history.replaceState(null, '', !match && requestId ? `${location.pathname}?request=${requestId}` : location.pathname);
@@ -201,6 +202,13 @@ async function open() {
   for (const view of ['table', 'cards']) $(`trial-layout-${view}`).addEventListener('click', () => { layout = view; drawPackages(); });
   drawPackages();
   if (supportingPackages.length) $('trial-artifacts').after(supporting);
+  if (replacing && !$('trial-recovery').hidden) {
+    $('trial-manual').open = true;
+    const target = $('replacement-request').hidden ? $('replacement-status') : $('replacement-retired');
+    if (target.id === 'replacement-status') target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  }
 }
 $('trial-activate').addEventListener('submit', async event => {
   event.preventDefault(); if (!$('trial-activate').reportValidity()) return;

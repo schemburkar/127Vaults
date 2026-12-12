@@ -365,6 +365,7 @@ fn execute(mut args: Args) -> Result<()> {
                 .filter(|record| record.complete)
                 .map(|record| record.product)
                 .collect::<Vec<_>>(),
+            checked_server(&state),
         );
     }
     if args.discover {
@@ -404,7 +405,7 @@ fn execute(mut args: Args) -> Result<()> {
         let task = cliclack::select("A server is installed here. What would you like to do?")
             .item(
                 "manage",
-                "Manage this server",
+                "Local server settings",
                 "Status, startup, local accounts or network access; no setup link",
             )
             .item(
@@ -433,7 +434,7 @@ fn execute(mut args: Args) -> Result<()> {
             let action = cliclack::select("What would you like to do?")
                 .item(
                     LocalServerAction::Setup,
-                    "Finish local setup",
+                    "Check local setup",
                     "Admin access, certificate trust, first owner and additional users",
                 )
                 .item(
@@ -991,6 +992,19 @@ fn execute(mut args: Args) -> Result<()> {
             if !record.directory.is_dir() {
                 return Err("Recorded installation is missing; restore it before retrying".into());
             }
+            if product == Product::Desktop && cfg!(target_os = "macos") {
+                let package = record.directory.join(&asset.filename);
+                if !mac_package_ready(&package, &asset.sha256)? {
+                    state
+                        .records
+                        .iter_mut()
+                        .find(|r| r.product == product)
+                        .unwrap()
+                        .complete = false;
+                    state.save(&root)?;
+                    continue;
+                }
+            }
             if product == Product::Server {
                 server_directory = Some(record.directory.clone());
                 finish_license(
@@ -1097,7 +1111,7 @@ fn execute(mut args: Args) -> Result<()> {
                         .arg("--backup-key-file")
                         .arg(fs::canonicalize(args.backup_key_file.as_ref().unwrap())?);
                     add_options(&mut command, &args, &engine, false);
-                    prerequisites::run(&mut command)?;
+                    prerequisites::stage("Server upgrade", &mut command)?;
                     state.pending_upgrade = None;
                 } else {
                     discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
@@ -1114,7 +1128,10 @@ fn execute(mut args: Args) -> Result<()> {
                                 .join(uuid::Uuid::new_v4().to_string()),
                         );
                     }
-                    prerequisites::run(&mut command)?;
+                    prerequisites::stage(
+                        "Server certificates and container startup",
+                        &mut command,
+                    )?;
                 }
                 // Save successful setup/upgrade before license network access, so a
                 // disconnected trial service can be retried without another upgrade.
@@ -1151,7 +1168,9 @@ fn execute(mut args: Args) -> Result<()> {
                 if cfg!(windows) {
                     prerequisites::run(Command::new(&package).arg("/S"))?;
                 } else if cfg!(target_os = "macos") {
-                    prerequisites::run(Command::new("open").arg(&package))?;
+                    if !mac_package_ready(&package, &asset.sha256)? {
+                        continue;
+                    }
                 } else {
                     let launcher = root.join("127vaults-desktop.AppImage");
                     let mut output = AtomicWriteFile::open(&launcher)?;
@@ -1167,15 +1186,6 @@ fn execute(mut args: Args) -> Result<()> {
                         launcher.display()
                     ))?;
                 }
-                cliclack::log::info(format!(
-                    "Desktop package: {}{}",
-                    package.display(),
-                    if cfg!(target_os = "macos") {
-                        ". Extract the app if needed, move it into Applications, and launch it."
-                    } else {
-                        ""
-                    }
-                ))?;
             }
             Product::Extension => cliclack::note(
                 "Browser approval required",
@@ -1203,6 +1213,7 @@ fn execute(mut args: Args) -> Result<()> {
     }
     if let Some(directory) = server_directory {
         guide_server_owner(
+            &state,
             &root,
             node.as_ref().ok_or("Server runtime unavailable")?,
             &directory,
@@ -1248,27 +1259,6 @@ fn execute(mut args: Args) -> Result<()> {
             ),
         )?;
     }
-    let steps = args
-        .components
-        .iter()
-        .map(|product| {
-            journey::progress_step(
-                &root,
-                *product,
-                state
-                    .records
-                    .iter()
-                    .any(|r| r.product == *product && r.complete),
-            )
-        })
-        .collect::<Vec<_>>();
-    journey::save_progress(&root, &steps)?;
-    for step in &steps {
-        cliclack::log::info(format!(
-            "{} · {}\n{}",
-            step.component, step.state, step.action
-        ))?;
-    }
     if connection.is_some() {
         cliclack::log::info(format!(
             "Your public connection file is ready to import: {}",
@@ -1297,20 +1287,112 @@ fn execute(mut args: Args) -> Result<()> {
     if interactive
         && !args.yes
         && args.components.contains(&Product::Desktop)
-        && cliclack::confirm(
-            "Open Desktop now to continue setup? Only the public connection file is handed over.",
-        )
-        .interact()?
-        && let Err(error) = journey::open_desktop(&root)
+        && !args.components.contains(&Product::Server)
     {
-        cliclack::log::warning(error.to_string())?;
+        offer_desktop(&root, &state, connection.is_some())?;
     }
-    cliclack::log::info(
-        "Return to your remaining setup steps with 127vaults-install --review-setup (add --directory for a custom install location). Package installation alone does not mean a client is ready.",
-    )?;
-    cliclack::outro(
-        "Installation finished. Follow the next steps above; your checklist is saved in next-steps.json.",
-    )?;
+    finish_setup(&root, &state, &args.components)
+}
+
+fn mac_package_ready(package: &Path, digest: &str) -> Result<bool> {
+    if let Err(error) = journey::install_mac(package, digest) {
+        if transport::file_hash(package)? != digest {
+            return Err("Desktop package changed".into());
+        }
+        cliclack::log::warning(format!(
+            "Desktop staged only ({error}). Open {} to install Desktop manually.",
+            package.display()
+        ))?;
+        return Ok(false);
+    }
+    cliclack::log::info(format!(
+        "Desktop app: {}",
+        package.with_file_name(journey::MAC_APP).display()
+    ))?;
+    Ok(true)
+}
+
+fn checked_server(state: &State) -> Option<journey::NextStep> {
+    let r = state
+        .records
+        .iter()
+        .find(|r| r.product == Product::Server && r.complete)?;
+    let required = r
+        .engine
+        .as_deref()
+        .filter(|e| matches!(*e, "docker" | "podman"))
+        .and_then(|engine| discovery::owner_setup_required(&r.directory, engine).ok());
+    Some(journey::server_step(required))
+}
+
+fn finish_setup(root: &Path, state: &State, products: &[Product]) -> Result<()> {
+    let mut steps = Vec::new();
+    for &product in products {
+        let installed = state
+            .records
+            .iter()
+            .any(|r| r.product == product && r.complete);
+        if product == Product::Server && installed {
+            continue;
+        }
+        let mut step = journey::progress_step(root, product, installed);
+        if product == Product::Desktop && (products.contains(&Product::Server) || !installed) {
+            step.state = if installed { "installed" } else { "staged" };
+            step.action = if installed {
+                "Use the public connection file in Desktop."
+            } else {
+                "Open the verified Desktop package shown above."
+            };
+        } else {
+            cliclack::log::info(format!(
+                "{} · {}\n{}",
+                step.component, step.state, step.action
+            ))?;
+        }
+        steps.push(step);
+    }
+    if products.contains(&Product::Server)
+        && let Some(step) = checked_server(state)
+    {
+        cliclack::outro(format!("{}\n{}", step.state, step.action))?;
+        steps.push(step);
+    }
+    journey::save_progress(root, &steps)?;
+    if !products.contains(&Product::Server) {
+        cliclack::outro("Use the steps above to connect your apps.")?;
+    }
+    Ok(())
+}
+
+fn offer_desktop(root: &Path, state: &State, connection: bool) -> Result<()> {
+    let Some(record) = state.records.iter().find(|r| r.product == Product::Desktop) else {
+        return Ok(());
+    };
+    if !record.complete {
+        return Ok(());
+    }
+    if let Ok(path) = journey::launcher(root, record) {
+        if !cliclack::confirm("Open Desktop now?").interact()? {
+            return Ok(());
+        }
+        if journey::open_desktop(root, &path, connection).is_ok() {
+            return Ok(());
+        }
+    }
+    let file = if connection {
+        root.join("server-connection.127vaults-server")
+    } else {
+        record.directory.clone()
+    };
+    cliclack::log::warning(format!(
+        "Desktop could not launch. {} {}",
+        if connection {
+            "Import this file in Desktop:"
+        } else {
+            "Open Desktop from:"
+        },
+        file.display()
+    ))?;
     Ok(())
 }
 
@@ -1478,7 +1560,7 @@ fn finish_license(
                 .args(["server.mjs", "install", "start"]);
             add_options(&mut start, args, engine, false);
             existing_identity_options(&mut start, directory)?;
-            prerequisites::run(&mut start).map_err(|error| {
+            prerequisites::stage("Server startup", &mut start).map_err(|error| {
                 format!("Could not start the server after renewal setup: {error}")
             })?;
         }
@@ -1526,7 +1608,7 @@ fn finish_license(
             .arg(&path);
         add_options(&mut install, args, engine, false);
         existing_identity_options(&mut install, directory)?;
-        prerequisites::run(&mut install)
+        prerequisites::stage("Signed licence installation", &mut install)
             .map_err(|error| format!("Could not install the signed server license: {error}"))?;
         configure_subscription(node, directory, subscription)?;
         let mut start = Command::new(node);
@@ -1535,7 +1617,7 @@ fn finish_license(
             .args(["server.mjs", "install", "start"]);
         add_options(&mut start, args, engine, false);
         existing_identity_options(&mut start, directory)?;
-        prerequisites::run(&mut start)
+        prerequisites::stage("Server startup", &mut start)
     })();
     let _ = fs::remove_file(path);
     result
@@ -1577,7 +1659,7 @@ fn configure_subscription(
             .arg(&subscription_path);
         let result = (|| -> Result<()> {
             written?;
-            prerequisites::run(&mut configure).map_err(|error| {
+            prerequisites::stage("Subscription renewal setup", &mut configure).map_err(|error| {
                 format!("Could not configure automatic subscription renewal: {error}").into()
             })
         })();
@@ -1653,6 +1735,36 @@ fn local_installer_root(args: &Args) -> Result<PathBuf> {
         .ok_or_else(|| "Local installation directory unavailable".into())
 }
 
+fn resume_mac_desktop(root: &Path, state: &mut State) -> Result<()> {
+    // 0.1.29 recorded the downloaded ZIP as complete without installing the app.
+    if let Some(desktop) = state
+        .records
+        .iter_mut()
+        .find(|r| r.product == Product::Desktop)
+    {
+        let archive = fs::read_dir(&desktop.directory)
+            .into_iter()
+            .flatten()
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.extension().is_some_and(|e| e == "zip")
+                    && path.is_file()
+                    && transport::file_hash(path).is_ok_and(|hash| hash == desktop.digest)
+            });
+        if let Some(package) = archive {
+            desktop.complete = mac_package_ready(&package, &desktop.digest)?;
+            state.save(root)?;
+        } else {
+            desktop.complete = false;
+            cliclack::log::warning(
+                "Cannot verify the recorded Desktop package. Use the public connection file below in your trusted Desktop app.",
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn manage_local_server(
     args: &mut Args,
     action: LocalServerAction,
@@ -1673,7 +1785,7 @@ fn manage_local_server(
         .map_err(|error| format!("Could not lock the existing installation: {error}"))?;
     let _lock = Lock(path);
     writeln!(lock, "{}", std::process::id())?;
-    let state = State::load(&root)?;
+    let mut state = State::load(&root)?;
     if state.pending_upgrade.is_some() {
         return Err("An interrupted upgrade needs recovery before local server maintenance".into());
     }
@@ -1732,7 +1844,17 @@ fn manage_local_server(
         return prerequisites::run(&mut command);
     }
     if matches!(action, LocalServerAction::Setup) {
-        return guide_server_owner(&root, &node, &record.directory, args, engine, true);
+        let directory = record.directory.clone();
+        let engine = engine.to_owned();
+        if cfg!(target_os = "macos") {
+            resume_mac_desktop(&root, &mut state)?;
+        }
+        guide_server_owner(&state, &root, &node, &directory, args, &engine, true)?;
+        return finish_setup(
+            &root,
+            &state,
+            &state.records.iter().map(|r| r.product).collect::<Vec<_>>(),
+        );
     }
     let mut command = Command::new(node);
     command.current_dir(&record.directory).args([
@@ -1750,6 +1872,7 @@ fn manage_local_server(
 }
 
 fn guide_server_owner(
+    state: &State,
     root: &Path,
     node: &Path,
     directory: &Path,
@@ -1757,6 +1880,9 @@ fn guide_server_owner(
     engine: &str,
     interactive: bool,
 ) -> Result<()> {
+    if fs::metadata(directory.join(".env"))?.len() > 65536 {
+        return Err("Server configuration too large".into());
+    }
     let config = fs::read_to_string(directory.join(".env"))?;
     let field = |prefix| config.lines().find_map(|line| line.strip_prefix(prefix));
     let endpoint = field("VAULTS_ENDPOINT_HOST=").ok_or("Missing server address")?;
@@ -1779,10 +1905,15 @@ fn guide_server_owner(
     let fingerprint = transport::file_hash(&ca)?;
     let ca =
         browser_trust::export_public_ca(&ca, &browser_trust::export_directory()?, &fingerprint)?;
-    let installation = format!(
-        "Installation ID: {}\n",
-        discovery::installation_identity(directory, engine)?
-    );
+    let identity = discovery::installation_identity(directory, engine).map_err(|e| {
+        format!("Server installed. Could not verify local server identity or owner status: {e}")
+    })?;
+    let connection =
+        journey::Connection::host(&origin, identity.clone(), &ca, &fingerprint)?.save(root)?;
+    cliclack::note(
+        "Server installed",
+        "Manage handles your licence and downloads. Server Admin manages this computer’s server. Your first vault owner signs in to the vault with separate credentials.",
+    )?;
     let admin_origin = if field("VAULTS_ACCESS_MODE=") == Some("loopback") {
         Some(origin.join("admin/")?)
     } else if field("VAULTS_LOCAL_ADMIN=") == Some("1") {
@@ -1790,28 +1921,19 @@ fn guide_server_owner(
     } else {
         None
     };
-    if let Some(admin_origin) = admin_origin {
+    if admin_origin.is_some() {
         let operator_file = directory
             .join(private_dir)
             .join("runtime")
             .join("admin-operators.json");
         guide_local_admin(node, directory, args, engine, interactive, &operator_file)?;
-        cliclack::note(
-            "Local administration",
-            if operator_file.is_file() {
-                format!(
-                    "Local Admin URL: {admin_origin} (on this computer only). This is separate from the vault address. New installations use browser-compatible certificates. Verify and trust the exported CA on this Mac before opening Admin. Older PQ-certificate installations need an explicit certificate migration; do not bypass warnings."
-                )
-            } else {
-                "To set up a local operator later, rerun the installer interactively and select Server.".to_owned()
-            },
-        )?;
     }
+    let admin = admin_origin.as_ref().map_or("disabled", url::Url::as_str);
     cliclack::note(
-        "Connect to your server",
+        "Server addresses",
         format!(
-            "Vault address (native Desktop/CLI): {origin}\n{installation}Pinned public CA certificate: {}\nCA file SHA-256: {fingerprint}\nImport the verified connection file into native Desktop/CLI. New certificates support ordinary browsers after verified CA trust. Native clients retain hybrid PQ key exchange. Existing ML-DSA certificate installations are not silently changed.",
-            ca.display()
+            "Server Admin URL (this computer): {admin}\nVault URL: {origin}\nInstallation ID: {identity}\nDesktop connection file: {}",
+            connection.display()
         ),
     )?;
     if let Err(error) = browser_trust::guide(root, &ca, origin.as_str(), &fingerprint, interactive)
@@ -1820,7 +1942,7 @@ fn guide_server_owner(
             "Browser trust needs attention: {error}. Follow setup-guide.html#browser-trust; the server identity is preserved."
         ))?;
     }
-    if !guide_owner_enrollment(node, directory, args, engine, interactive, &origin, &ca)? {
+    if !guide_owner_enrollment(node, directory, args, engine, interactive, root, state)? {
         return Ok(());
     }
     let mut start = Command::new(node);
@@ -1836,7 +1958,7 @@ fn guide_server_owner(
             .join("runtime")
             .join("smtp-password"),
         interactive,
-        || prerequisites::run(&mut start),
+        || prerequisites::stage("Server startup", &mut start),
     )?;
     Ok(())
 }
@@ -1847,11 +1969,18 @@ fn guide_owner_enrollment(
     args: &Args,
     engine: &str,
     interactive: bool,
-    _origin: &url::Url,
-    ca: &Path,
+    root: &Path,
+    state: &State,
 ) -> Result<bool> {
-    if !discovery::owner_setup_required(directory, engine)? {
-        cliclack::log::info("Your first owner is already enrolled. Owner setup is complete.")?;
+    let check = || {
+        discovery::owner_setup_required(directory, engine).map_err(|error| {
+            format!("Could not verify first vault owner status: {error}. Check the local server and run 127vaults-install --local-server setup.")
+        })
+    };
+    if !check()? {
+        if interactive {
+            offer_desktop(root, state, true)?;
+        }
         return Ok(true);
     }
     let mut bootstrap = Command::new(node);
@@ -1861,7 +1990,7 @@ fn guide_owner_enrollment(
     add_options(&mut bootstrap, args, engine, false);
     existing_identity_options(&mut bootstrap, directory)?;
     if interactive
-        && cliclack::confirm("Generate a first-owner setup code if this server still needs one?")
+        && cliclack::confirm("First vault owner still needed. Generate a one-time code now?")
             .initial_value(true)
             .interact()?
     {
@@ -1874,35 +2003,40 @@ fn guide_owner_enrollment(
                 .any(|line| line == "Owner already exists; bootstrap is closed.")
             {
                 cliclack::log::info(
-                    "An owner is already enrolled. Open the server address to sign in.",
+                    "An owner is already enrolled. Sign in with your existing vault account.",
                 )?;
                 return Ok(true);
             }
             if let Some(code) = owner_setup_code(&text) {
                 cliclack::note(
-                    "Create your vault owner",
-                    format!(
-                        "Pinned public CA certificate: {}\nOpen native Desktop, import the verified server connection file and choose Create first owner account. CLI alternative: 127vaults create-owner YOUR_USERNAME --email YOUR_EMAIL\nAt its private prompt enter this one-time code within 60 minutes: {code}\nGenerate and save an account secret in Desktop and choose a master password. No browser or OS CA import is needed. The native app used for creation is your first trusted device. Keep the code and account secret private.",
-                        ca.display()
-                    ),
+                    "First vault owner still needed",
+                    "Confirm the server identity in Desktop and choose Create first owner account. Save your account secret and choose a master password. Keep the one-time code private. It expires in 60 minutes.",
                 )?;
-                let complete = cliclack::confirm(
-                    "Have you finished creating your first owner in native Desktop or CLI?",
-                )
-                .initial_value(false)
-                .interact()?;
-                if !complete {
+                println!("{code}");
+                if cliclack::confirm("Copy only the owner code to the clipboard?")
+                    .initial_value(false)
+                    .interact()?
+                    && copy_code(code).is_err()
+                {
+                    cliclack::log::warning("Clipboard unavailable. Select the code above.")?;
+                }
+                offer_desktop(root, state, true)?;
+                loop {
+                    if !cliclack::confirm(
+                        "Return here after creating the owner. Check server status now?",
+                    )
+                    .initial_value(true)
+                    .interact()?
+                    {
+                        return Ok(false);
+                    }
+                    if !check()? {
+                        return Ok(true);
+                    }
                     cliclack::log::info(
-                        "Finish your first owner in native Desktop or CLI. Additional-user email setup can wait; return with 127vaults-install --local-server setup",
+                        "First vault owner still needed. Complete registration in Desktop, then check again or choose No to exit.",
                     )?;
                 }
-                if complete && discovery::owner_setup_required(directory, engine)? {
-                    cliclack::log::warning(
-                        "The server still needs its first owner. Finish native owner registration before setting up additional users",
-                    )?;
-                    return Ok(false);
-                }
-                return Ok(complete);
             }
         }
         let info = discovery::server_status(directory, engine)?;
@@ -1914,11 +2048,37 @@ fn guide_owner_enrollment(
             "Owner setup is blocked. License: {mode}; online validation: {reason}. Check outbound HTTPS/DNS, then rerun server setup to retry validation with the same identity. No new Manage link or reinstall is needed"
         ))?;
     }
-    cliclack::note(
-        "Finish first-owner setup later",
-        "Finish now, then return with 127vaults-install --local-server setup. You do not need a new Manage setup link. Your server and licence are preserved.",
-    )?;
+
     Ok(false)
+}
+
+fn copy_code(code: &str) -> Result<()> {
+    use std::process::Stdio;
+    let mut cmd = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/pbcopy")
+    } else if cfg!(windows) {
+        Command::new("clip.exe")
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        Command::new("wl-copy")
+    } else {
+        let mut c = Command::new("xclip");
+        c.args(["-selection", "clipboard"]);
+        c
+    };
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("Clipboard unavailable")?
+        .write_all(code.as_bytes())?;
+    if !child.wait()?.success() {
+        return Err("Clipboard unavailable".into());
+    }
+    Ok(())
 }
 
 fn guide_local_admin(
@@ -1931,7 +2091,7 @@ fn guide_local_admin(
 ) -> Result<()> {
     if operator_file.try_exists()?
         || !interactive
-        || !cliclack::confirm("Set up the local administration console on this computer?")
+        || !cliclack::confirm("Create a local Server Admin operator on this computer?")
             .initial_value(true)
             .interact()?
     {
@@ -1970,7 +2130,8 @@ fn guide_local_admin(
             }
         })
         .interact()?;
-    prerequisites::run(
+    prerequisites::stage(
+        "Server Admin operator setup",
         Command::new(node)
             .current_dir(directory)
             .args(["server.mjs", "admin", "init", &username])
@@ -1984,7 +2145,7 @@ fn guide_local_admin(
             .args(["server.mjs", "install", action]);
         add_options(&mut server, args, engine, false);
         existing_identity_options(&mut server, directory)?;
-        prerequisites::run(&mut server)?;
+        prerequisites::stage(&format!("Server {action} for Admin access"), &mut server)?;
     }
     Ok(())
 }
