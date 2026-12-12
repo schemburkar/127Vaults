@@ -89,3 +89,44 @@ body.manage-page { --page:#0b1120; --surface:#141d30; --text:#eef3fb; --muted:#a
   #billing-panel :is(#billing-actions,#billing-download) .button { width:100%; }
   .manage-next-step .button { width:100%; margin-right:0; }
 }
+
+.order-tools:not([hidden]) { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; }
+.order-tools .access-field { flex:1 1 160px; min-width:0; margin:0; }
+.order-tools .access-field:first-child { flex-grow:2; }
+.order-tools select, .order-tools input { width:100%; min-width:0; }
+.manage-help { margin:16px 0; font-size:14px; line-height:1.55; }
+.manage-help summary { cursor:pointer; font-weight:600; }
+.manage-help a { text-decoration:underline; }
+.portal-table small.term-reminder { color:inherit; font-weight:700; }
+#order-count:empty { display:none; }
+
+.manage-upcoming { margin:24px 0; min-width:0; }
+.manage-upcoming ul { margin:0; padding:0; list-style:none; }
+.manage-upcoming li {
+  display:grid;
+  grid-template-columns:minmax(9rem, .65fr) minmax(12rem, 1.4fr) auto;
+  gap:1rem;
+  align-items:center;
+  padding:1rem 0;
+  border-bottom:1px solid var(--border);
+}
+.manage-upcoming time { font-size:14px; font-weight:600; }
+.manage-upcoming p { color:var(--muted); font-size:14px; line-height:1.5; }
+.manage-upcoming li p { margin:.25rem 0 0; }
+.manage-upcoming li strong { overflow-wrap:anywhere; }
+@media (max-width:900px) {
+  .manage-upcoming li { grid-template-columns:minmax(0,1fr); gap:.5rem; }
+  .manage-upcoming .button { justify-self:start; }
+}
+
+.term-calendar { grid-column:1/-1; min-width:0; font-size:14px; }
+.term-calendar summary { cursor:pointer; font-weight:600; }
+.term-calendar label { display:block; margin:12px 0; }
+.term-calendar select { max-width:100%; border-radius:8px; padding:8px; background:var(--surface); color:inherit; border:1px solid var(--border); }
+.term-calendar input { width:auto; vertical-align:middle; }
+.term-calendar p { max-width:68ch; }
+.term-calendar [role=status]:empty { display:none; }
+
+.code-lifetime { font-size:13px; font-variant-numeric:tabular-nums; color:var(--muted); }
+#signin-paste-help, #signup-paste-help { font-size:14px; }
+#signin-paste-help:empty, #signup-paste-help:empty { display:none; }

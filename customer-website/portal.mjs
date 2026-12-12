@@ -1,4 +1,4 @@
-import {formatManageDate,availableManageViews,accountSummary,selectManageView,manageSetupStep,manageRecoveryStep} from './manage-state.mjs';
+import {emailCodeTime, pastedEmailCode, calendarReminder, reminderChoices, orderEnd, upcomingTerms, termReminder, visibleOrders, formatManageDate,availableManageViews,accountSummary,selectManageView,manageSetupStep,manageRecoveryStep} from './manage-state.mjs';
 import { portalApi, establishInvitationSession, parseInvitation } from './portal-client.mjs';
 import { mountBilling } from './billing.mjs';
 import { setupPasskeys, renderPasskeys } from './passkeys.mjs';
@@ -22,7 +22,48 @@ function showLogin() {
   $('portal-description').textContent=authMode==='signup'?'Verify your email, then review your Personal subscription.':'Sign in for your subscriptions, downloads and account security.';
   for(const button of document.querySelectorAll('[data-auth-mode]'))button.setAttribute('aria-pressed',String(button.dataset.authMode===authMode));
 }
+const codeTimers = new Map();
+function stopCodeClock(mode) {
+  clearInterval(codeTimers.get(mode));
+  codeTimers.delete(mode);
+  $(mode + '-code-time').textContent = '';
+  $(mode + '-paste-help').textContent = '';
+  $(mode + '-change-email').textContent = 'Use a different email';
+}
+function startCodeClock(mode, started) {
+  stopCodeClock(mode);
+  const display = $(mode + '-code-time');
+  const update = () => {
+    const now = Date.now();
+    display.textContent = emailCodeTime(started, now);
+    if (now - started >= 600000) {
+      clearInterval(codeTimers.get(mode));
+      codeTimers.delete(mode);
+      $(mode + '-change-email').textContent = 'Return to email';
+    }
+  };
+  codeTimers.set(mode, setInterval(update, 1000));
+  update();
+}
+for (const [mode, id] of [['signin', 'code'], ['signup', 'signup-code']]) {
+  const field = $(id);
+  const help = $(mode + '-paste-help');
+  field.addEventListener('paste', event => {
+    if (!event.clipboardData) return;
+    event.preventDefault();
+    const value = pastedEmailCode(event.clipboardData.getData('text/plain'));
+    if (value === null) {
+      field.value = '';
+      help.textContent = 'Paste just the six digits, or type the code from your email.';
+      return;
+    }
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  field.addEventListener('input', () => { help.textContent = ''; });
+}
 function resetEmailStep(signup=false){
+  stopCodeClock(signup ? 'signup' : 'signin');
   authSerial++;
   const start=$(signup?'signup-start':'email-start'),complete=$(signup?'signup-complete':'email-complete');start.hidden=false;complete.hidden=true;
   $(signup?'signup-code':'code').value='';if(signup)signupChallengeId=null;else challengeId=null;
@@ -93,6 +134,36 @@ function renderWorkspace(value){
     next.append(trial);
   }
   overview.prepend(next);
+  const upcoming = upcomingTerms(value.requests);
+  if (upcoming.length) {
+    const section = element('section', '', 'manage-upcoming');
+    section.setAttribute('aria-labelledby', 'upcoming-heading');
+    const heading = element('h2', 'In the next 30 days');
+    heading.id = 'upcoming-heading';
+    section.append(heading);
+    const list = element('ul');
+    for (const { row, label, end, cancellation } of upcoming) {
+      const item = element('li');
+      const date = element('time', formatManageDate(end));
+      date.dateTime = new Date(end).toISOString();
+      date.title = new Date(end).toLocaleString();
+      const detail = element('div');
+      const reference = planName(row.plan) + ' / Ref ' + row.id.slice(0, 8);
+      detail.append(element('strong', reference), element('p', label));
+      const action = cancellation ? 'Review cancellation' : row.paidThrough ? 'Review billing' : 'Review license';
+      const review = orderLink(row, action);
+      review.setAttribute('aria-label', action + ' for ' + reference);
+      item.append(date, detail, review);
+      const reminder = calendarOptions(end, reference);
+      if (reminder) item.append(reminder);
+      list.append(item);
+    }
+    section.append(list);
+    if (upcoming.some(({ row, cancellation }) => row.paidThrough && !cancellation)) {
+      section.append(element('p', 'A billing period can end while a subscription continues. Check billing for renewal details.'));
+    }
+    overview.append(section);
+  }
   if (value.scope === 'email') {
     const recovery = element('div', '', 'manage-recovery-options');
     const security = viewButton('Recover your Manage account', 'security');
@@ -104,7 +175,16 @@ function renderWorkspace(value){
   if(value.scope!=='email')overview.append(element('p','This session is limited to the invitation you opened. Sign out and verify your email to see all of your account.','manage-scope-note'));
   function viewButton(text,view){const button=element('button',text,'button primary');button.type='button';button.addEventListener('click',()=>setAccountView(view));return button;}
 }
-function clearAccount(){activeView='overview';initialViewApplied=false;accountSerial++;accountValue=null;$('portal-account').hidden=true;$('portal-requests').replaceChildren();$('portal-cloud-tenants').replaceChildren();$('passkey-list').replaceChildren();$('manage-overview').replaceChildren();$('portal-identity').textContent='';$('personal-consent').checked=false;$('trial-consent').checked=false;$('personal-installation').value='';delete $('personal-installation').dataset.initialized;const panel=$('billing-panel');if(panel.open)panel.close();panel.replaceWith(billingPanel.cloneNode(true));}
+function clearOrderTools() {
+  const search = $('order-query'), status = $('order-status'), sort = $('order-sort');
+  search.oninput = status.onchange = sort.onchange = $('order-reset').onclick = null;
+  search.value = '';
+  status.replaceChildren(new Option('All statuses', ''));
+  sort.value = 'recent';
+  $('order-count').textContent = '';
+  $('order-tools').hidden = true;
+}
+function clearAccount(){clearOrderTools();activeView='overview';initialViewApplied=false;accountSerial++;accountValue=null;$('portal-account').hidden=true;$('portal-requests').replaceChildren();$('portal-cloud-tenants').replaceChildren();$('passkey-list').replaceChildren();$('manage-overview').replaceChildren();$('portal-identity').textContent='';$('personal-consent').checked=false;$('trial-consent').checked=false;$('personal-installation').value='';delete $('personal-installation').dataset.initialized;const panel=$('billing-panel');if(panel.open)panel.close();panel.replaceWith(billingPanel.cloneNode(true));}
 function element(tag, label, className) {
   const node = document.createElement(tag);
   if (label) node.textContent = label;
@@ -154,6 +234,51 @@ $('portal-account').prepend(document.querySelector('.portal-session'));document.
 function appendRecoveryStep(container, recovery) {
   container.append(element('p', recovery.detail), link(recovery.label, '/setup-guide#recovery'));
 }
+function calendarOptions(end, reference) {
+  const choices = reminderChoices(end);
+  if (!choices.length) return null;
+  const details = element('details', '', 'term-calendar');
+  const summary = element('summary', 'Save a calendar reminder');
+  summary.setAttribute('aria-label', 'Save a calendar reminder for ' + reference);
+  const timing = element('label', 'Remind me ');
+  const select = element('select');
+  for (const { seconds, label } of choices) {
+    const date = new Date(Date.parse(end) - seconds * 1000);
+    select.add(new Option(label + ' (' + date.toLocaleString() + ')', String(seconds)));
+  }
+  timing.append(select);
+  const named = element('label');
+  const checkbox = element('input');
+  checkbox.type = 'checkbox';
+  named.append(checkbox, document.createTextNode(' Include 127 Vaults in the event title'));
+  const explanation = element('p',
+    'The file contains a private event with a generic title and no account or order details. Import it into a calendar you trust. Your calendar controls sharing and notifications.');
+  const save = element('button', 'Download .ics', 'button secondary');
+  save.type = 'button';
+  const status = element('p');
+  status.setAttribute('role', 'status');
+  save.addEventListener('click', () => {
+    status.textContent = '';
+    try {
+      const file = calendarReminder(end, Number(select.value), checkbox.checked);
+      const url = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'account-reminder.ics';
+      try {
+        link.click();
+        status.textContent = 'Open the file to add the reminder. If your term changes, update the calendar entry separately.';
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch {
+      status.textContent = 'Could not create the reminder. Refresh to check which times are still available.';
+    }
+  });
+  details.append(summary, explanation, timing, named, save, status);
+  return details;
+}
+
 function orderLink(row, label) {
   const order = link(label, `${row.billingStatus?'/billing':'/portal?view=subscriptions&record=1'}${row.billingStatus?'?':'&'}request=${encodeURIComponent(row.id)}`);
   order.addEventListener('click', event => {
@@ -272,6 +397,7 @@ function renderOrders(value) {
     rows.splice(rows.indexOf(current), 1);
     rows.unshift(current);
   }
+  const entries = [];
   for (const row of rows) {
     const entry = element('tr');
     if (row === current) entry.className = 'portal-selected-order';
@@ -286,12 +412,14 @@ function renderOrders(value) {
     if (row.maxUsers) name.append(element('small', `${row.maxUsers} licensed users`));
     const kind = element('td');kind.dataset.label='Access type';
     kind.append(element('span', orderKind(row), row.billingMode === 'test_mode' || row.kind === 'development' ? 'portal-state' : ''));
-    const end = row.state === 'purchase_pending' ? null : row.paidThrough ?? row.expiresAt;
+    const end = orderEnd(row);
     const dates = element('td', end ? formatManageDate(end) : '—');
     dates.dataset.label='End date';
     if (end) dates.append(element('small', row.paidThrough
       ? row.billingMode === 'test_mode' ? 'Test period ends' : 'Subscription active through'
       : 'License expires'));
+    const reminder = termReminder(row);
+    if (reminder) dates.append(element('small', reminder, 'term-reminder'));
     if (end && row.kind === 'personal-trial' && row.state !== 'converted') {
       dates.append(element('small', `Reads and exports until ${formatManageDate(new Date(Date.parse(end) + 30 * 86400000).toISOString())}`));
     }
@@ -345,7 +473,36 @@ function renderOrders(value) {
     action.append(actions);
     entry.append(name, kind, (()=>{const td=element('td');td.dataset.label='Status';td.append(element('span',orderStatus(row),'portal-state '+(row.billingStatus==='active'&&row.state==='approved'?'success':'')));return td;})(), dates, action);
     body.append(entry);
+    entries.push({
+      entry, end, status: orderStatus(row),
+      search: [planName(row.plan), orderKind(row), 'Ref ' + row.id.slice(0, 8),
+        row.installationId ? 'Server ' + row.installationId.slice(0, 8) : ''].join(' ').toLowerCase()
+    });
   }
+  const search = $('order-query'), status = $('order-status'), sort = $('order-sort');
+  $('order-tools').hidden = entries.length < 2;
+  status.replaceChildren(new Option('All statuses', ''));
+  for (const name of [...new Set(entries.map(entry => entry.status))].sort()) {
+    status.add(new Option(name, name));
+  }
+  function applyFilters() {
+    if (!entries.length) {
+      $('order-count').textContent = '';
+      return;
+    }
+    const visible = visibleOrders(entries, { query: search.value, status: status.value, sort: sort.value });
+    body.replaceChildren(...visible.map(item => item.entry));
+    $('order-count').textContent = !visible.length ? 'No matching orders. Reset to see all access records.'
+      : entries.length > 1 ? visible.length + ' of ' + entries.length + ' records' : '';
+  }
+  function reset() {
+    search.value = status.value = '';
+    sort.value = 'recent';
+    applyFilters();
+  }
+  search.oninput = status.onchange = sort.onchange = applyFilters;
+  $('order-reset').onclick = () => { reset(); search.focus(); };
+  reset();
 }
 async function billingPost(path, value) {
   const response = await fetch('/api/billing/' + path, {
@@ -391,7 +548,12 @@ async function account() {
   // Hosted return parameters may select an owned row for display. Fulfillment
   // runs through provider webhooks and reconciliation, independent of page loads.
   const value = await portalApi('me');
-  if(serial!==accountSerial)return;document.body.dataset.manageState='account';$('manage-auth').hidden=true;
+  if(serial!==accountSerial)return;
+  stopCodeClock('signin');
+  stopCodeClock('signup');
+  $('code').value = $('signup-code').value = '';
+  challengeId = signupChallengeId = null;
+  document.body.dataset.manageState='account';$('manage-auth').hidden=true;
   $('portal-title').textContent=value.scope==='email'?'Your account':'Your invitation';$('portal-description').textContent='Subscriptions, server setup and account security, in one place.';
   $('portal-login').hidden = true; $('portal-account').hidden = false;
   $('portal-signup').hidden = true; $('portal-existing-title').hidden = true;
@@ -430,14 +592,18 @@ async function account() {
   $('portal-status').textContent = value.requests.length || value.canBuyPersonal || !cloud.hidden ? '' : 'There are no available requests for this session. Verify your email or use a current invitation.';
 }
 $('email-start').addEventListener('submit', event => { event.preventDefault(); run(async () => {
+  const started = Date.now();
   const serial=++authSerial,email=$('email').value.trim();const result = await portalApi('start', { email });if(serial!==authSerial)return;challengeId = result.challengeId;
   $('email-start').hidden=true;$('email-code-context').textContent='Enter the code sent to '+email+'.';
+  startCodeClock('signin', started);
   $('email-complete').hidden = false; $('portal-status').textContent = result.message; $('code').value = ''; $('code').focus();
 }); });
 $('signup-start').addEventListener('submit', event => { event.preventDefault(); run(async () => {
+  const started = Date.now();
   const serial=++authSerial,email=$('signup-email').value.trim();const result = await portalApi('start', { email });if(serial!==authSerial)return;
   signupChallengeId = result.challengeId;
   $('signup-start').hidden=true;$('signup-code-context').textContent='Enter the code sent to '+email+'.';
+  startCodeClock('signup', started);
   $('signup-complete').hidden = false;
   $('signup-status').textContent = result.message;
   $('signup-code').value = ''; $('signup-code').focus();
