@@ -160,6 +160,71 @@ type marker count as logins. `--type passkey` finds dedicated passkey items; a l
 that also holds a passkey retains its login type. All-vault lists omit archived
 vaults, as before.
 
+### Prepare for offline use
+
+Run `127vaults status --offline-review` while the profile is unlocked. Use
+`--json` for structured output. This reads the local replica summary through the
+agent. It does not request a server sync, open item bodies or extend the unlock
+lease. Ordinary `status` output is unchanged.
+
+The report includes the active vault count and the oldest verified sync across
+local copies, including any retired copies still present on disk. Missing and
+future timestamps have no age estimate. The pending count includes settings.
+Unknown status is a reason to reconnect and investigate, never evidence that
+all changes have been uploaded. Run `127vaults sync` before disconnecting,
+then check the report again.
+
+Make sure your unlock credentials are available. Keep your original device
+intact while you test an offline unlock on the device you plan to use. Open a
+recent item in each vault you need. A local unlock file can exist even if it
+is unusable, and an empty sync queue cannot establish that another device has
+uploaded all of its changes.
+
+### Review a large vault
+
+Start with a count to avoid listing account names in shared terminal output.
+The count covers all matches in your chosen vault scope. It prints one number
+even in table mode. It cannot be combined with sorting or pagination.
+
+```powershell
+127vaults item list --all --summary --format table
+127vaults item list --all --favorites --codes-only --format table
+127vaults item list --all --missing-website --count
+127vaults item list --all --missing-website --sort title --format table
+127vaults item list --all --repeated-titles --sort title --format table
+127vaults item list --vault Personal --host accounts.example --format table
+127vaults item list --all --search "mail company" --all-words --format table
+127vaults item list --all --search mail --title-only --limit 10
+127vaults item list --all --sort website --limit 10 --offset 10 --format table
+```
+
+- Use `--codes-only` to get selection codes without plaintext names or websites.
+  In JSON, each match contains `code` and, with `--all`, `vaultCode`. Table mode
+  prints the vault code first and keeps both codes complete on a narrow terminal.
+  Codes are stable references. Avoid pasting them into public messages.
+- Use `--summary` for counts by item type, website coverage and repeated titles.
+  The output omits titles, site names, vault IDs and item codes. Shared hosts are
+  distinct website hosts with more than one login in the selection. A recognized
+  host does not guarantee autofill. A repeated-title group counts once regardless
+  of how many entries have that title. The separate item count includes all
+  entries in those groups. Aggregates can still reveal how many records you have.
+- Use `--missing-website` for logins with blank websites. A missing website
+  prevents a site match in the extension. Verify the service address independently
+  before updating it.
+- Use `--repeated-titles` to find nonempty titles occurring more than once after
+  other filters. Comparison ignores case and surrounding spaces. Equal titles
+  can refer to different accounts. Review each entry before making changes.
+- Give `--host` a hostname like `accounts.example`. A match ignores the saved port
+  and path. A subdomain or an address mentioned in a path does not match.
+  This inventory filter does not control extension fill eligibility.
+- By default the search phrase stays together. `--all-words` allows words in
+  any order across title and website. Add `--title-only` to exclude website text.
+  Avoid private values in search arguments because shell history can retain them.
+- Sorting by website groups recognized hosts and puts missing hosts last.
+  Offset skips matches after sorting, then limit caps the remaining output.
+  Each invocation reads the current index. Changes between calls may move rows
+  across page boundaries.
+
 Tables show complete selection codes. All-vault item tables also show each vault's
 V-code, so you can use `item get I-CODE --vault V-CODE` to disambiguate the source.
 Vault tables mark each vault Active or Archived. Long titles and sites use an

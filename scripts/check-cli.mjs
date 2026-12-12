@@ -40,14 +40,22 @@ run(binary, ['login', '--help'], 0, ['--remember-secret', '--no-remembered-secre
 run(binary, ['account-secret', '--help'], 0, ['status', 'forget']);
 run(binary, ['credential', '--help'], 0, ['rotate-password', 'rotate-account-secret', 'resume', 'abort', 'recover-device']);
 run(binary, ['vault', 'list', '--help'], 0, ['--format', '--width', 'json', 'table']);
-run(binary, ['item', 'list', '--help'], 0, ['--search', '--favorites', '--type', '--all', '--format']);
+run(binary, ['item', 'list', '--help'], 0, [
+  '--search', '--favorites', '--type', '--all', '--format', '--limit', '--offset',
+  '--sort', '--count', '--summary', '--host', '--missing-website', '--repeated-titles',
+  '--title-only', '--all-words', '--codes-only',
+]);
+run(binary, ['status', '--help'], 0, ['--offline-review', '--json']);
+run(binary, ['item', 'list', '--limit', '0'], 2, ['invalid value']);
+run(binary, ['item', 'list', '--host', 'example.invalid/path'], 2, ['--host requires a hostname']);
 run(binary, ['item', 'list', '--format', 'json', '--width', '40'], 2, ['--width requires --format table']);
 run(binary, ['item', 'list', '--format', 'table', '--width', '23'], 2, ['invalid value']);
 const files = ['Cargo.lock', 'apps/cli/Cargo.toml', 'apps/cli/src/lib.rs', 'apps/cli/src/client.rs',
   'apps/cli/src/client/transport.rs', 'apps/cli/src/client/removal.rs', 'apps/cli/src/client/credential_rotation.rs',
   'apps/cli/src/agent.rs', 'apps/cli/src/main.rs', 'apps/cli/src/credentials.rs', 'apps/cli/src/remembered_secret.rs',
   'apps/cli/src/sync_transport.rs', 'crates/crypto/src/ecf1.rs', 'scripts/cli-credential-wire-check.mjs',
-  'apps/cli/src/list_output.rs', 'apps/cli/src/device_transport_tests.rs', 'scripts/check-cli.mjs'];
+  'apps/cli/src/list_output.rs', 'apps/cli/src/item_inventory.rs', 'apps/cli/src/offline_review.rs',
+  'apps/cli/src/extension_host.rs', 'apps/cli/src/device_transport_tests.rs', 'scripts/check-cli.mjs'];
 const receipt = { version: 1, checkedAt: new Date().toISOString(), platform: process.platform, architecture: process.arch,
   sourceBaseRevision: revision, sourceFiles: Object.fromEntries(files.map(file => [file,
     createHash('sha256').update(readFileSync(join(root, file))).digest('hex')])), checks, passed: true };

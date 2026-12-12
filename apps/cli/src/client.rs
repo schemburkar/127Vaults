@@ -3059,6 +3059,13 @@ impl Session {
             .and_then(|times| times.into_iter().min());
         Ok(json!({
             "vaultCount": replicas.len(),
+            "activeVaultCount": replicas.iter().filter(|r| !r.retired).count(),
+            "syncErrors": replicas.iter().filter(|r| r.sync_error.is_some()).count(),
+            "unverifiedAcknowledgements": replicas.iter()
+                .map(|r| r.acknowledged_operations.len()).sum::<usize>(),
+            // Presence is only a hint. A successful offline unlock is the actual test.
+            "offlineRecordPresent": fs::symlink_metadata(offline_record_path(&self.profile_dir))
+                .is_ok_and(|info| info.is_file() && info.len() > 0),
             "pending": replicas.iter().map(|r| r.pending.len()).sum::<usize>() + usize::from(self.settings_record.pending.is_some()),
             "conflicts": replicas.iter().map(|r| r.conflicts.len()).sum::<usize>() + usize::from(self.settings_conflict),
             "lastVerifiedSyncAt": last_verified_sync_at,

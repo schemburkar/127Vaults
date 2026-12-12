@@ -303,6 +303,16 @@ fn login_entries(summary: &Value, vault_id: &str, site: &str) -> Vec<Value> {
             entries.push(json!({"vaultId":vault_id,"itemId":summary["itemId"],"entryId":id,"title":label,"website":website,"username":username}));
         }
     }
+    if let Some(item_id) = summary["itemId"].as_str().filter(|_| !entries.is_empty()) {
+        // Use the same non-secret selection codes as the CLI. They are
+        // display hints only and are never accepted for a fill request.
+        let vault_code = crate::client::Session::reference("V", vault_id);
+        let item_code = crate::client::Session::reference("I", item_id);
+        for entry in &mut entries {
+            entry["vaultCode"] = json!(vault_code);
+            entry["itemCode"] = json!(item_code);
+        }
+    }
     entries
 }
 
@@ -392,7 +402,7 @@ impl Host {
                 let status = path.as_deref().and_then(|path| agent::call(path, "extension.status", json!({})).or_else(|error| if legacy_agent(&error) { agent::call(path, "status", json!({})) } else { Err(error) }).ok());
                 let active = status.is_some();
                 let online = status.as_ref().and_then(|value| value["online"].as_bool());
-                let sync = status.as_ref().map(|value| value["sync"].clone());
+                let sync = status.as_ref().map(|value| source_sync_summary(&value["sync"]));
                 let license = status.as_ref().map(|value| value["license"].clone());
                 json!({"id":source,"configured":configured,"active":active,"online":online,"localUnlocked":false,"sync":sync,"license":license})
             }).collect::<Vec<_>>();
@@ -771,6 +781,12 @@ mod tests {
         assert_eq!(filtered.as_array().unwrap().len(), 2);
         assert_eq!(filtered[1]["entryId"], section);
         assert_eq!(filtered[1]["username"], "secondary");
+        assert_eq!(filtered[0]["vaultCode"], crate::client::Session::reference(
+            "V", rows[0]["vaultId"].as_str().unwrap()
+        ));
+        assert_eq!(filtered[0]["itemCode"], filtered[1]["itemCode"]);
+        assert!(filtered[0]["itemCode"].as_str().unwrap().starts_with("I-"));
+        assert!(filtered[0].get("password").is_none());
         assert_eq!(
             entry_fields(&summary, section, &origin).unwrap().1,
             format!("__127vaults_field:{section}:password")
@@ -787,5 +803,42 @@ mod tests {
         assert!(entry_fields(&bare, section, &origin).is_ok());
         assert!(entry_fields(&bare, "", "https://accounts.example.test.evil.test").is_err());
         assert!(entry_fields(&bare, section, "https://evil.accounts.example.test").is_err());
+    }
+}
+
+// A connector may be older than this native host. Only forward the fields
+// needed to explain freshness, never raw errors or local profile details.
+fn source_sync_summary(sync: &Value) -> Value {
+    json!({
+        "lastVerifiedSyncAt": sync["lastVerifiedSyncAt"].as_u64(),
+        "pending": sync["pending"].as_u64(),
+        "conflicts": sync["conflicts"].as_u64(),
+        "syncErrors": sync["syncErrors"].as_u64(),
+        "unverifiedAcknowledgements": sync["unverifiedAcknowledgements"].as_u64(),
+        "peerTrustRequired": sync["peerTrustRequired"].as_bool(),
+    })
+}
+
+#[cfg(test)]
+mod freshness_tests {
+    use super::*;
+
+    #[test]
+    fn only_aggregate_sync_evidence_crosses_the_connector() {
+        let summary = source_sync_summary(&json!({
+            "lastVerifiedSyncAt": 12345, "pending": 4, "syncErrors": -2,
+            "peerTrustRequired": false, "conflicts": "invalid",
+            "offlineReason": "private diagnostic", "offlineRecordPresent": true,
+            "items": [{"title":"private fixture title"}]
+        }));
+        assert_eq!(summary["lastVerifiedSyncAt"], 12345);
+        assert_eq!(summary["pending"], 4);
+        assert_eq!(summary["peerTrustRequired"], false);
+        assert_eq!(summary["conflicts"], Value::Null);
+        assert_eq!(summary["syncErrors"], Value::Null);
+        for field in ["offlineReason", "offlineRecordPresent", "items"] {
+            assert!(summary.get(field).is_none());
+        }
+        assert!(source_sync_summary(&Value::Null)["pending"].is_null());
     }
 }

@@ -9,7 +9,8 @@ pub use desktop_profile::desktop_profile_directory;
 pub use devices::DeviceCommand;
 mod generator;
 mod list_output;
-pub use list_output::{ListFormat, ListOutputArgs};
+mod offline_review;
+pub use list_output::{ItemViewArgs, ListFormat, ListOutputArgs};
 pub mod native_passkeys;
 mod passkeys;
 use generator::generate_command;
@@ -425,6 +426,9 @@ pub enum Command {
     },
     /// Show a redacted client status.
     Status {
+        /// Review encrypted local copies and queued work before going offline.
+        #[arg(long)]
+        offline_review: bool,
         #[arg(long)]
         json: bool,
         #[arg(long, default_value_os_t = namespace::default_cli_directory())]
@@ -617,6 +621,8 @@ pub enum ItemCommand {
     List {
         #[command(flatten)]
         output: ListOutputArgs,
+        #[command(flatten)]
+        view: ItemViewArgs,
         /// Match title or website (case-insensitive; searches local encrypted indexes).
         #[arg(long)]
         search: Option<String>,
@@ -624,7 +630,7 @@ pub enum ItemCommand {
         #[arg(long)]
         favorites: bool,
         /// Restrict results to a first-party item type.
-        #[arg(long = "type", value_parser = ["login", "bank", "card", "wifi", "router", "ssh", "password", "note", "identity", "passport", "license", "membership", "database", "email", "medical", "api", "custom", "passkey"])]
+        #[arg(long = "type", value_parser = list_output::ITEM_TYPES)]
         item_type: Option<String>,
         #[arg(long)]
         vault: Option<String>,
@@ -2183,10 +2189,13 @@ pub fn run(cli: Cli) -> Result<String, String> {
     match &cli.command {
         Command::Vault {
             command: VaultCommand::List { output, .. },
-        }
-        | Command::Item {
-            command: ItemCommand::List { output, .. },
         } => output.validate()?,
+        Command::Item {
+            command: ItemCommand::List { output, view, search, item_type, .. },
+        } => {
+            output.validate()?;
+            view.validate(search.as_deref(), item_type.as_deref())?;
+        }
         _ => {}
     }
     match cli.command {
@@ -2299,8 +2308,13 @@ pub fn run(cli: Cli) -> Result<String, String> {
                 tailscale_ip: true,
             })
         }
-        Command::Status { json, config_dir } => {
+        Command::Status { json, offline_review, config_dir } => {
             let config_dir = effective_config_dir(&config_dir)?;
+            if offline_review {
+                let snapshot = agent::call(&config_dir, "replica.status", serde_json::json!({}))
+                    .map_err(|_| "Local sync status unavailable. Unlock this profile and retry.")?;
+                return offline_review::render(snapshot, json);
+            }
             let status = agent::call(&config_dir, "status", serde_json::json!({})).ok();
             let authenticated = status
                 .as_ref()
@@ -2699,6 +2713,7 @@ pub fn run(cli: Cli) -> Result<String, String> {
                     all,
                     config_dir,
                     output,
+                    view,
                     search,
                     favorites,
                     item_type,
@@ -2714,6 +2729,7 @@ pub fn run(cli: Cli) -> Result<String, String> {
             search.as_deref(),
             favorites,
             item_type.as_deref(),
+            &view,
         ),
         Command::Item {
             command:

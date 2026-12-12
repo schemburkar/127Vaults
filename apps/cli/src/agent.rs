@@ -769,7 +769,8 @@ fn serve_loop(
                 let authorized = request.capability.as_bytes() == capability.as_bytes();
                 request.capability.zeroize();
                 let result = if authorized {
-                    if request.action != "status" {
+                    // Read-only status polling must not extend the unlock lease.
+                    if !matches!(request.action.as_str(), "status" | "replica.status") {
                         last = Instant::now();
                     }
                     dispatch(&mut session, &mut request, read_only)
@@ -913,6 +914,17 @@ mod startup_tests {
 }
 
 #[allow(clippy::needless_pass_by_value)]
+fn read_status_line(reader: impl BufRead, line: &mut String) -> Result<(), String> {
+    const MAX_STATUS_BYTES: u64 = 16 * 1024;
+    let bytes = reader.take(MAX_STATUS_BYTES + 1)
+        .read_line(line)
+        .map_err(|_| "local agent unavailable")?;
+    if bytes as u64 > MAX_STATUS_BYTES || !line.ends_with('\n') {
+        return Err("invalid local agent status response".into());
+    }
+    Ok(())
+}
+
 pub fn call(config_dir: &Path, action: &str, fields: Value) -> Result<Value, String> {
     crate::namespace::validate_profile(config_dir)?;
     crate::namespace::validate_profile(&state_path(config_dir))?;
@@ -974,9 +986,12 @@ pub fn call(config_dir: &Path, action: &str, fields: Value) -> Result<Value, Str
         }
     }
     let mut line = Zeroizing::new(String::new());
-    BufReader::new(stream)
-        .read_line(&mut line)
-        .map_err(|_| "local agent unavailable")?;
+    let mut reader = BufReader::new(stream);
+    if matches!(action, "status" | "replica.status") {
+        read_status_line(&mut reader, &mut line)?;
+    } else {
+        reader.read_line(&mut line).map_err(|_| "local agent unavailable")?;
+    }
     let mut response: Response =
         serde_json::from_str(&line).map_err(|_| "invalid local agent response")?;
     if response.ok {
@@ -1112,7 +1127,10 @@ mod tests {
             if writeln!(
                 stream,
                 "{}",
-                serde_json::json!({"action":"status","capability":"fixture-capability"})
+                serde_json::json!({
+                    "action": if replies % 2 == 0 { "replica.status" } else { "status" },
+                    "capability":"fixture-capability"
+                })
             )
             .is_err()
             {
@@ -1232,5 +1250,25 @@ mod tests {
                     .all(|byte| byte == 0)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod status_line_tests {
+    use super::read_status_line;
+
+    #[test]
+    fn status_reader_stops_at_the_first_line_and_checks_size_before_parsing() {
+        let mut output = String::new();
+        read_status_line(&b"{}\nignored"[..], &mut output).unwrap();
+        assert_eq!(output, "{}\n");
+        for invalid in [b"{}".to_vec(), vec![b'x'; 16385], vec![0xff, b'\n']] {
+            assert!(read_status_line(invalid.as_slice(), &mut String::new()).is_err());
+        }
+        let mut max = vec![b' '; 16383];
+        max.push(b'\n');
+        assert!(read_status_line(max.as_slice(), &mut String::new()).is_ok());
+        max.insert(0, b' ');
+        assert!(read_status_line(max.as_slice(), &mut String::new()).is_err());
     }
 }
