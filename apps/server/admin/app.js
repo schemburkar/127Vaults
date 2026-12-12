@@ -113,21 +113,35 @@ function licenseMode(license) {
 }
 function setupChecklist(overview) {
   const owners = overview.users?.active_owners;
+  const license = overview.license;
+  const activeLicense = license?.mode === 'active';
   const ownerStatus = owners > 0 ? 'An active vault owner is enrolled.'
-    : owners === 0 && overview.users?.users === 0 ? 'No vault accounts exist. In Desktop, import the verified connection file and use the installer’s one-time code to create the first owner.'
+    : owners === 0 && overview.users?.users === 0
+      ? activeLicense ? 'In Desktop, import the verified connection file and use the installer’s one-time code to create the first owner.'
+        : 'Check the locally installed license before using the installer’s one-time owner code.'
       : owners === 0 ? 'No active owner is recorded. Review account status and follow the local owner recovery procedure before attempting bootstrap.'
         : 'Owner enrollment status is unavailable. Refresh Overview or check Users.';
   const mail = overview.configuration?.smtpConfigured;
-  const canInvite = owners > 0 && mail === true && overview.license?.mode === 'active';
+  const counts = [license?.maxActiveUsers, license?.activeUsers, license?.reservedSeats];
+  const seats = counts.every(value => Number.isSafeInteger(value) && value >= 0)
+    ? license.maxActiveUsers - license.activeUsers - license.reservedSeats : null;
+  const inviteStatus = owners === 0 ? 'Create or recover the vault owner first.'
+    : !Number.isSafeInteger(owners) ? 'Refresh Overview to check whether a vault owner is enrolled.'
+    : !activeLicense ? 'Review the local license before inviting users.'
+    : mail !== true ? 'Check the enrollment email configuration in Settings before inviting users.'
+    : seats === null ? 'Refresh Overview to check seat availability before inviting users.'
+    : seats <= 0 ? 'Review pending invitations and your licensed user limit.'
+    : 'Enrollment email is configured and a user seat is available.';
+  const inviteSection = owners === 0 ? 'users' : !activeLicense || mail !== true ? 'settings' : 'invitations';
   return `<section class="panel"><h2>Setup progress</h2><ul class="list setup-status">
     <li><strong>Vault owner.</strong> ${ownerStatus} <button type="button" class="text-button" data-section="users">View users</button></li>
     <li><strong>Other devices.</strong> ${overview.activeDevices > 0 ? 'Active device registrations are recorded locally.'
       : overview.activeDevices === 0 ? 'No active devices are registered.' : 'Device enrollment status is unavailable.'}
       On the new device, verify the server connection and request approval from a trusted vault session.
       <button type="button" class="text-button" data-section="connect">Get connection instructions</button></li>
-    <li><strong>Invite people.</strong> ${mail === true ? 'Enrollment email is configured.' : mail === false ? 'Configure enrollment email before inviting people.' : 'Check enrollment email in Settings.'}
-      ${canInvite ? '<button type="button" class="text-button" data-section="invitations">Open invitations</button>'
-        : 'Invitations require an active owner, available seats, and an active license. <button type="button" class="text-button" data-section="settings">Open settings</button>'}</li>
+    <li><strong>Invite people.</strong> ${inviteStatus}
+      <button type="button" class="text-button" data-section="${inviteSection}">${inviteSection === 'users' ? 'View users'
+        : inviteSection === 'settings' ? 'Open settings' : 'Open invitations'}</button></li>
     <li><strong>Backup evidence.</strong> ${overview.backup?.lastBackupAt ? 'A local backup receipt is recorded.' : 'No recent backup receipt is available.'}
       <button type="button" class="text-button" data-section="backups">Review backup and recovery</button></li>
   </ul></section>`;
