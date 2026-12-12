@@ -8,7 +8,9 @@
       "Admin can move an eligible preview licence to a fresh installation without a manual revocation upload. The purchase, expiry and seat limit are preserved; retiring the binding does not stop an offline server.",
       "New self-hosted installations use browser-compatible P-384 certificates by default. Verify and trust the private CA before opening the server in a browser. Native clients retain hybrid post-quantum key exchange, and strict post-quantum certificate authentication remains an explicit option. Existing certificates are not silently replaced.",
       "Managed servers can reach the licence service for initial validation, and Server Admin shows validation failures and retry timing. Native Desktop can create the first owner over its pinned connection without handing off to a browser.",
-      "Desktop keeps separate profiles for different server installations. Manage prefers post-quantum passkeys and offers an explicit compatibility option for legacy passkeys."
+      "Desktop keeps separate profiles for different server installations. Manage prefers post-quantum passkeys and offers an explicit compatibility option for legacy passkeys.",
+      "Desktop adds a server connection panel for the selected profile with connection status, next steps and a redacted diagnostic report.",
+      "Eligible customers can find Personal trials directly on their Manage Overview."
     ]
   },
   {
