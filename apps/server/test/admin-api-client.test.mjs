@@ -53,3 +53,25 @@ test('server cooldowns remain bounded and provide useful retry guidance', async 
   await assert.rejects(requestAdmin('session', {}, async () => limited()), error => { assert.equal(error.retryAfter, 5); assert.match(errorMessage(error), /short wait ends/); return true; });
   await assert.rejects(requestAdmin('session', {}, async () => new Response('{}', { status: 429, headers: { 'Retry-After': '999999999' } })), error => error.retryAfter === 0);
 });
+
+test('maintenance history accepts legacy summaries and rejects incomplete event pairs', () => {
+  const at = '2026-12-11T10:00:00.000Z';
+  const empty = { verifiedAt: null, schemaVersion: null, attemptAt: null, outcome: null };
+  const recorded = { verifiedAt: at, schemaVersion: 12, attemptAt: at, outcome: 'success' };
+  const overview = {
+    status: 'online', checkedAt: at, schemaVersion: 12, expectedSchemaVersion: 12,
+    users: null, activeDevices: null,
+  };
+  const valid = fields => validResponse('overview', 'GET', {
+    ...overview, backup: { state: 'recorded', ...fields },
+  });
+  assert.ok(valid({}));
+  assert.ok(valid({ history: { backup: recorded, restore: empty }, needsReview: true }));
+  assert.ok(!valid({ needsReview: 'false' }));
+  assert.ok(!valid({ nextAction: 'a'.repeat(513) }));
+  for (const row of [null, {}, { ...empty, outcome: 'success' }, { ...recorded, attemptAt: null },
+    { ...recorded, outcome: 'unknown' }, { ...recorded, verifiedAt: null },
+    { ...recorded, schemaVersion: -1 }, { ...recorded, attemptAt: 'invalid' }]) {
+    assert.ok(!valid({ history: { backup: row, restore: empty } }));
+  }
+});

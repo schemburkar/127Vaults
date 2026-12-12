@@ -73,9 +73,17 @@ async function validateKey(path) {
 }
 export async function recordMaintenanceAttempt(directory, identity, outcome, operation, now=new Date()) {
   if(!/^[a-f0-9-]{36}$/.test(identity.installationId) || !Number.isInteger(identity.schemaVersion) || !['success','failed'].includes(outcome) || !['backup','restore'].includes(operation)) throw Error('Invalid maintenance receipt');
-  const destination=join(directory,'maintenance-attempt.json'), temporary=destination+'.'+randomUUID()+'.tmp';
-  await writeFile(temporary,JSON.stringify({version:1,installationId:identity.installationId,schemaVersion:identity.schemaVersion,completedAt:now.toISOString(),outcome,operation})+'\n',{flag:'wx',mode:0o644});
-  await rename(temporary,destination);
+  // Keep independent outcomes so a successful backup cannot hide a failed restore.
+  const receipt = JSON.stringify({
+    version: 1, installationId: identity.installationId, schemaVersion: identity.schemaVersion,
+    completedAt: now.toISOString(), outcome, operation
+  }) + '\n';
+  for (const name of ['maintenance-' + operation + '-attempt.json', 'maintenance-attempt.json']) {
+    const destination = join(directory, name);
+    const temporary = destination + '.' + randomUUID() + '.tmp';
+    await writeFile(temporary, receipt, { flag: 'wx', mode: 0o644 });
+    await rename(temporary, destination);
+  }
 }
 export async function runScheduledBackup(value,{run=localRun,now=new Date()}={}) {
   const config=validateMaintenance(value);await validateKey(config.keyFile);

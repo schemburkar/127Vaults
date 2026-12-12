@@ -79,3 +79,77 @@ test('invitations show recipient states and safe full record IDs', () => {
   assert.match(details, /value="record-id"/);
   assert.doesNotMatch(details, /<img|<owner>|details-devices/);
 });
+
+test('backup warning and independent dates remain visible without rendering raw operator text', async () => {
+  const { maintenanceHistory } = await import('../admin/directory.js');
+  const at = '2026-12-10T10:00:00.000Z';
+  const backup = {
+    state: 'failed', needsReview: true, nextAction: '<private> review',
+    history: {
+      backup: { verifiedAt: at, schemaVersion: 12, attemptAt: at, outcome: 'success' },
+      restore: { verifiedAt: null, schemaVersion: null, attemptAt: at, outcome: 'failed' },
+    },
+  };
+  const history = maintenanceHistory(backup);
+  assert.match(history, /Database backup/);
+  assert.match(history, /Restore rehearsal/);
+  assert.match(history, /Succeeded on/);
+  assert.match(history, /Failed on/);
+  assert.match(history, /No record/);
+  assert.match(history, /Dates alone/);
+  assert.match(history, /&lt;private&gt;/);
+  assert.doesNotMatch(history, /<private>/);
+  assert.equal(maintenanceHistory({}), '');
+  const queue = reviewQueue({ backup });
+  assert.match(queue, /Review backups/);
+  assert.match(queue, /&lt;private&gt;/);
+});
+
+test('printable recovery checklist is generated from a strict allowlist', async () => {
+  const { recoveryChecklist, recoveryChecklistView } = await import('../admin/directory.js');
+  const report = recoveryChecklist({
+    lastBackupAt: '2026-12-10T13:00:00+05:30',
+    lastRestoreCheckAt: '2026-12-11T10:30:00Z',
+    state: 'failed',
+    detail: 'SENSITIVE filename', nextAction: 'SENSITIVE operator note',
+    history: { backup: { username: 'SENSITIVE' } },
+    serverUrl: 'https://SENSITIVE.invalid', installationId: 'SENSITIVE',
+  }, '2026-12-12T00:00:00Z');
+  assert.match(report, /2026-12-10T07:30:00.000Z/);
+  assert.match(report, /2026-12-11T10:30:00.000Z/);
+  assert.match(report, /maintenance attempt failed/);
+  assert.match(report, /different archives/);
+  assert.doesNotMatch(report, /SENSITIVE/);
+  assert.equal(report.match(/\[ \]/g).length, 8);
+  assert.match(recoveryChecklistView(), /Save printable checklist/);
+  const missing = recoveryChecklist({ lastBackupAt: 'SENSITIVE' }, null);
+  assert.doesNotMatch(missing, /SENSITIVE/);
+  assert.equal(missing.match(/No record/g).length, 3);
+});
+
+test('support summary uses coarse dates and fixed data, never passes through identifiers or errors', async () => {
+  const { supportSnapshot, diagnosticPreview } = await import('../admin/directory.js');
+  const input = {
+    checkedAt: '2026-12-12T00:00:00Z', status: 'online', schemaVersion: 12, expectedSchemaVersion: 12,
+    configuration: { tlsExpiresAt: '2026-12-25T00:00:00Z', smtpConfigured: true,
+      subscriptionRefreshConfigured: false, operatorCount: 5, password: 'PRIVATE' },
+    installationState: 'registered', installationId: 'PRIVATE', users: ['PRIVATE'],
+    license: { serverAddress: 'PRIVATE' },
+    backup: { lastBackupAt: '2026-12-10T10:20:00Z', lastRestoreCheckAt: '2026-11-01T00:00:00Z',
+      state: 'recorded', detail: 'PRIVATE', needsReview: true },
+  };
+  const snapshot = supportSnapshot(input);
+  assert.deepEqual(snapshot, {
+    formatVersion: 1, service: 'online', schemaVersion: 12, expectedSchemaVersion: 12,
+    installation: 'registered', certificate: 'expires within 30 days',
+    enrollmentEmailConfigured: true, subscriptionRefreshConfigured: false,
+    backup: { state: 'recorded', lastVerified: 'under a week', lastRehearsal: 'over 30 days', needsReview: true },
+  });
+  const preview = diagnosticPreview(input);
+  assert.doesNotMatch(preview, /PRIVATE|2026-|operatorCount/);
+  const invalid = supportSnapshot({ status: 'PRIVATE', schemaVersion: 'PRIVATE', backup: { state: 'PRIVATE' } });
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE/);
+  assert.equal(invalid.certificate, 'unknown');
+  assert.equal(invalid.schemaVersion, null);
+  assert.equal(invalid.backup.lastVerified, 'unknown');
+});

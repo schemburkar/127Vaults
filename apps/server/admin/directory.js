@@ -79,7 +79,11 @@ export function reviewQueue(overview) {
   add(overview.devices?.rotationRequired, 'Devices needing credential rotation', 'Active devices report that their credentials need to be rotated.', 'devices', 'Review rotation', { status: 'active', credential: 'rotation_required' });
   add(overview.devices?.stale, 'Devices with stale credentials', 'Inspect these active devices and their credential state in the account workflow.', 'devices', 'Review credentials', { status: 'active', credential: 'stale' });
   add(overview.devices?.unknownProtection, 'Devices with unclassified protection', 'Protection has not been classified for these active devices. Unknown does not confirm device protection.', 'devices', 'Review protection', { status: 'active', protection: 'unknown' }, '');
-  if (overview.backup?.state === 'unknown') entries.push('<li><div><h3><span class="pill warn">Unknown</span> Backup freshness</h3><p class="muted">Verify backup logs and your last restore rehearsal in the operator runbook.</p></div><button type="button" class="button" data-section="backups">Review backups</button></li>');
+  if (overview.backup?.state === 'failed' || overview.backup?.needsReview) {
+    entries.push('<li><div><h3><span class="pill warn">Review</span> Backup freshness and recovery</h3><p class="muted">' +
+      escapeHtml(overview.backup.nextAction ?? 'Review the latest backup and restore records.') +
+      '</p></div><button type="button" class="button" data-section="backups">Review backups</button></li>');
+  } else if (overview.backup?.state === 'unknown') entries.push('<li><div><h3><span class="pill warn">Unknown</span> Backup freshness</h3><p class="muted">Verify backup logs and your last restore rehearsal in the operator runbook.</p></div><button type="button" class="button" data-section="backups">Review backups</button></li>');
   if ([overview.invitations?.pending, overview.invitations?.expired, overview.devices?.rotationRequired, overview.devices?.stale, overview.devices?.unknownProtection].some(count => !Number.isInteger(count))) entries.push('<li><div><h3><span class="pill warn">Unknown</span> Review counts unavailable</h3><p class="muted">This check did not include invitation and device review counts. Refresh after the server is updated.</p></div></li>');
   return `<section class="panel"><h2>Review queue</h2><p class="muted">Follow up on invitations, device credentials and backup visibility. Inspection here is read only.</p>${entries.length ? `<ul class="review-list">${entries.join('')}</ul>` : '<p class="muted">No invitation or device follow-ups are reported in this check.</p>'}</section>`;
 }
@@ -114,4 +118,118 @@ function invitationsView(directory) {
 function invitationDetails(item) {
   const fields = [['Recipient email', item.email], ['Status', label(item.status)], ['Invited by', item.createdBy], ['Created', date(item.createdAt)], ['Expires', date(item.expiresAt)], ['Redeemed', item.redeemedAt ? date(item.redeemedAt) : 'Not redeemed'], ['Revoked', item.revokedAt ? date(item.revokedAt) : 'Not revoked']];
   return `<dialog id="details-dialog" aria-labelledby="details-title"><div class="dialog-head"><div><p class="eyebrow">Invitation details</p><h2 id="details-title">${escapeHtml(item.email)}</h2></div><button class="button compact" id="close-details" type="button" autofocus>Close</button></div><dl class="details-list">${fields.map(([key, value]) => `<div><dt>${key}</dt><dd>${escapeHtml(value ?? 'Not available')}</dd></div>`).join('')}</dl><label class="field">Invitation ID<input class="mono" readonly value="${escapeHtml(item.id)}" aria-label="Full invitation ID"></label><button class="button" id="copy-id" type="button">Copy ID</button><p id="copy-status" class="footnote" role="status"></p><p class="footnote">This is an internal record ID. Activation links, invitation tokens and verification codes are not available in the console. This page does not send or change invitations.</p></dialog>`;
+}
+
+export function maintenanceHistory(backup) {
+  if (!backup.history) return '';
+  const panels = [['backup', 'Database backup'], ['restore', 'Restore rehearsal']].map(([operation, title]) => {
+    const row = backup.history[operation];
+    const lastOutcome = row.outcome === 'success' ? 'Succeeded' : row.outcome === 'failed' ? 'Failed' : 'No record';
+    const detail = row.attemptAt ? lastOutcome + ' on ' + date(row.attemptAt) : lastOutcome;
+    return '<section class="panel"><h3>' + title + '</h3><dl class="details-list">' +
+      '<div><dt>Last verified</dt><dd>' + escapeHtml(row.verifiedAt ? date(row.verifiedAt) : 'No record') + '</dd></div>' +
+      '<div><dt>Verified schema version</dt><dd>' + escapeHtml(row.schemaVersion ?? 'No record') + '</dd></div>' +
+      '<div><dt>Latest maintenance attempt</dt><dd>' + escapeHtml(detail) + '</dd></div></dl></section>';
+  });
+  return '<div class="notice"><strong>Next step</strong><p>' + escapeHtml(backup.nextAction) + '</p></div>' +
+    '<div class="columns">' + panels.join('') + '</div>' +
+    '<p class="footnote">A receipt records a past operation. Dates alone cannot confirm that the latest archive was tested or that its files are still available.</p>';
+}
+
+const recoverySteps = [
+  'Confirm a recent encrypted database backup is still available.',
+  'Locate the matching server identity backup. Keep a separate protected copy.',
+  'Confirm access to the original backup key stored separately from the backups.',
+  'Review failed maintenance attempts before relying on the latest backup.',
+  'Rehearse the intended archive using an isolated temporary database.',
+  'Record the rehearsal date. Check that the database schema is suitable for recovery.',
+  'Use a separate recovery target. Keep the original installation and backups intact.',
+  'After recovery, verify server identity, sign-in and synchronization on a trusted device.',
+];
+
+function recoveryDate(value) {
+  if (typeof value !== 'string' || value.length > 40) return 'No record';
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : 'No record';
+}
+
+// Generate a plain text document instead of printing the administration
+// page. Browser print headers may otherwise include the private server URL.
+export function recoveryChecklist(backup, checkedAt) {
+  return [
+    '127 Vaults recovery checklist',
+    '',
+    'Status checked (UTC)        ' + recoveryDate(checkedAt),
+    'Verified backup (UTC)       ' + recoveryDate(backup?.lastBackupAt),
+    'Verified rehearsal (UTC)    ' + recoveryDate(backup?.lastRestoreCheckAt),
+    '',
+    'The two receipts may refer to different archives. They cannot confirm',
+    'that the files or original key are still available.',
+    ...(backup?.state === 'failed' ? ['', 'Attention required. A maintenance attempt failed.'] : []),
+    '',
+    'Preparation and rehearsal',
+    ...recoverySteps.slice(0, 6).map(text => '[ ] ' + text),
+    '',
+    'If recovery is necessary',
+    ...recoverySteps.slice(6).map(text => '[ ] ' + text),
+    '',
+    'Keep this checklist private. Never write keys or passwords on it.',
+    '',
+  ].join('\r\n');
+}
+
+export function recoveryChecklistView() {
+  return '<section class="panel"><h2>Recovery checklist</h2>' +
+    '<p class="muted">Save a printable text copy with the last verification dates. The file omits the server address, names, paths, IDs and keys.</p>' +
+    '<details><summary>Preview steps</summary><ol class="list">' +
+    recoverySteps.map(step => '<li>' + escapeHtml(step) + '</li>').join('') + '</ol></details>' +
+    '<button id="recovery-checklist" class="button" type="button">Save printable checklist</button>' +
+    '<p class="muted" id="recovery-checklist-status" role="status"></p></section>';
+}
+
+// Rebuild a diagnostic from known enums, booleans and schema numbers.
+// Never serialize the overview, raw errors, installation details or addresses.
+export function supportSnapshot(overview) {
+  const { configuration, backup } = overview;
+  const schema = value => Number.isSafeInteger(value) && value > 0 && value <= 100000 ? value : null;
+  const flag = value => typeof value === 'boolean' ? value : null;
+  const age = (date, reference) => {
+    const at = Date.parse(date), checked = Date.parse(reference);
+    if (!Number.isFinite(at) || !Number.isFinite(checked) || checked < at) return 'unknown';
+    const days = Math.floor((checked - at) / 86400000);
+    if (days < 1) return 'under a day';
+    if (days < 7) return 'under a week';
+    if (days <= 30) return '7 to 30 days';
+    return 'over 30 days';
+  };
+  const expiry = Date.parse(configuration?.tlsExpiresAt);
+  const checked = Date.parse(overview.checkedAt);
+  const certificate = !Number.isFinite(expiry) || !Number.isFinite(checked) ? 'unknown'
+    : expiry <= checked ? 'expired' : expiry - checked <= 30 * 86400000 ? 'expires within 30 days' : 'more than 30 days left';
+  return {
+    formatVersion: 1,
+    service: overview.status === 'online' ? 'online' : 'unknown',
+    schemaVersion: schema(overview.schemaVersion),
+    expectedSchemaVersion: schema(overview.expectedSchemaVersion),
+    installation: ['registered', 'missing'].includes(overview.installationState)
+      ? overview.installationState : 'unknown',
+    certificate,
+    enrollmentEmailConfigured: flag(configuration?.smtpConfigured),
+    subscriptionRefreshConfigured: flag(configuration?.subscriptionRefreshConfigured),
+    backup: {
+      state: ['recorded', 'failed'].includes(backup?.state) ? backup.state : 'unknown',
+      lastVerified: age(backup?.lastBackupAt, overview.checkedAt),
+      lastRehearsal: age(backup?.lastRestoreCheckAt, overview.checkedAt),
+      needsReview: flag(backup?.needsReview),
+    },
+  };
+}
+
+export function diagnosticPreview(overview) {
+  const snapshot = JSON.stringify(supportSnapshot(overview), null, 2);
+  return '<section class="panel"><h2>Support summary</h2>' +
+    '<p class="muted">Review the exact file before saving. It includes installation and configuration status, schema versions and approximate backup ages. It leaves out names, addresses, IDs, keys and raw logs.</p>' +
+    '<details><summary>Preview support summary</summary><pre id="diagnostic-preview">' +
+    escapeHtml(snapshot) + '</pre><button type="button" class="button" id="diagnostic-download">Save summary</button>' +
+    '<p id="diagnostic-status" class="muted" role="status">The file stays on this computer until you share it.</p></details></section>';
 }

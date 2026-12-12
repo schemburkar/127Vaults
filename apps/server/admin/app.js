@@ -1,4 +1,4 @@
-import { escapeHtml, date, badge, newDirectory, directoryQuery, directoryView, detailsView, reviewQueue } from './directory.js';
+import { escapeHtml, date, badge, newDirectory, directoryQuery, directoryView, detailsView, reviewQueue, maintenanceHistory, recoveryChecklist, recoveryChecklistView, diagnosticPreview, supportSnapshot } from './directory.js';
 import { requestAdmin as api, errorMessage as message } from './api.js';
 import { accountActions, showManagementAction } from './management.js';
 import { seatSummary } from './seat-summary.mjs';
@@ -155,7 +155,7 @@ function overview() {
   if (!o) return state.overview.loading ? '<section class="panel empty-state" role="status"><h2>Checking your server…</h2><p>Loading API, database and account status.</p></section>' : '<section class="panel empty-state"><h2>Server status is unavailable</h2><p>Retry the check to see current health.</p></section>';
   const backup = o.backup ?? { state: 'unknown' };
   const mismatch = o.schemaVersion !== o.expectedSchemaVersion;
-  return `<p class="muted">Local operator console for this installation. Use Manage for subscriptions and packages. Vault owners create accounts and approve devices in the vault.</p><p class="muted">Local API and database checked ${escapeHtml(date(o.checkedAt))}.</p>${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><p class="muted">Health reflects the live API and database check. Unknown backup status does not confirm a recent backup.</p></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p><p class="muted">This admin session has no vault unlock state or vault keys.</p></section></div>`;
+  return `<p class="muted">Local operator console for this installation. Use Manage for subscriptions and packages. Vault owners create accounts and approve devices in the vault.</p><p class="muted">Local API and database checked ${escapeHtml(date(o.checkedAt))}.</p>${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.nextAction ?? backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><p class="muted">Health reflects the live API and database check. Unknown backup status does not confirm a recent backup.</p></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p><p class="muted">This admin session has no vault unlock state or vault keys.</p></section></div>`;
 }
 function licenseSummary(license, installationState) {
   const details = license ? `<p>${escapeHtml(licenseMode(license))}${license.plan ? ' · ' + escapeHtml(license.plan) : ''}</p>
@@ -183,12 +183,12 @@ function backups() {
   if (!state.overview.data) return overview();
   const backup = state.overview.data.backup ?? { state: 'unknown', detail: 'No status available.' };
   return `<p class="muted">Backup visibility for this server. Checked ${escapeHtml(date(state.overview.data.checkedAt))}.</p><section class="panel"><h2>Current backup status</h2><p>${badge(backup.state)}</p><p class="muted">${escapeHtml(backup.detail)}</p>
-    <dl class="details-list">
+    ${backup.history ? maintenanceHistory(backup) : `<dl class="details-list">
       <div><dt>Last verified database backup</dt><dd>${escapeHtml(backup.lastBackupAt ? date(backup.lastBackupAt) : 'No record')}</dd></div>
       <div><dt>Last scheduled maintenance attempt</dt><dd>${escapeHtml(backup.lastAttemptAt ? date(backup.lastAttemptAt) + " · " + backup.lastAttemptOperation + " · " + backup.lastAttemptOutcome : "No record")}</dd></div>
       <div><dt>Last database restore rehearsal</dt><dd>${escapeHtml(backup.lastRestoreCheckAt ? date(backup.lastRestoreCheckAt) : 'No record')}</dd></div>
-    </dl>
-    <p class="footnote">On the server computer, open its extracted bundle and run <code>node install.mjs maintain</code>. Choose daily backups or backup now; review the destination, existing protected key and schedule before confirming. The same wizard provides update preview and guarded new-target recovery. Keep the database and server identity backups, store the recovery key separately, and rehearse a restore. These dates report completed database operations for this installation.</p></section>`;
+    </dl>`}
+    <p class="footnote">On the server computer, open its extracted bundle and run <code>node install.mjs maintain</code>. Choose daily backups or backup now; review the destination, existing protected key and schedule before confirming. The same wizard provides update preview and guarded new-target recovery. Keep the database and server identity backups, store the recovery key separately, and rehearse a restore. These dates report completed database operations for this installation.</p></section>${recoveryChecklistView()}`;
 }
 function placeholder(name) { return `<section class="panel empty-state"><h2>${escapeHtml(name)} is coming later</h2><p>This area is reserved for a reviewed administration workflow.</p></section>`; }
 function settings() {
@@ -203,6 +203,7 @@ function settings() {
     <div><dt>Subscription refresh</dt><dd>${configured(configuration.subscriptionRefreshConfigured)}</dd></div>
     </dl><p>Enrollment uses email verification. To set up enrollment email, run the installer on the server computer, select Server and choose enrollment email. Have your provider’s SMTP hostname, username, password and verified sender address ready.</p>
     <p class="muted">Edit deployment settings and operator credentials from the server host. Apply changes using the installation runbook.</p></section>
+    ${diagnosticPreview(state.overview.data)}
     <section class="panel"><h2>Network access</h2><p id="network-access-status" role="status">Checking the configured server address…</p>
     <dl class="details-list">
       <div><dt>This computer only</dt><dd>Use the vault on the server computer.</dd></div>
@@ -322,6 +323,42 @@ function render({ focus = '' } = {}) {
     state.audit.data = null;
     state.audit.checkedAt = null;
     void loadSection(true, 'audit-outcome');
+  });
+  document.querySelector('#diagnostic-download')?.addEventListener('click', () => {
+    const overview = state.overview.data;
+    if (!overview || state.section !== 'settings' || !state.session) return;
+    const content = JSON.stringify(supportSnapshot(overview), null, 2);
+    const status = document.querySelector('#diagnostic-status');
+    if (document.querySelector('#diagnostic-preview').textContent !== content) {
+      status.textContent = 'The server status changed. Refresh and review the updated summary.';
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = '127vaults-support-summary.json';
+      link.click();
+      status.textContent = 'Check your downloads. No information was sent to support.';
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  });
+  document.querySelector('#recovery-checklist')?.addEventListener('click', () => {
+    const overview = state.overview.data;
+    if (!overview || state.section !== 'backups' || !state.session) return;
+    const text = recoveryChecklist(overview.backup, overview.checkedAt);
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    link.href = url;
+    link.download = '127vaults-recovery-checklist.txt';
+    try {
+      link.click();
+      document.querySelector('#recovery-checklist-status').textContent =
+        'Open the downloaded text file to print it. Keep your backup key separate.';
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   });
   document.querySelector('#audit-export')?.addEventListener('click', () => {
     const events = state.audit.data.events.map(({ action, outcome, createdAt }) => ({ action, outcome, createdAt }));

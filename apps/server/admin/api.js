@@ -9,6 +9,18 @@ const optionalCount = value => value == null || integer(value);
 const timestamp = value => text(value) && Number.isFinite(new Date(value).getTime());
 const optionalTimestamp = value => value === null || value === undefined || timestamp(value);
 
+function validMaintenanceHistory(history) {
+  if (history === undefined) return true;
+  return object(history) && ['backup', 'restore'].every(key => {
+    const item = history[key];
+    return object(item)
+      && (item.verifiedAt === null && item.schemaVersion === null ||
+        timestamp(item.verifiedAt) && integer(item.schemaVersion) && item.schemaVersion > 0)
+      && (item.attemptAt === null && item.outcome === null ||
+        timestamp(item.attemptAt) && ['failed', 'success'].includes(item.outcome));
+  });
+}
+
 export function validResponse(path, method, value) {
   if (!object(value)) return false;
   const kind = path.split('?')[0];
@@ -33,6 +45,9 @@ export function validResponse(path, method, value) {
       && (value.devices === undefined || object(value.devices) && ['rotationRequired', 'stale', 'unknownProtection'].every(key => value.devices[key] === null || integer(value.devices[key])))
       && (value.invitations === undefined || object(value.invitations) && ['pending', 'expired'].every(key => value.invitations[key] === null || integer(value.invitations[key])))
       && (!value.backup || object(value.backup) && text(value.backup.state) && (value.backup.detail === undefined || text(value.backup.detail))
+        && validMaintenanceHistory(value.backup.history)
+        && (value.backup.needsReview === undefined || typeof value.backup.needsReview === 'boolean')
+        && (value.backup.nextAction === undefined || text(value.backup.nextAction) && value.backup.nextAction.length <= 512)
         && optionalTimestamp(value.backup.lastBackupAt) && optionalTimestamp(value.backup.lastRestoreCheckAt)
         && optionalTimestamp(value.backup.lastAttemptAt) && (value.backup.lastAttemptOutcome == null || ['success','failed'].includes(value.backup.lastAttemptOutcome))
         && (value.backup.lastAttemptOperation == null || ['backup','restore'].includes(value.backup.lastAttemptOperation)));

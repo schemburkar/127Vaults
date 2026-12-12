@@ -111,3 +111,43 @@ test('fresh-host recovery loads the verified bundled database image before isola
   assert.ok(f.calls.find(call=>call.args.includes('identity')&&call.args.includes('restore')).args.includes(id));
   await access(join(f.bundle,'.env'));
 });
+
+test('recording a backup preserves restore failures until a new restore succeeds', async t => {
+  const { recordMaintenanceAttempt } = await import('./maintenance.mjs');
+  const { readAdminBackupStatus } = await import('../apps/server/src/admin/backup-status.mjs');
+  const directory = await mkdtemp(join(tmpdir(), '127v-maintenance-history-'));
+  const filenames = [
+    'maintenance-attempt.json', 'maintenance-backup-attempt.json', 'maintenance-restore-attempt.json',
+    'database-backup.json', 'database-restore-rehearsal.json',
+  ];
+  t.after(async () => {
+    for (const name of filenames) await rm(join(directory, name), { force: true });
+    await (await import('node:fs/promises')).rmdir(directory);
+  });
+  const identity = { installationId: id, schemaVersion: 12 };
+  const at = hour => new Date(Date.UTC(2026, 11, 12, hour));
+  const receipt = (name, hour) => writeFile(join(directory, name), JSON.stringify({
+    version: 1, ...identity, completedAt: at(hour).toISOString(),
+  }));
+  const status = () => readAdminBackupStatus(directory, id, at(20));
+  await recordMaintenanceAttempt(directory, identity, 'failed', 'restore', at(10));
+  await receipt('database-backup.json', 11);
+  await recordMaintenanceAttempt(directory, identity, 'success', 'backup', at(11));
+  const failed = await status();
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.needsReview, true);
+  assert.match(failed.nextAction, /Restore rehearsal failed/);
+  assert.equal(failed.history.restore.outcome, 'failed');
+  assert.equal(failed.history.backup.outcome, 'success');
+  assert.equal(failed.history.restore.attemptAt, at(10).toISOString());
+  assert.equal(failed.lastAttemptAt, at(11).toISOString());
+  await receipt('database-restore-rehearsal.json', 12);
+  await recordMaintenanceAttempt(directory, identity, 'success', 'restore', at(12));
+  const recovered = await status();
+  assert.equal(recovered.state, 'recorded');
+  assert.equal(recovered.needsReview, false);
+  assert.equal(recovered.history.restore.verifiedAt, at(12).toISOString());
+  assert.equal(recovered.history.backup.verifiedAt, at(11).toISOString());
+  assert.doesNotMatch(recovered.detail, /failed/);
+  await assert.rejects(recordMaintenanceAttempt(directory, identity, 'failed', '../invalid'), /Invalid maintenance/);
+});

@@ -907,3 +907,8 @@ dialog::backdrop {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+#recovery-checklist { margin-top:16px; }
+#recovery-checklist-status:empty { display:none; }
+
+#diagnostic-preview { max-width:100%; overflow-wrap:anywhere; white-space:pre-wrap; font-size:13px; line-height:1.5; }
