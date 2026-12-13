@@ -661,6 +661,7 @@ function Authentication() {
             <span id="access-step" />
             <span id="login-status" className={`inline-status ${inlineStatus}`} role="status" />
           </div>
+          <WebCredentialForm recovery />
           <Button
             id="show-registration"
             variant="ghost"
@@ -927,6 +928,32 @@ function Vault() {
   );
 }
 
+function WebCredentialForm({ recovery = false }: { recovery?: boolean }) {
+  return <details id={recovery ? "credential-recovery" : "credential-change"} hidden={recovery} className="mt-3 rounded-xl border border-white/10 p-4">
+    <summary className="cursor-pointer font-semibold">{recovery ? "Resolve pending credential change" : "Change Vault credentials"}</summary>
+    <form className="mt-3">
+      <fieldset className="grid gap-3">
+        <label className="grid gap-1">Action
+          <select name="action" className="rounded-lg border border-white/10 bg-slate-900 p-2">
+            {recovery ? <><option value="resume">Verify new credentials and finish</option><option value="abort">Verify old credentials and cancel</option></> :
+              <><option value="password">Change master password</option><option value="account-secret">Rotate account secret</option></>}
+          </select>
+        </label>
+        <p>{recovery ? "Use the credential pair for the action you selected. The server must verify it online." : "Sync all devices and close other Vault windows before continuing."}</p>
+        {!recovery && <p data-credential-guidance>All devices will need to sign in again.</p>}
+        <Field label="Account secret"><Input name="secret" type="password" autoComplete="off" required pattern="[0-9A-Fa-f]{64}" maxLength={64} /></Field>
+        <Field label="Master password"><Input name="password" type="password" autoComplete="current-password" required maxLength={1024} /></Field>
+        {!recovery && <>
+          <Field label="Replacement credential"><Input name="replacement" type="password" autoComplete="new-password" required maxLength={1024} /></Field>
+          <Field label="Confirm replacement"><Input name="confirmation" type="password" autoComplete="off" required maxLength={1024} /></Field>
+        </>}
+        <Button type="submit">Continue</Button>
+      </fieldset>
+      <p className="mt-2 text-sm" role="status" />
+    </form>
+  </details>;
+}
+
 function Settings() {
   const settingsTab = "settings-tab";
   const [activeTab, setActiveTab] = useState<"profile" | "devices" | "vaults" | "preferences" | "family">("profile");
@@ -954,6 +981,7 @@ function Settings() {
           </div>
           <div className="mt-3 grid gap-1 rounded-xl border border-white/8 bg-white/3 p-4"><span className="text-xs text-slate-500">Device ID</span><code id="profile-device" className="break-all text-xs" /></div>
           <div className="mt-3 grid gap-1 rounded-xl border border-white/8 bg-white/3 p-4"><span className="text-xs text-slate-500">Account secret</span><span id="profile-secret-status" className="text-sm" /></div>
+          <WebCredentialForm />
           <section id="profile-license" className="mt-3 grid gap-2 rounded-xl border border-white/8 bg-white/3 p-4">
             <h4 className="font-semibold">Server license</h4>
             <p id="profile-license-status" role="status">Checking license status…</p>

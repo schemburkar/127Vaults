@@ -339,15 +339,226 @@ async function loadIdentity(key = "active") {
     s.transaction.oncomplete = () => s.transaction.db.close();
   });
 }
-async function saveIdentity(v, key = "active") {
+async function saveIdentity(v, key = "active", insert = false) {
   assertActiveCloudTenant();
   if (tenantPath) key = `${cloudTenantId}:${key}`;
   let s = await db("readwrite");
   return new Promise((ok, no) => {
-    if (v === null) s.delete(key); else s.put(v, key);
+    if (v === null) s.delete(key); else if (insert) s.add(v, key); else s.put(v, key);
     s.transaction.oncomplete = () => { s.transaction.db.close(); ok(); };
     s.transaction.onabort = s.transaction.onerror = () => { s.transaction.db.close(); no(s.transaction.error || Error('LOCAL_STORAGE_FAILED')); };
   });
+}
+
+const rotationJournal = 'credential-rotation';
+async function finishCredentialChange(nextIdentity) {
+  assertActiveCloudTenant();
+  const prefix = tenantPath ? `${cloudTenantId}:` : '';
+  const store = await db('readwrite');
+  return new Promise((resolve, reject) => {
+    if (nextIdentity) store.put(nextIdentity, prefix + 'active');
+    store.delete(prefix + rotationJournal);
+    store.transaction.oncomplete = () => { store.transaction.db.close(); resolve(); };
+    store.transaction.onabort = store.transaction.onerror = () => { store.transaction.db.close(); reject(Error('LOCAL_STORAGE_FAILED')); };
+  });
+}
+
+async function rotateWebCredential(kind, secret, password, check, queue) {
+  const original = identity, currentRoot = root;
+  const { tenantId, epoch } = authContext;
+  const nextEpoch = epoch + 1;
+  if (!Number.isSafeInteger(nextEpoch)) throw Error('Invalid credential epoch.');
+  const generated = kind === 'account-secret' ? await generateIdentity() : null;
+  const deviceId = generated ? crypto.randomUUID() : original.deviceId;
+  const sha = async bytes => hex(await sha256(bytes));
+  const authorize = async (label, fields) => {
+    const ordered = Object.fromEntries(Object.keys(fields).sort().map(key => [key, fields[key]]));
+    const message = cat(te.encode(label), te.encode(JSON.stringify(ordered)));
+    const authorizationSignature = b64(new Uint8Array(await crypto.subtle.sign('Ed25519', original.privateKey, message)));
+    check();
+    return { authorizationSignature, pqAuthorizationSignature: pqcDeviceSignature(core, currentRoot, original, 7, message) };
+  };
+  const route = `/api/v1/devices/rotate-${kind}`;
+  let start, wrapped;
+  try {
+    start = ExperimentalOpaqueBridge.client_registration_start(secret, password);
+    const request = b64(start.message()), nonce = b64(crypto.getRandomValues(new Uint8Array(32))), issuedAt = Date.now();
+    const prepare = await authorize('127Vaults/credential-preparation/1\0', {
+      origin: location.origin, kind, tenantId, accountId: original.accountId, deviceId: original.deviceId,
+      credentialEpoch: epoch, sessionBinding: await sha(te.encode(csrf)), newDeviceId: deviceId, request, nonce, issuedAt,
+    });
+    const begun = await remoteCall(route + '/start', { method: 'POST', responseLimit: 8192,
+      body: { ...prepare, request, deviceId, nonce, issuedAt } });
+    check();
+    const binding = un(begun.binding), parts = bindingParts(binding), registrationArtifact = begun.registrationArtifact;
+    if (parts.origin !== location.origin || parts.installation !== tenantId || parts.account !== original.accountId ||
+        parts.device !== deviceId || parts.epoch !== nextEpoch || b64(parts.serverPublicKey) !== original.serverPublicKey ||
+        typeof registrationArtifact !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(registrationArtifact)) {
+      throw Error('The server returned an invalid credential binding.');
+    }
+    const artifact = JSON.parse(td.decode(un(registrationArtifact.split('.')[0])));
+    if (typeof artifact?.sessionId !== 'string' || !validTenantId(artifact.sessionId) || artifact.attempt !== b64(parts.attempt)) {
+      throw Error('The server returned an invalid credential artifact.');
+    }
+    const upload = ExperimentalOpaqueBridge.client_registration_finish(start.state(), secret, password, un(begun.response), binding);
+    const record = ExperimentalOpaqueBridge.server_registration_finish(upload);
+    const template = rootTemplate(tenantId, original.accountId);
+    new DataView(template.buffer).setBigUint64(69, BigInt(nextEpoch));
+    wrapped = core.rewrap_root(currentRoot, template, password, secret);
+    const remote = await remoteCall('/api/v1/vault-settings', { responseLimit: 32768 });
+    check();
+    if (!remote || !(remote.revision === null || validTenantId(remote.revision)) ||
+        !(remote.envelope === null || typeof remote.envelope === 'string') ||
+        (remote.revision === null) !== (remote.envelope === null)) throw Error('Invalid vault settings.');
+    const currentSettings = remote.envelope
+      ? core.decrypt_account_settings(currentRoot, un(remote.envelope))
+      : te.encode(JSON.stringify({ version: 1, names: {}, collections: [], default_view: null, removal_preference: null }));
+    let encrypted;
+    try { encrypted = core.encrypt_account_settings(wrapped, currentSettings); }
+    finally { currentSettings.fill(0); }
+    const settings = { baseRevision: remote.revision, revision: uuid(encrypted.slice(76, 92)), envelope: b64(encrypted) };
+    const candidate = { accountId: original.accountId, deviceId,
+      signingPublicKey: generated ? b64(generated.publicRaw) : original.publicKey,
+      opaqueUpload: b64(upload), registrationArtifact,
+      wrappedRootDescriptor: b64(wrapped.context()), wrappedRootEnvelope: b64(wrapped.envelope()) };
+    candidate.activationSignature = b64(await registrationSignature({ ...candidate, privateDirectory: '' }, record, generated?.keys.privateKey ?? original.privateKey));
+    const commit = await authorize('127Vaults/credential-rotation/1\0', {
+      kind, tenantId, accountId: original.accountId, deviceId: original.deviceId, sessionId: artifact.sessionId,
+      credentialEpoch: nextEpoch, newDeviceId: deviceId, signingPublicKey: candidate.signingPublicKey,
+      opaqueRecord: await sha(record), descriptor: await sha(un(candidate.wrappedRootDescriptor)),
+      envelope: await sha(un(candidate.wrappedRootEnvelope)), attempt: artifact.attempt,
+      settings: { baseRevision: settings.baseRevision, envelope: await sha(encrypted), revision: settings.revision },
+    });
+    const next = { ...original, deviceId, publicKey: candidate.signingPublicKey, privateKey: generated?.keys.privateKey ?? original.privateKey };
+    delete next.accountSecret;
+    delete next.secretEnvelope;
+    delete next.secretExpiresAt;
+    if (generated) delete next.pqc;
+    check();
+    // A non-extractable device key is structured-cloned as in the regular identity store.
+    await saveIdentity({ oldDeviceId: original.deviceId, oldEpoch: epoch, nextEpoch, next }, rotationJournal, true);
+    check();
+    const receipt = await remoteCall(route, { method: 'POST', responseLimit: 8192, body: { ...commit, candidate, settings } });
+    check();
+    if (receipt?.credentialEpoch !== nextEpoch || receipt.deviceId !== deviceId || receipt.signInRequired !== true) throw Error('Invalid credential change confirmation.');
+    // A confirmed change must not leave the initiating browser's old offline
+    // unlock record usable. Keep the journal if local invalidation fails.
+    if (queue.state.unlock) await queue.commit({ ...queue.state, unlock: null });
+    check();
+    await finishCredentialChange(next);
+    identity = next;
+  } finally {
+    start?.free();
+    if (wrapped) {
+      if (root === currentRoot) core.release_root(wrapped);
+      wrapped.free();
+    }
+  }
+}
+
+async function credentialFormSubmitted(event) {
+  event.preventDefault();
+  if (busy) return;
+  const form = event.currentTarget, data = new FormData(form), action = data.get('action');
+  const secret = String(data.get('secret')), currentPassword = String(data.get('password'));
+  const replacement = String(data.get('replacement') ?? '');
+  const feedback = form.querySelector('[role="status"]');
+  if (secret.length !== 64 || currentPassword.length > 1024 || replacement.length > 1024) {
+    feedback.textContent = 'Check the credential lengths before continuing.';
+    return;
+  }
+  const password = te.encode(currentPassword), nextPassword = te.encode(replacement);
+  const rotating = action === 'password' || action === 'account-secret';
+  const validSecret = value => /^[0-9a-fA-F]{64}$/.test(value);
+  const decodeSecret = value => Uint8Array.from(value.match(/../g), pair => parseInt(pair, 16));
+  let currentSecret, newSecret, authenticated;
+  const generation = sessionGeneration;
+  const check = () => {
+    if (generation !== sessionGeneration) throw Error('LOCKED');
+    assertActiveCloudTenant();
+  };
+  try {
+    if (!validSecret(secret) || password.length < 20 || password.length > 1024 ||
+        (rotating && replacement !== String(data.get('confirmation'))) ||
+        (action === 'password' && (nextPassword.length < 20 || nextPassword.length > 1024 || equal(password, nextPassword))) ||
+        (action === 'account-secret' && (!validSecret(replacement) || replacement.toLowerCase() === secret.toLowerCase())) ||
+        (!rotating && action !== 'resume' && action !== 'abort')) {
+      feedback.textContent = 'Check the credential format and choose a different, matching replacement.';
+      return;
+    }
+    if (rotating && (!root || !serverAuthenticated || replica?.local || !confirmDiscard())) {
+      feedback.textContent = 'An unlocked online session is required.';
+      return;
+    }
+    currentSecret = decodeSecret(secret);
+    newSecret = action === 'account-secret' ? decodeSecret(replacement) : currentSecret;
+    for (const field of form.querySelectorAll('input[type="password"]')) field.value = '';
+    setBusy(true);
+    form.querySelector('fieldset').disabled = true;
+    feedback.textContent = 'Verifying credentials online…';
+    let message = 'Credentials verified. Sign in with the confirmed credentials.';
+    let failed = false;
+    try {
+      if (!navigator.locks) throw Error('This browser does not support safe credential changes.');
+      const active = await loadIdentity();
+      check();
+      if (!active) throw Error('This browser is not enrolled.');
+      await navigator.locks.request(`127vaults:credential-change:${active.accountId}`, { ifAvailable: true }, async guard => {
+        if (!guard) throw Error('A credential change is already running in another tab.');
+        const pending = await loadIdentity(rotationJournal);
+        check();
+        if (rotating ? pending : !pending) throw Error(rotating ? 'Resolve the pending credential change first.' : 'There is no pending credential change.');
+        if (pending && (pending.oldDeviceId !== active.deviceId || pending.next?.accountId !== active.accountId ||
+            pending.next?.username !== active.username || !Number.isSafeInteger(pending.oldEpoch) ||
+            pending.nextEpoch !== pending.oldEpoch + 1)) throw Error('The pending credential change belongs to a different browser identity.');
+        const queue = replica ?? await new PwaReplica({ scope: cloudTenantId ? `${cloudTenantId}:${active.deviceId}` : active.deviceId }).load();
+        await queue.exclusive(async () => {
+          check();
+          if (queue.pending && rotating) throw Error('Sync queued changes before changing credentials.');
+          identity = action === 'resume' ? pending.next : active;
+          const persist = action === 'resume'
+            ? next => saveIdentity({ ...pending, next }, rotationJournal)
+            : saveIdentity;
+          authenticated = await authenticateOnline(currentSecret, password, persist);
+          check();
+          if (rotating) {
+            const previousRoot = root;
+            root = authenticated.root;
+            core.release_root(previousRoot);
+            previousRoot.free();
+            await rotateWebCredential(action, newSecret, action === 'password' ? nextPassword : password, check, queue);
+          } else {
+            if (authenticated.unlock.authContext.epoch !== (action === 'resume' ? pending.nextEpoch : pending.oldEpoch)) {
+              throw Error('The server did not confirm the expected credential version.');
+            }
+            if (action === 'resume' && queue.state.unlock) await queue.commit({ ...queue.state, unlock: null });
+            check();
+            await finishCredentialChange(action === 'resume' ? identity : null);
+          }
+        });
+      });
+    } catch {
+      failed = true;
+      message = await loadIdentity(rotationJournal).catch(() => true)
+        ? 'Credential change is unconfirmed. Keep both credential pairs and use Resolve pending credential change.'
+        : 'Credential change could not complete. Check the connection, credentials and queued changes.';
+    } finally {
+      if (generation === sessionGeneration) {
+        if (csrf && serverAuthenticated) await remoteCall('/api/v1/session', { method: 'DELETE', body: {}, responseLimit: 8192 }).catch(() => {});
+        if (generation === sessionGeneration) await lock(false);
+        if (authenticated?.root) authenticated.root.free();
+        if (generation + 1 === sessionGeneration) status('login-status', message, failed ? 'error' : '');
+      } else if (authenticated?.root) {
+        authenticated.root.free();
+      }
+      form.querySelector('fieldset').disabled = false;
+    }
+  } finally {
+    currentSecret?.fill(0);
+    if (newSecret !== currentSecret) newSecret?.fill(0);
+    password.fill(0);
+    nextPassword.fill(0);
+  }
 }
 let pendingBrowserEnrollment = null;
 async function registerBrowserDevice() {
@@ -726,7 +937,7 @@ async function verifyRootTag(
   authContext = { tenantId: p.installation, epoch: p.epoch };
   return { p, contextHash, deviceTranscript };
 }
-async function authenticateOnline(secret, password) {
+async function authenticateOnline(secret, password, persistIdentity = saveIdentity) {
     const generation = sessionGeneration;
     let start, finish, nextRoot, delivered = false;
     try {
@@ -814,20 +1025,20 @@ async function authenticateOnline(secret, password) {
     if (identity.pqc?.confirmed && !logged.pqc?.authenticated) throw Error('SERVER_IDENTITY_CHANGED');
     if (logged.pqc?.available && !logged.pqc.authenticated && !replica?.pending) {
       identity = await enrollPqcDevice({ core, root: nextRoot, identity, send: remoteCall,
-        persist: async value => { if (generation !== sessionGeneration) throw Error('LOCKED'); await saveIdentity(value); identity = value; },
+        persist: async value => { if (generation !== sessionGeneration) throw Error('LOCKED'); await persistIdentity(value); identity = value; },
         check: () => { if (generation !== sessionGeneration) throw Error('LOCKED'); } });
       // Enrollment revokes the classical session; complete a fresh two-proof login.
-      return await authenticateOnline(secret, password);
+      return await authenticateOnline(secret, password, persistIdentity);
     }
     if (logged.pqc?.authenticated && !identity.pqc?.confirmed) {
       if (!identity.pqc?.publicKey || !identity.pqc?.envelope) { serverAuthenticated = false; throw Error('PQ device identity is missing; server authentication response was rejected.'); }
       identity = { ...identity, pqc: { ...identity.pqc, confirmed: true } };
-      await saveIdentity(identity);
+      await persistIdentity(identity);
     }
     if (!CLASSICAL_DEVICE_AUTH_ENABLED && logged.pqc?.authenticated !== true) { serverAuthenticated = false; throw Error('PQ device authentication is required; local identity and queued changes were preserved.'); }
     const nextIdentity = { ...identity, installationId: verified.p.installation, serverPublicKey: b64(verified.p.serverPublicKey),
       ...(discovery ? { cloudOrigin: tenantUrl, checkpointPublicKey: discovery.checkpointPublicKey } : {}) };
-    if (discovery && !identity.checkpointPublicKey) await saveIdentity(nextIdentity);
+    if (discovery && !identity.checkpointPublicKey) await persistIdentity(nextIdentity);
     if (generation !== sessionGeneration) throw Error("LOCKED");
     identity = nextIdentity;
     delivered = true;
@@ -986,12 +1197,18 @@ function monitorLicenseStatus() {
   void refresh();
 }
 async function login() {
+  if (busy) return;
   const generation = ++sessionGeneration;
   let loginCredentials;
   let stage = "checking this browser";
   setBusy(true);
   status("login-status", "Checking enrolled device…");
   try {
+    if (await loadIdentity(rotationJournal)) {
+      $("credential-recovery").hidden = false;
+      status("login-status", "Resolve the pending credential change before signing in.", "error");
+      return;
+    }
     identity = await loadIdentity();
     if (!identity)
       throw Error(
@@ -2575,6 +2792,13 @@ function wipeInputs(all = true) {
   }
   if (all) clearItem();
 }
+function clearCredentialForm(id) {
+  const section = $(id);
+  if (section) {
+    section.querySelector('form').reset();
+    section.open = false;
+  }
+}
 function arm() {
   clearTimeout(sessionTimer);
   const requested = Number(localStorage.getItem("127vaults:lock-minutes") || 30);
@@ -2618,6 +2842,8 @@ async function lock(logout = true) {
   $("entry-shell").hidden = false;
   if ($("settings").open) $("settings").close();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  clearCredentialForm('credential-change');
+  clearCredentialForm('credential-recovery');
   setBusy(false);
   window.dispatchEvent(
     new CustomEvent("vaults:devices", {
@@ -2633,6 +2859,14 @@ async function lock(logout = true) {
   if (logout && logoutToken) void remoteCall('/api/v1/session', { method: 'DELETE', token: logoutToken }).catch(() => {});
 }
 function showLogin() {
+  const recovery = $("credential-recovery");
+  if (recovery) {
+    recovery.hidden = true;
+    const generation = sessionGeneration;
+    void loadIdentity(rotationJournal).then(pending => {
+      if (generation === sessionGeneration) recovery.hidden = !pending;
+    }).catch(() => {});
+  }
   $("registration-flow").hidden = true;
   $("login-flow").hidden = false;
   $("login-password-step").hidden = true;
@@ -2708,6 +2942,7 @@ function advanceRegistration() {
   setRegistrationStep(registrationStep + 1);
 }
 function showSettingsView(name) {
+  if (name !== 'profile') clearCredentialForm('credential-change');
   window.dispatchEvent(new CustomEvent("vaults:settings-view", { detail: name }));
   for (let button of document.querySelectorAll(".settings-tab")) {
     const selected = button.dataset.settingsView === name;
@@ -2880,6 +3115,31 @@ $("master").onkeydown = (e) => {
   if (e.key === "Enter") login();
 };
 $("login").onclick = login;
+$("settings").addEventListener('close', () => clearCredentialForm('credential-change'));
+for (const id of ['credential-change', 'credential-recovery']) {
+  const section = $(id);
+  const form = section?.querySelector('form');
+  if (!form) continue;
+  form.addEventListener('submit', credentialFormSubmitted);
+  const action = form.elements.namedItem('action');
+  const updateGuidance = mode => {
+    const replacement = form.elements.namedItem('replacement');
+    if (replacement) {
+      replacement.autocomplete = mode === 'password' ? 'new-password' : 'off';
+      form.querySelector('[data-credential-guidance]').textContent = mode === 'password'
+        ? 'All devices will need to sign in again.' : 'Save your new 64-character hexadecimal account secret. Other devices must enroll again.';
+    }
+  };
+  section.addEventListener('toggle', () => {
+    if (!section.open) { form.reset(); updateGuidance(action.value); }
+  });
+  action.addEventListener('change', () => {
+    const mode = action.value;
+    form.reset();
+    action.value = mode;
+    updateGuidance(mode);
+  });
+}
 $("lock").onclick = () => { if (confirmDiscard()) void lock(); };
 $("lock-app").onclick = () => { if (confirmDiscard()) void lock(); };
 $("create-vault").onclick = openCreateVaultDialog;

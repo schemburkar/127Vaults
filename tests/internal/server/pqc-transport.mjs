@@ -155,7 +155,7 @@ try {
     let authenticate;
     if (process.argv.includes('--authenticate')) {
       const { browserAuthentication } = await import('./pqc-authentication.mjs');
-      authenticate = (page, options) => browserAuthentication(page, { dbPort, password, port, dir, ...options });
+      authenticate = (page, options) => browserAuthentication(page, { dbPort, password, port, dir, ...options, rotateCredentials: process.argv.includes('--rotate-credentials') });
     }
     await probeEdge(dir, port, authenticate, { pwa: process.argv.includes('--pwa') });
     await delay(100);

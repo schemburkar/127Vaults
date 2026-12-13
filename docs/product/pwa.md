@@ -11,6 +11,18 @@
 
 Subsequent unlocks require the master password only, including after closing/reopening the app offline. The account secret is wrapped with the master password and has no automatic expiry in installed mode. Browser-tab credentials retain their existing 30-day expiry. Removing website data or the installed app’s storage removes its identity and requires enrollment again.
 
+To change your Vault master password or account secret, sync each device, close
+other Vault windows, then open **Settings → Profile → Change Vault credentials**
+while connected. Both changes lock this browser and require sign-in with the
+confirmed credentials. Save a replacement account secret in your recovery
+materials before submitting it. After an account-secret change, enroll your
+other devices again. The initiating browser needs a successful online unlock
+before it can unlock offline again.
+
+If confirmation is lost, open **Resolve pending credential change** on the
+sign-in screen. Verify the new credentials to finish or verify the old ones to
+cancel. Keep both credential pairs until the server confirms which is current.
+
 iOS Home Screen apps have their own storage: enrollment in Safari does not necessarily carry into the installed app. Install first, then enroll from the installed app. [WebKit’s storage isolation explanation](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/).
 
 ## Available offline

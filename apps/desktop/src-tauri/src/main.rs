@@ -416,6 +416,81 @@ fn generate_owner_secret() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn change_credentials(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DesktopState>,
+    action: String,
+    account_secret: String,
+    master_password: String,
+    replacement: String,
+) -> Result<(), String> {
+    use vaults_cli::client::{abort_rotation, resume_rotation, unlock};
+    use zeroize::Zeroizing;
+
+    let secret = Zeroizing::new(account_secret);
+    let password = Zeroizing::new(master_password);
+    let replacement = Zeroizing::new(replacement);
+    let valid_secret =
+        |value: &str| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !valid_secret(&secret) || password.is_empty() || password.len() > 1024 {
+        return Err("Enter the account secret and master password".into());
+    }
+    match action.as_str() {
+        "password" if (20..=1024).contains(&replacement.len()) && *replacement != *password => {}
+        "account-secret"
+            if valid_secret(&replacement) && !replacement.eq_ignore_ascii_case(&secret) => {}
+        "resume" | "abort" if replacement.is_empty() => {}
+        _ => return Err("Enter valid, different replacement credentials".into()),
+    }
+    if state.unlocking.swap(true, Ordering::AcqRel) {
+        return Err("Another credential operation is in progress".into());
+    }
+    let _lease = UnlockLease(&state.unlocking);
+    let config = config_directory()?;
+    let username = profile(&config.join("device.conf"), "username")
+        .ok_or("This desktop profile is not enrolled")?;
+    lock(app, state.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        let old_cache_key = secret_cache_key(&config, &username);
+        match action.as_str() {
+            "resume" => {
+                drop(resume_rotation(
+                    &config,
+                    &username,
+                    &secret,
+                    password.as_bytes(),
+                )?);
+            }
+            "abort" => abort_rotation(&config, &username, &secret, password.as_bytes())?,
+            _ => {
+                let mut session = unlock(&config, &username, &secret, password.as_bytes())?;
+                let (next_secret, next_password) = if action == "password" {
+                    (secret.as_str(), replacement.as_bytes())
+                } else {
+                    (replacement.as_str(), password.as_bytes())
+                };
+                session.rotate_credentials(&username, &action, next_secret, next_password)?;
+            }
+        }
+        // A replacement device has a different cache key. Retire the previous
+        // entry only after the server confirms the new or resumed credentials.
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        if matches!(action.as_str(), "account-secret" | "resume")
+            && let Some(key) = old_cache_key
+            && let Ok(service) = vaults_cli::namespace::service("127Vaults account secret")
+            && let Ok(entry) = keyring::Entry::new(&service, &key)
+        {
+            let _ = entry.delete_credential();
+            let _ = fs::remove_file(secret_cache_path(&config));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Credential operation stopped. Check pending rotation before retrying.")?
+}
+
+#[tauri::command]
 async fn create_first_owner(
     username: String,
     email: String,
@@ -539,6 +614,7 @@ fn desktop_info() -> Result<Value, String> {
     let cloud = profile(&trust, "mode").as_deref() == Some("cloud");
     Ok(json!({
         "configured": config.join("trust.conf").is_file() && config.join("device.conf").is_file(),
+        "credentialRotationPending": vaults_cli::client::rotation_status(&config).map_or(true, |status| status["pending"] == true),
         "configurationPath": config,
         "serverAddress": origin,
         "installationId": profile(&trust,"server_id"),
@@ -591,6 +667,9 @@ async fn unlock(
     account_secret: String,
     master_password: String,
 ) -> Result<Value, String> {
+    if vaults_cli::client::rotation_status(&config_directory()?)?["pending"] == true {
+        return Err("Resolve the pending credential change before unlocking".into());
+    }
     if state.unlocking.swap(true, Ordering::AcqRel) {
         return Err("unlock is already in progress".to_owned());
     }
@@ -1563,6 +1642,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            change_credentials,
             generate_secret,
             clipboard_copy,
             native_passkey_provider,

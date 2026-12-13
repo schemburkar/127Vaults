@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { writePqcContinuationReceipt } from '../local-evidence.mjs';
 import { OpaqueAdapter, RegistrationAdapter } from '../../../apps/server/src/opaque-adapter.mjs';
 
 const require=createRequire(import.meta.url),pg=createRequire(new URL('../../../apps/server/package.json',import.meta.url))('pg');
 const b64=value=>Buffer.from(value).toString('base64url'),un=value=>Buffer.from(value,'base64url');
 const uuid=value=>{const h=Buffer.from(value).toString('hex');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`};
-export async function browserAuthentication(page,{dbPort,password,port,browser='Firefox'}) {
+export async function browserAuthentication(page,{dbPort,password,port,browser='Firefox',rotateCredentials=false}) {
   const pool=new pg.Pool({host:'127.0.0.1',port:Number(dbPort),database:'vaults_experimental',user:'vaults',password,max:2});
   const wasm=require('../../../apps/server/wasm-auth/vaults_browser_fixture.cjs'),core=new wasm.ExperimentalEcf1Core();
   try {
@@ -68,6 +69,7 @@ export async function browserAuthentication(page,{dbPort,password,port,browser='
     await page.locator('#login').click();
     await page.waitForFunction(()=>document.getElementById('state')?.textContent==='Unlocked',null,{timeout:30000});
     assert.equal((await pool.query('SELECT generation FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2',[tenant,deviceId])).rows[0].generation,'1');
+    if (rotateCredentials) await exerciseCredentialChanges(page, pool, { tenant, accountId, deviceId, master, secret, core, directory });
     await page.evaluate(()=>document.getElementById('lock').click());secret.fill(0);
     await writePqcContinuationReceipt(`actual-${browser.toLowerCase().replaceAll(' ','-')}-authentication.json`, {
       checkedAt:new Date().toISOString(),browser,checks:['actual production app over trusted fixture HTTPS',
@@ -77,4 +79,100 @@ export async function browserAuthentication(page,{dbPort,password,port,browser='
       activePqSessions:1,signingKeyGeneration:1,liveAccounts:false,productionKeys:false,emailsSent:0});
     console.log(`Actual ${browser} app: automatic PQ enrollment, revoked classical session, two-proof login, lock and repeat unlock passed.`);
   } finally {core.lock();core.free();await pool.end();}
+}
+
+async function exerciseCredentialChanges(page, pool, { tenant, accountId, deviceId, master, secret, core, directory }) {
+  const nextPassword = randomBytes(32).toString('hex');
+  const nextSecret = randomBytes(32);
+  const field = (form, name) => form.locator(`[name="${name}"]`);
+  const fill = async (form, accountSecret, password) => {
+    await field(form, 'secret').fill(accountSecret.toString('hex'));
+    await field(form, 'password').fill(password);
+  };
+  const checkEpoch = async epoch => {
+    const row = (await pool.query('SELECT credential_epoch,wrapped_root_descriptor,wrapped_root_envelope FROM vaults.authentication_credentials WHERE tenant_id=$1 AND account_id=$2', [tenant, accountId])).rows[0];
+    assert.equal(Number(row.credential_epoch), epoch);
+    const root = core.unwrap_root(row.wrapped_root_envelope, row.wrapped_root_descriptor, Buffer.from(nextPassword), epoch === 2 ? secret : nextSecret);
+    try {
+      const created = core.create_private_vault(root, directory);
+      const vault = created.vault();
+      core.release_vault(vault);
+      vault.free();
+      created.free();
+    } finally { core.release_root(root); root.free(); }
+  };
+  const signIn = async accountSecret => {
+    if (await page.locator('#login-next').isVisible()) await page.locator('#login-next').click();
+    await page.evaluate(value => { document.getElementById('secret').value = value; }, accountSecret.toString('hex'));
+    await page.locator('#master').fill(nextPassword);
+    await page.locator('#login').click();
+    await page.waitForFunction(() => document.getElementById('state')?.textContent === 'Unlocked', null, { timeout: 15000 }).catch(async error => {
+      console.error('Disposable credential sign-in:', await page.locator('#login-status').textContent());
+      throw error;
+    });
+  };
+  const change = async (mode, accountSecret, password, replacement) => {
+    await page.locator('#settings-toggle').click();
+    await page.locator('[data-settings-view="profile"]').click();
+    const section = page.locator('#credential-change');
+    await section.locator('summary').click();
+    const form = section.locator('form');
+    await field(form, 'action').selectOption(mode);
+    await fill(form, accountSecret, password);
+    await field(form, 'replacement').fill(replacement);
+    await field(form, 'confirmation').fill(replacement);
+    await form.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.waitForFunction(() => document.getElementById('state')?.textContent === 'Locked', null, { timeout: 30000 });
+  };
+  try {
+    await page.evaluate(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const response = await send(input, options);
+        if (new URL(input, location.href).pathname === '/api/v1/devices/rotate-password') {
+          window.fetch = send;
+          window.rotationTestStatus = response.status;
+          throw new TypeError('Simulated lost confirmation');
+        }
+        return response;
+      };
+    });
+    await change('password', secret, master, nextPassword);
+    assert.equal(await page.evaluate(() => window.rotationTestStatus), 200);
+    await checkEpoch(2);
+    const recovery = page.locator('#credential-recovery');
+    await recovery.locator('summary').click();
+    await fill(recovery.locator('form'), secret, nextPassword);
+    await recovery.getByRole('button', { name: 'Continue', exact: true }).click();
+    await recovery.waitFor({ state: 'hidden' });
+    await signIn(secret);
+    await page.route('**/api/v1/devices/rotate-account-secret', route => route.abort(), { times: 1 });
+    await change('account-secret', secret, nextPassword, nextSecret.toString('hex'));
+    await checkEpoch(2);
+    await recovery.locator('summary').click();
+    await field(recovery.locator('form'), 'action').selectOption('abort');
+    await fill(recovery.locator('form'), secret, nextPassword);
+    await recovery.getByRole('button', { name: 'Continue', exact: true }).click();
+    await recovery.waitFor({ state: 'hidden' });
+    await signIn(secret);
+    await change('account-secret', secret, nextPassword, nextSecret.toString('hex'));
+    await checkEpoch(3);
+    // These recovery ceremonies use the normal authentication quota. Wait for
+    // room for sign-in and PQ enrollment on the replacement device.
+    const quota = (await pool.query(`SELECT EXTRACT(EPOCH FROM (
+      (SELECT created_at FROM vaults.authentication_rate_limits WHERE tenant_id=$1
+        ORDER BY created_at DESC OFFSET 7 LIMIT 1) + interval '1 minute' - clock_timestamp()
+    )) * 1000 AS wait_ms`, [tenant])).rows[0];
+    await delay(Math.max(0, Number(quota.wait_ms)) + 250);
+    await signIn(nextSecret);
+    const devices = (await pool.query('SELECT id,lifecycle_status FROM vaults.devices WHERE tenant_id=$1 AND account_id=$2', [tenant, accountId])).rows;
+    assert.equal(devices.find(row => row.id === deviceId).lifecycle_status, 'replaced');
+    assert.equal(devices.filter(row => row.lifecycle_status === 'active').length, 1);
+    await writePqcContinuationReceipt('web-credential-rotation.json', {
+      checkedAt: new Date().toISOString(), platform: process.platform,
+      checks: ['password rotation recovers a lost commit response', 'uncommitted replacement can be cancelled with old credentials',
+        'both replacements preserve access to the original encrypted directory', 'account-secret replacement retires the old device and signs in with the new one'],
+    });
+    console.log('Web credential rotation: lost password reply recovered, interrupted commit cancelled, and both new epochs opened the original encrypted directory.');
+  } finally { nextSecret.fill(0); }
 }

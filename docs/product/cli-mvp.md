@@ -367,6 +367,11 @@ The master password remains required at every fresh login. Remembering happens o
 
 ## Rotate credentials and recover an interrupted change
 
+Desktop also exposes these operations under **Settings → Profile → Change
+Vault credentials**. If the server reply is interrupted, use **Resolve pending
+credential change** on Desktop’s unlock screen. Web and the installed web app
+provide the corresponding flow in their browser profile.
+
 Sync all devices first. Credential rotation uses a fresh online login and the existing device-signature/OPAQUE ceremony, rewraps the same encryption root, and preserves existing vault keys. It refuses local pending edits or conflicts. Secrets are hidden prompts, never command-line flags.
 
 ```text

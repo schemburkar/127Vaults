@@ -43,14 +43,22 @@ try {
       transformCallback(fn) { const id = ++next; callbacks.set(id, fn); return id; },
       unregisterCallback(id) { callbacks.delete(id); },
       async invoke(cmd, args) {
-        if (cmd === 'desktop_info') return { configured: true, cachedUsername: 'fixture', hasCachedSecret: true };
-        if (cmd === 'unlock') return { sessionEpoch: 1, online: false, vaultId: 'private', vaults: [{ vaultId: 'private', name: 'Private', code: '' }], items, settings: { collections: [], defaultView: null }, viewKind: 'single', secretRemembered: true };
+        if (cmd === 'desktop_info') return { configured: true, cachedUsername: 'fixture', hasCachedSecret: true, credentialRotationPending: window.__credentialPending };
+        if (cmd === 'unlock') return { sessionEpoch: 1, online: Boolean(window.__credentialFixture), vaultId: 'private', vaults: [{ vaultId: 'private', name: 'Private', code: '' }], items, settings: { collections: [], defaultView: null }, viewKind: 'single', secretRemembered: true };
+        if (cmd === 'change_credentials') {
+          const fixture = window.__credentialFixture;
+          if (!fixture || args.accountSecret !== fixture.secret || args.masterPassword !== fixture.password ||
+              args.replacement !== (args.action === 'password' ? fixture.replacement : '')) throw Error('Unexpected credential test submission');
+          if (args.action === 'password') { window.__credentialPending = true; throw Error('Synthetic reply lost'); }
+          if (args.action !== 'abort') throw Error('Unexpected recovery action');
+          window.__credentialPending = false;
+        }
         if (cmd === 'license_status' || cmd === 'license_access_status') return { mode: 'active', plan: 'synthetic', expiresAt: new Date(Date.now() + 86400000).toISOString(), enforcement: 'active' };
         if (cmd === 'item_get') return items.find(item => item.itemId === args.itemId);
         if (cmd === 'item_secret') return repeatedPassword;
         if (cmd === 'item_list') return items;
         if (cmd === 'replica_status') return {
-          pending: 0, conflicts: 0, online: false, vaultCount: 1, activeVaultCount: 1,
+          pending: 0, conflicts: 0, online: Boolean(window.__credentialFixture), vaultCount: 1, activeVaultCount: 1,
           syncErrors: 0, unverifiedAcknowledgements: 0, peerTrustRequired: false,
           offlineRecordPresent: true, lastVerifiedSyncAt: Math.floor(Date.now() / 1000) - 3600,
         };
@@ -336,4 +344,26 @@ try {
   await page.getByRole('heading', { name: 'Unlock 127Vaults' }).waitFor();
   assert.equal(await page.getByRole('tab').count(), 0);
   console.log('Desktop workspace smoke passed: tabs, unsaved edits, independent sidebar/layout, popout routing and lock clearing.');
+  const credentials = { secret: randomBytes(32).toString('hex'), password: unlockPassword, replacement: randomBytes(24).toString('hex') };
+  await page.evaluate(value => { window.__credentialFixture = value; }, credentials);
+  await page.getByLabel('Master password', { exact: true }).fill(unlockPassword);
+  await page.getByRole('button', { name: 'Unlock encrypted replica' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByText('Change Vault credentials', { exact: true }).click();
+  const form = page.locator('details').filter({ hasText: 'Change Vault credentials' }).locator('form');
+  await form.getByLabel('Account secret', { exact: true }).fill(credentials.secret);
+  await form.getByLabel('Master password', { exact: true }).fill(credentials.password);
+  await form.getByLabel('New master password').fill(credentials.replacement);
+  await form.getByLabel('Confirm replacement').fill(credentials.replacement);
+  await form.getByRole('button', { name: 'Continue' }).click();
+  await page.getByText('Resolve pending credential change', { exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Unlock encrypted replica' }).isEnabled(), false);
+  const recovery = page.locator('details').filter({ hasText: 'Resolve pending credential change' }).locator('form');
+  await recovery.getByLabel('Action').selectOption('abort');
+  await recovery.getByLabel('Account secret', { exact: true }).fill(credentials.secret);
+  await recovery.getByLabel('Master password', { exact: true }).fill(credentials.password);
+  await recovery.getByRole('button', { name: 'Continue' }).click();
+  await page.getByText('Credential change verified. Sign in with the confirmed credentials.').waitFor();
+  await recovery.waitFor({ state: 'detached' });
+  console.log('Desktop credential UI passed: native change submission, ambiguous-result lock, and recovery.');
 } finally { await browser.close(); await vite?.close(); }

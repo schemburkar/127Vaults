@@ -6,6 +6,7 @@ import { accountInvitation } from "./onboarding.mjs";
 import { connectionHelp, diagnosticReport } from '../../../packages/domain/src/connection-help.mjs';
 import { ConfirmationProvider, useConfirmation } from "./components/confirmation-dialog";
 import { DeviceApproval } from "./components/device-approval";
+import { CredentialChangeForm, type CredentialChange } from "./components/credential-change";
 import { ServerConnectionPanel } from "./components/server-connection-panel";
 import { ItemTabs, tabKey, markerClass } from "@127vaults/ui";
 import { TypePicker, RelatedPicker } from "./components/item-type-pickers";
@@ -69,6 +70,7 @@ type RemovalResult = { receipt: { choice?: string; itemCount?: number; restored?
 type UnlockResult = { extensionConnectorActive?: boolean; extensionConnectorError?: string | null; sessionEpoch: number; online: boolean; offlineReason: string | null; vaultId: string; vaults: VaultSummary[]; items: Summary[]; settings: VaultSettings; viewKind: string; collectionId: string | null; secretRemembered: boolean };
 type DesktopInfo = {
   configured: boolean;
+  credentialRotationPending?: boolean;
   installationId?: string;
   configurationPath: string;
   registrationUrl: string | null;
@@ -236,6 +238,18 @@ function DesktopApp() {
   useEffect(() => { if (!settingsOpen) setConnectionReconnect(false); }, [settingsOpen]);
   const settingsDialogRef = useRef<HTMLDialogElement>(null);
   const settingsBodyRef = useRef<HTMLDivElement>(null);
+  const changeCredentials = async (value: CredentialChange) => {
+    if (unlocked && !(await confirmDiscard())) return;
+    setBusy(true);
+    let message = "Credential change verified. Sign in with the confirmed credentials.";
+    try { await invoke("change_credentials", value); }
+    catch (error) { message = friendlyError(error); }
+    finally {
+      await lock(message);
+      const info = await invoke<DesktopInfo>("desktop_info").catch(() => null);
+      if (info) { setDesktopInfo(info); setRememberedSecret(info.hasCachedSecret); }
+    }
+  };
   useEffect(() => {
     if (!settingsOpen) return;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -1709,11 +1723,12 @@ function DesktopApp() {
                 {errors.masterPassword}
               </p>
             )}
-            <Button type="submit" disabled={busy || enrolling}>
+            <Button type="submit" disabled={busy || enrolling || desktopInfo?.credentialRotationPending}>
               {busy && <LoaderCircle className="animate-spin" size={17} />}
               {busy ? "Unlocking…" : "Unlock encrypted replica"}
             </Button>
           </form>
+          {!busy && desktopInfo?.credentialRotationPending && <CredentialChangeForm recovery submit={changeCredentials} />}
           {busy && (
             <div className="mt-4" role="status" aria-live="polite">
               <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-white/8">
@@ -2294,6 +2309,7 @@ function DesktopApp() {
             <div ref={settingsBodyRef} id="desktop-settings-panel" role="region" aria-labelledby="desktop-settings-panel-title" className="desktop-settings-body text-sm">
               <div aria-live="polite" className="desktop-settings-notices">{notices.map((notice) => <p key={notice.id} className={cn("rounded-xl border border-white/10 p-3", notice.kind === "error" ? "text-red-300" : "text-emerald-300")}><strong>{notice.title}</strong>{notice.detail && <span className="mt-1 block text-slate-400">{notice.detail}</span>}</p>)}</div>
             {settingsTab === "profile" && <ServerConnectionPanel key={JSON.stringify([desktopInfo?.installationId, desktopInfo?.serverAddress, online])} address={desktopInfo?.serverAddress} enrolled={Boolean(desktopInfo?.deviceId)} unlocked={unlocked} onSignIn={() => { setConnectionReconnect(true); requestAnimationFrame(() => document.getElementById("desktop-reconnect-password")?.focus()); }} />}
+            {settingsTab === "profile" && online && !busy && <CredentialChangeForm key={String(desktopInfo?.credentialRotationPending)} recovery={desktopInfo?.credentialRotationPending} submit={changeCredentials} />}
             {settingsTab === "profile" && licenseStatus?.scope !== "cloud-tenant" && (
               <section className="mb-5 grid gap-2 rounded-xl border border-white/10 p-4">
                 <h4 className="font-semibold">Server license</h4>
