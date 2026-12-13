@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writePqcContinuationReceipt } from '../local-evidence.mjs';
 import { OpaqueAdapter, RegistrationAdapter } from '../../../apps/server/src/opaque-adapter.mjs';
 
 const require=createRequire(import.meta.url),pg=createRequire(new URL('../../../apps/server/package.json',import.meta.url))('pg');
@@ -69,13 +69,12 @@ export async function browserAuthentication(page,{dbPort,password,port,browser='
     await page.waitForFunction(()=>document.getElementById('state')?.textContent==='Unlocked',null,{timeout:30000});
     assert.equal((await pool.query('SELECT generation FROM vaults.device_pqc_keys WHERE tenant_id=$1 AND device_id=$2',[tenant,deviceId])).rows[0].generation,'1');
     await page.evaluate(()=>document.getElementById('lock').click());secret.fill(0);
-    await mkdir(new URL('../../../.tools/verification/pqc-continuation/',import.meta.url),{recursive:true});
-    await writeFile(new URL(`../../../.tools/verification/pqc-continuation/actual-${browser.toLowerCase().replaceAll(' ','-')}-authentication.json`,import.meta.url),JSON.stringify({
+    await writePqcContinuationReceipt(`actual-${browser.toLowerCase().replaceAll(' ','-')}-authentication.json`, {
       checkedAt:new Date().toISOString(),browser,checks:['actual production app over trusted fixture HTTPS',
         'reviewed OPAQUE registration and root fixture against disposable PostgreSQL',
         'automatic encrypted-seed staging and PQ enrollment','classical session revoked',
         'two-proof sign-in reaches unlocked vault','lock and repeated two-proof unlock retain the same generation'],
-      activePqSessions:1,signingKeyGeneration:1,liveAccounts:false,productionKeys:false,emailsSent:0},null,2)+'\n');
+      activePqSessions:1,signingKeyGeneration:1,liveAccounts:false,productionKeys:false,emailsSent:0});
     console.log(`Actual ${browser} app: automatic PQ enrollment, revoked classical session, two-proof login, lock and repeat unlock passed.`);
   } finally {core.lock();core.free();await pool.end();}
 }

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile,access,readdir} from 'node:fs/promises';
+import {readFile,access,readdir,mkdtempDisposable} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writePqcContinuationReceipt} from './local-evidence.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -25,4 +28,13 @@ test('suite discovery lists entries without importing or executing fixture workf
  assert.match(stdout,/license-native-client/);assert.ok(!stdout.includes('phase passed'));
  const help=await run(process.execPath,[fileURLToPath(new URL('./run.mjs',import.meta.url))],{windowsHide:true});assert.match(help.stdout,/no run-all/);
  await assert.rejects(run(process.execPath,[fileURLToPath(new URL('./run.mjs',import.meta.url)),'--run','does-not-exist'],{windowsHide:true}));
+});
+
+test('PQ fixture receipts create their output on first write in a clean checkout', async () => {
+ await using workspace = await mkdtempDisposable(join(tmpdir(),'127vaults-pq-receipt-'));
+ const output = join(workspace.path,'.tools','verification','pqc-continuation');
+ await assert.rejects(access(output), {code:'ENOENT'});
+ const receipt = {checks:['synthetic verification']};
+ await writePqcContinuationReceipt('device-keys.json', receipt, workspace.path);
+ assert.equal(await readFile(join(output,'device-keys.json'),'utf8'), JSON.stringify(receipt,null,2)+'\n');
 });

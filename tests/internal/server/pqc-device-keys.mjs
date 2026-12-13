@@ -1,7 +1,8 @@
 // Fresh disposable credentials; serves only the two generated WASM bridge assets.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { writePqcContinuationReceipt } from '../local-evidence.mjs';
 import { createRequire } from 'node:module';
 import { verifyPqcSignature } from '../../../apps/server/src/pqc-signatures.mjs';
 
@@ -68,7 +69,6 @@ try {
       'root-wrapped seed restart', 'tampering and purpose confusion refused', 'size bound before signing',
       'lock and explicit release invalidate handles', 'no seed export API'], publicKeyBytes: publicKey.length,
     signatureBytes: result.restoredProof.length, wrappedSeedBytes: result.envelopeBytes };
-  await mkdir(new URL('../../../.tools/verification/pqc-continuation/', import.meta.url), { recursive: true });
-  await writeFile(new URL('../../../.tools/verification/pqc-continuation/device-keys.json', import.meta.url), JSON.stringify(receipt, null, 2) + '\n');
+  await writePqcContinuationReceipt('device-keys.json', receipt);
   console.log(JSON.stringify(receipt));
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
