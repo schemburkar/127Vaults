@@ -75,7 +75,10 @@ function setAccountView(name){
   if(!accountValue)return;activeView=selectManageView(name,accountValue);
   const sections={overview:'manage-overview',subscriptions:'portal-orders',cloud:'portal-cloud',security:'passkey-settings',plans:'portal-plans'};
   for(const [view,id]of Object.entries(sections))$(id).hidden=view!==activeView;
-  for(const button of $('manage-account-nav').querySelectorAll('button'))button.setAttribute('aria-current',button.dataset.view===activeView?'page':'false');
+  for (const button of $('manage-account-nav').querySelectorAll('button')) {
+    if (button.dataset.view === activeView) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
   const url=new URL(location.href);url.searchParams.set('view',activeView);history.replaceState(null,'',url.pathname+url.search);
 }
 function renderWorkspace(value){
@@ -230,7 +233,6 @@ function renderPlans(value) {
     : ' and agree to annual billing at $20 USD plus applicable tax.';
 }
 const billingPanel = $('billing-panel').cloneNode(true);
-$('portal-account').prepend(document.querySelector('.portal-session'));document.querySelector('.portal-session').after($('portal-return'));
 function appendRecoveryStep(container, recovery) {
   container.append(element('p', recovery.detail), link(recovery.label, '/setup-guide#recovery'));
 }

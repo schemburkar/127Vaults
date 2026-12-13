@@ -6,8 +6,9 @@
     -apple-system,
     "Segoe UI",
     sans-serif;
-  color: #e9edf7;
-  background: #080c1d;
+  color: #f1f5f9;
+  background: #04071d;
+  font-size: .8125rem;
   font-synthesis: none;
 }
 * {
@@ -29,13 +30,13 @@ button:disabled {
 }
 .shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 13rem minmax(0, 1fr);
   min-height: 100vh;
 }
 .sidebar {
-  background: #0b1024;
-  border-right: 1px solid #25304a;
-  padding: 28px 16px;
+  background: #0a0e21;
+  border-right: 1px solid #ffffff1a;
+  padding: 1.25rem .75rem;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -69,25 +70,26 @@ button:disabled {
 }
 .nav {
   display: grid;
-  gap: 5px;
+  gap: 2px;
 }
 .nav button {
   width: 100%;
-  border: 0;
-  border-radius: 10px;
+  border: 1px solid transparent;
+  border-radius: .625rem;
   background: transparent;
-  color: #a6b2cb;
+  color: #b9c1d2;
   text-align: left;
-  padding: 11px 13px;
-  min-height: 44px;
+  padding: .375rem .75rem;
+  min-height: 2.25rem;
 }
-.nav button:hover,
-.nav button.active {
-  background: #242c49;
-  color: #fff;
+.nav button:hover {
+  background: #ffffff08;
+  color: #f1f5f9;
 }
-.nav button.active {
-  box-shadow: inset 3px 0 #e0bb95;
+.nav button[aria-current=page] {
+  background: #ffffff0e;
+  border-color: #ffffff0c;
+  color: #e0bb95;
 }
 .sidebar-foot {
   margin-top: auto;
@@ -98,7 +100,7 @@ button:disabled {
 }
 .main {
   min-width: 0;
-  padding: 34px clamp(20px, 4vw, 64px) 60px;
+  padding: 1.25rem clamp(1rem, 2.5vw, 2rem) 3rem;
   max-width: 1500px;
   width: 100%;
   margin: auto;
@@ -108,7 +110,9 @@ button:disabled {
   justify-content: space-between;
   align-items: center;
   gap: 20px;
-  margin-bottom: 32px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ffffff1a;
 }
 .eyebrow {
   color: #e0bb95;
@@ -119,14 +123,15 @@ button:disabled {
   margin: 0 0 9px;
 }
 h1 {
-  font-size: clamp(27px, 3vw, 39px);
-  letter-spacing: -0.045em;
-  line-height: 1.1;
+  font-size: 1.125rem;
+  font-weight: 550;
+  letter-spacing: -.015em;
+  line-height: 1.4;
   margin: 0;
 }
 h2 {
-  font-size: 18px;
-  letter-spacing: -0.02em;
+  font-size: 1rem;
+  font-weight: 550;
   margin: 0 0 16px;
 }
 p {
@@ -145,19 +150,21 @@ p {
   color: #aab7d1;
 }
 .button {
-  border: 1px solid #36425f;
-  background: #1a2340;
-  color: #f0f3ff;
-  border-radius: 10px;
-  padding: 9px 14px;
-  min-height: 44px;
+  border: 1px solid #ffffff1a;
+  background: #ffffff0d;
+  color: #f1f5f9;
+  border-radius: .625rem;
+  padding: .375rem .75rem;
+  min-height: 2.25rem;
+  font-size: .8125rem;
+  font-weight: 500;
 }
 .button:hover {
-  background: #293354;
+  background: #ffffff1a;
 }
 .button.primary {
-  background: #9f1b36;
-  border-color: #9f1b36;
+  background: #9d1f32;
+  border-color: #9d1f32;
   color: #fff;
   font-weight: 750;
 }
@@ -174,8 +181,8 @@ p {
 .card,
 .panel {
   border: 1px solid #26334f;
-  background: #111a30;
-  border-radius: 16px;
+  background: #11162b;
+  border-radius: .75rem;
 }
 .card {
   padding: 20px;
@@ -354,7 +361,7 @@ tbody tr:last-child td {
   }
   .nav {
     display: flex;
-    overflow: auto;
+    flex-wrap: wrap;
   }
   .nav button {
     white-space: nowrap;

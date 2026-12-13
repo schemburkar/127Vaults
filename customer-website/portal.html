@@ -20,7 +20,7 @@
 <details class="manage-help"><summary>Passkey unavailable?</summary><p>Use the email address associated with your Manage account and choose Continue with email. After signing in, open Sign-in &amp; security to review passkeys. Your vault credentials stay in your vault app.</p></details>
 <details class="invitation-entry"><summary>Have a private invitation link?</summary><p>Use the latest private link. If it expired or was replaced, sign in with your account email or ask the sender for a new invitation. Keep the link private, including when contacting support.</p><form id="invite-login"><label class="access-field">Private invitation link<input id="invitation" type="url" autocomplete="off" spellcheck="false" required placeholder="Paste the complete private link"></label><button class="button secondary" type="submit">Open invitation</button></form></details></section>
 <p id="portal-signup-alternative" class="portal-signup-alternative" hidden>New to 127Vaults? <button class="auth-text-button" data-auth-mode="signup" type="button">Create an account</button></p></div></section>
-<section id="portal-account" hidden><nav id="manage-account-nav" class="manage-account-nav" aria-label="Account sections"></nav><section id="manage-overview" class="manage-overview" aria-label="Account overview" hidden></section><div class="portal-session"><p id="portal-identity"></p><button id="portal-logout" class="button secondary" type="button">Sign out</button></div><section id="passkey-settings" class="access-card" hidden>
+<section id="portal-account" hidden><nav id="manage-account-nav" class="manage-account-nav" aria-label="Account sections"></nav><div class="manage-account-content"><div class="portal-session"><p id="portal-identity"></p><button id="portal-logout" class="button secondary" type="button">Sign out</button></div><p id="portal-return" class="portal-return" role="status" hidden></p><section id="manage-overview" class="manage-overview" aria-label="Account overview" hidden></section><section id="passkey-settings" class="access-card" hidden>
   <h2>Passkeys</h2>
   <p>Use a passkey to sign in to Manage. Email codes are also available.</p>
   <p id="passkey-policy" hidden></p>
@@ -31,7 +31,7 @@
     <label class="access-field">Name this passkey<input id="passkey-name" maxlength="80" required placeholder="For example, Windows laptop"></label>
     <button class="button primary" type="submit" data-passkey-control>Add a passkey</button>
   </form>
-</section><section id="portal-cloud" hidden><h2>Cloud</h2><div id="portal-cloud-tenants"></div></section><p id="portal-return" class="portal-return" role="status" hidden></p>
+</section><section id="portal-cloud" hidden><h2>Cloud</h2><div id="portal-cloud-tenants"></div></section>
 <section id="portal-orders" aria-labelledby="portal-orders-title" hidden>
   <h2 id="portal-orders-title">Subscriptions and access</h2>
   <div class="order-tools" id="order-tools" hidden>
@@ -91,7 +91,7 @@
     </article>
   </div>
   <a href="https://127vaults.com/pricing">See full plan details</a>
-</section></section><dialog id="billing-panel" class="portal-panel" aria-labelledby="billing-title">
+</section></div></section><dialog id="billing-panel" class="portal-panel" aria-labelledby="billing-title">
   <div class="portal-panel-heading"><h2 id="billing-title">Order details</h2><form method="dialog"><button autofocus class="button secondary">Close</button></form></div>
   <p id="billing-reference"></p>
   <section class="billing-summary" aria-labelledby="billing-heading">

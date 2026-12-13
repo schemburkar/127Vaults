@@ -160,6 +160,13 @@ async function manage(browser, width, origin) {
   await page.goto(origin + '/portal?review=email');
   const upcoming = page.locator('.manage-upcoming');
   await upcoming.waitFor();
+  const nav = page.getByRole('navigation', { name: 'Account sections' });
+  assert.equal(await nav.locator('[aria-current=page]').count(), 1);
+  const navBox = await nav.boundingBox();
+  const sessionBox = await page.locator('.portal-session').boundingBox();
+  if (width > 760) assert.ok(navBox.x + navBox.width <= sessionBox.x);
+  else assert.ok(navBox.y + navBox.height <= sessionBox.y);
+  assert.ok((await page.locator('#portal-logout').boundingBox()).height >= 36);
   assert.equal(await upcoming.locator('li').count(), 2);
   assert.match(await upcoming.locator('li').first().innerText(), /bbbbbbbb/);
   const calendar = upcoming.locator('.term-calendar').first();
@@ -178,7 +185,10 @@ async function manage(browser, width, origin) {
   await page.locator('#billing-panel[open]').waitFor();
   assert.match(await page.locator('#billing-reference').innerText(), /bbbbbbbb/);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Subscriptions & access', exact: true }).click();
+  const subscriptions = nav.getByRole('button', { name: 'Subscriptions & access', exact: true });
+  await subscriptions.click();
+  assert.equal(await subscriptions.getAttribute('aria-current'), 'page');
+  assert.equal(await nav.locator('[aria-current=page]').count(), 1);
   const rows = page.locator('#portal-requests tr');
   await page.locator('#order-tools').waitFor();
   assert.equal(await rows.count(), 3);
@@ -208,6 +218,18 @@ async function admin(browser, width, origin) {
   await page.goto(origin + '/access-admin');
   const rows = page.locator('.workspace-table tbody tr');
   await page.locator('.workspace-table [data-record-key]').first().waitFor();
+  const navigation = page.getByRole('navigation', { name: 'Admin navigation', includeHidden: true });
+  if (width <= 760) {
+    const toggle = page.getByRole('button', { name: 'Toggle admin navigation' });
+    assert.equal(await navigation.isVisible(), false);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await navigation.isVisible(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.evaluate(node => node === document.activeElement), true);
+  }
+  assert.equal(await navigation.locator('[aria-current=page]').getAttribute('href'), '/access-admin');
   const search = page.locator('.grid-search input');
   const filter = page.getByRole('combobox', { name: 'Follow-up' });
   const triage = page.getByRole('region', { name: 'Customer follow-ups' });

@@ -13,12 +13,12 @@ const current = pages.find(([id]) => id === page) || pages[0];
 const main = document.querySelector('main'); main.id = 'main'; main.classList.add('admin-main');
 const content = document.createElement('div'); content.className = 'admin-content'; content.hidden = true;
 content.append(...main.childNodes); main.append(content);
-const sidebar = document.createElement('aside'); sidebar.className = 'admin-sidebar';
+const sidebar = document.createElement('aside'); sidebar.className = 'admin-sidebar'; sidebar.id = 'admin-sidebar';
 sidebar.innerHTML = '<a class="admin-brand" href="/access-admin"><img src="brand-mark.svg" width="36" height="36" alt=""><span>127Vaults<strong>Admin</strong></span></a><label class="nav-finder"><span>Find a page</span><input type="search" placeholder="Find a page…" aria-label="Find an admin page"></label><nav aria-label="Admin navigation"></nav><div class="admin-sidebar-foot"><span aria-hidden="true">◇</span> Operator workspace</div>';
 const navigationOrder = ['access-admin','licenses','cloud-tenants','subscriptions','coupons','releases','customer-mail'];
 for (const id of navigationOrder) {
   const [,label,hint,number] = pages.find(item=>item[0]===id);
-  const group = id === 'access-admin' ? 'CUSTOMERS' : id === 'subscriptions' ? 'BILLING' : id === 'releases' ? 'OPERATIONS' : null;
+  const group = id === 'access-admin' ? 'Customers' : id === 'subscriptions' ? 'Billing' : id === 'releases' ? 'Operations' : null;
   if (group) { const heading=document.createElement('p'); heading.className='admin-nav-label'; heading.textContent=group; sidebar.querySelector('nav').append(heading); }
 
   const a = document.createElement('a'); a.href = `/${id}`;
@@ -34,10 +34,21 @@ sidebar.querySelector('input').addEventListener('input', event => {
   navStatus.hidden=!term;navStatus.textContent=sidebar.querySelectorAll('nav a:not([hidden])').length+' matching pages';
 });
 const top = document.createElement('header'); top.className = 'admin-topbar';
-top.innerHTML = `<div class="workspace-breadcrumb"><button class="nav-toggle desk-button" type="button" aria-label="Toggle admin navigation" aria-expanded="false">☰</button><span>Workspace</span><span aria-hidden="true">/</span><strong>${current[1]}</strong></div><div class="topbar-tools"><span class="workspace-badge">Private admin</span><button class="desk-button" id="admin-logout" type="button" hidden>Sign out</button></div>`;
+top.innerHTML = `<div class="workspace-breadcrumb"><button class="nav-toggle desk-button" type="button" aria-label="Toggle admin navigation" aria-expanded="false" aria-controls="admin-sidebar">☰</button><span>Workspace</span><span aria-hidden="true">/</span><strong>${current[1]}</strong></div><div class="topbar-tools"><span class="workspace-badge">Private admin</span><button class="desk-button" id="admin-logout" type="button" hidden>Sign out</button></div>`;
 const layout = document.createElement('div'); layout.className = 'admin-workspace';
 main.before(sidebar, layout); layout.append(top, main);
-top.querySelector('.nav-toggle').addEventListener('click',event=>{const expanded=document.body.classList.toggle('nav-open');event.currentTarget.setAttribute('aria-expanded',String(expanded));});
+const navToggle = top.querySelector('.nav-toggle');
+navToggle.addEventListener('click', () => {
+  const expanded = document.body.classList.toggle('nav-open');
+  navToggle.setAttribute('aria-expanded', String(expanded));
+  if (expanded) sidebar.querySelector('input').focus();
+});
+sidebar.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !document.body.classList.contains('nav-open')) return;
+  document.body.classList.remove('nav-open');
+  navToggle.setAttribute('aria-expanded', 'false');
+  navToggle.focus();
+});
 const pageHeader=document.createElement('header');pageHeader.className='workspace-page-header';
 const pageCopy=document.createElement('div');const h1=content.querySelector('h1');const kicker=content.querySelector('.kicker');const description=h1?.nextElementSibling?.tagName==='P'?h1.nextElementSibling:null;
 if(kicker)kicker.remove();if(h1)pageCopy.append(h1);if(description)pageCopy.append(description);
@@ -85,7 +96,7 @@ document.getElementById('admin-logout').addEventListener('click', async () => {
 for(const [label,action] of [
  ['Replace recovery code',()=>renewSiteRecovery('admin')],
  ['Revoke this browser',async()=>{if(!confirm('Revoke this browser? You will need your recovery code to register again.'))return;await revokeSiteDevice('admin');location.reload();}]
-]){const button=document.createElement('button');button.className='desk-button';button.textContent=label;button.type='button';button.onclick=()=>action().catch(error=>requireSignIn(error.message));top.querySelector('.topbar-tools').append(button);}
+]){const button=document.createElement('button');button.className='desk-button';button.textContent=label;button.type='button';button.onclick=()=>action().catch(error=>requireSignIn(error.message));document.getElementById('admin-logout').before(button);}
 export const adminReady = (async () => {
   try {
     await ensureSitePqc('admin');
