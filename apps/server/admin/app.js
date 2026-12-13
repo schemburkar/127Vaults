@@ -5,21 +5,22 @@ import { seatSummary } from './seat-summary.mjs';
 
 const root = document.querySelector('#app');
 const workspace = root.appendChild(document.createElement('div'));
-const titles = { overview: 'Overview', maintenance: 'Maintenance & updates', backups: 'Backups', settings: 'Settings', users: 'Users', invitations: 'Invitations', roles: 'Roles & ownership', devices: 'Devices', connect: 'Connect devices', subscription: 'Subscription', audit: 'Audit' };
+const titles = { overview: 'Overview', insights: 'Insights', maintenance: 'Maintenance & updates', backups: 'Backups', settings: 'Settings', users: 'Users', invitations: 'Invitations', roles: 'Roles & ownership', devices: 'Devices', connect: 'Connect devices', subscription: 'Subscription', audit: 'Audit' };
 const navGroups = [
-  ['Server', ['overview', 'maintenance', 'backups', 'settings']],
+  ['Server', ['overview', 'insights', 'maintenance', 'backups', 'settings']],
   ['Access', ['users', 'invitations', 'roles', 'devices', 'connect']],
   ['Account', ['subscription', 'audit']],
 ];
 const overviewSections = new Set(['overview', 'maintenance', 'backups', 'settings', 'subscription']);
 const resource = () => ({ data: null, loading: false, error: '', checkedAt: null, request: 0, controller: null });
-const state = { session: null, section: sectionFromHash(), overview: resource(), users: newDirectory(), devices: newDirectory(), invitations: newDirectory(), audit: resource(), ownership: resource(), error: '', loginName: '', retryUntil: 0, signingOut: false, generation: 0 };
+const resources = ['overview', 'insights', 'users', 'devices', 'invitations', 'audit', 'ownership'];
+const state = { session: null, section: sectionFromHash(), overview: resource(), insights: resource(), users: newDirectory(), devices: newDirectory(), invitations: newDirectory(), audit: resource(), ownership: resource(), error: '', loginName: '', retryUntil: 0, signingOut: false, generation: 0 };
 let sessionTimer;
 let loginTimer;
 
 function sectionFromHash() { return Object.hasOwn(titles, location.hash.slice(1)) ? location.hash.slice(1) : 'overview'; }
 function cancelRequests() {
-  for (const key of ['overview', 'users', 'devices', 'invitations', 'audit', 'ownership']) {
+  for (const key of resources) {
     state[key].controller?.abort();
     state[key].loading = false;
     state[key].request += 1;
@@ -32,7 +33,7 @@ function clearSession(error = '') {
   clearInterval(sessionTimer);
   state.loginName = state.session?.username ?? state.loginName;
   state.session = null;
-  state.overview = resource(); state.users = newDirectory(); state.devices = newDirectory();
+  state.overview = resource(); state.insights = resource(); state.users = newDirectory(); state.devices = newDirectory();
   state.invitations = newDirectory(); state.audit = resource(); state.ownership = resource();
   state.error = error;
   state.signingOut = false;
@@ -162,7 +163,7 @@ function overview() {
   if (!o) return state.overview.loading ? '<section class="panel empty-state" role="status"><h2>Checking your server…</h2><p>Loading API, database and account status.</p></section>' : '<section class="panel empty-state"><h2>Server status is unavailable</h2><p>Retry the check to see current health.</p></section>';
   const backup = o.backup ?? { state: 'unknown' };
   const mismatch = o.schemaVersion !== o.expectedSchemaVersion;
-  return `${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.nextAction ?? backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p></section></div>`;
+  return `${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.nextAction ?? backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><button class="button" type="button" data-section="insights">View server insights</button></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p></section></div>`;
 }
 function licenseSummary(license, installationState) {
   const details = license ? `<p>${escapeHtml(licenseMode(license))}${license.plan ? ' · ' + escapeHtml(license.plan) : ''}</p>
@@ -277,8 +278,46 @@ function settings() {
 function connectDevices() {
   return '<section class="panel"><h2>Share server connection</h2><button class="button primary" id="add-person">Add a person</button><p id="connection-readiness" role="status">Checking the configured address and certificate…</p><p>Share the connection file with people who can reach your server. It contains the server address and public certificate.</p><p>In Desktop, choose <strong>Import server connection</strong>. New users also need an invitation.</p><button class="button primary" id="download-connection">Download connection file</button><button class="button" id="download-public-ca">Download public CA and fingerprint</button><output id="public-ca-fingerprint"></output><p id="connection-status" role="status" aria-live="polite"></p></section>';
 }
-const views = { maintenance, subscription, connect: connectDevices, overview, users: () => directoryView('users', state.users), invitations: () => directoryView('invitations', state.invitations), roles: () => roles() + ownershipView(), devices: () => directoryView('devices', state.devices), backups, settings, audit: auditView };
-function currentResource() { return overviewSections.has(state.section) ? state.overview : ['users', 'devices', 'invitations'].includes(state.section) ? state[state.section] : state.session.managementEnabled && state.section === 'audit' ? state.audit : state.session.managementEnabled && state.session.role === 'owner' && state.section === 'roles' ? state.ownership : null; }
+const activityMetrics = {
+  signingIn: ['Accounts signed in', 'Counts unique accounts each day from retained online sessions.'],
+  accounts: ['Accounts created', 'Counts current account records by creation date.'],
+  devices: ['Devices added', 'Counts current device records by registration date.'],
+};
+const activityDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function activityChart(activity, metric) {
+  const max = Math.max(1, ...activity.map(day => day[metric]));
+  return activity.map(day => `<div class="activity-row"><dt>${escapeHtml(activityDate.format(new Date(day.day)))}</dt>
+    <dd><meter min="0" max="${max}" value="${day[metric]}" aria-hidden="true"></meter><span>${day[metric]}</span></dd></div>`).join('');
+}
+
+function insights() {
+  const data = state.insights.data;
+  if (!data) return '';
+  const metric = state.insights.metric ?? 'signingIn';
+  const storageUnit = data.storageBytes >= 1024 ** 3 ? 'GiB' : 'MiB';
+  const storage = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(data.storageBytes / (1024 ** (storageUnit === 'GiB' ? 3 : 2)));
+  const rows = [
+    ['Pending enrollment', data.accounts.pending, 'data-inspect="users" data-status="pending"'],
+    ['Suspended accounts', data.accounts.suspended, 'data-inspect="users" data-status="suspended"'],
+    ['Sign-in restrictions', data.accounts.blocked, 'data-inspect="users" data-sign-in="blocked"'],
+    ['Pending devices', data.devices.pending, 'data-inspect="devices" data-status="pending"'],
+    ['Credential rotation required', data.devices.rotationRequired, 'data-inspect="devices" data-status="active" data-credential="rotation_required"'],
+    ['Stale device credentials', data.devices.stale, 'data-inspect="devices" data-status="active" data-credential="stale"'],
+    ['Unknown device protection', data.devices.unknownProtection, 'data-inspect="devices" data-status="active" data-protection="unknown"'],
+  ];
+  return `<div class="columns"><section class="panel"><h2>Account & device status</h2><ul class="review-list insight-list">
+    ${rows.map(([label, count, filter]) => `<li><button class="text-button" type="button" ${filter}>${label} <span class="insight-count">${count}</span></button></li>`).join('')}</ul></section>
+    <section class="panel"><h2>Database storage</h2><p class="insight-storage">${storage} ${storageUnit}</p><p class="muted">Space used by vault tables and indexes in PostgreSQL.</p>
+    <button class="button" type="button" data-section="backups">Review backups</button></section></div>
+    <section class="panel"><h2>Daily activity</h2><p class="muted">Last 14 complete days · UTC</p>
+    <div class="field activity-metric"><label for="activity-metric">Metric</label><select id="activity-metric">${Object.entries(activityMetrics).map(([key, [label]]) =>
+      `<option value="${key}" ${metric === key ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+    <p class="muted" id="activity-description">${activityMetrics[metric][1]}</p><dl class="activity-chart" id="activity-chart">${activityChart(data.activity, metric)}</dl></section>`;
+}
+
+const views = { maintenance, insights, subscription, connect: connectDevices, overview, users: () => directoryView('users', state.users), invitations: () => directoryView('invitations', state.invitations), roles: () => roles() + ownershipView(), devices: () => directoryView('devices', state.devices), backups, settings, audit: auditView };
+function currentResource() { return overviewSections.has(state.section) ? state.overview : ['insights', 'users', 'devices', 'invitations'].includes(state.section) ? state[state.section] : state.session.managementEnabled && state.section === 'audit' ? state.audit : state.session.managementEnabled && state.session.role === 'owner' && state.section === 'roles' ? state.ownership : null; }
 function auditView() {
   if (!state.session.managementEnabled) return placeholder('Audit');
   const events = state.audit.data?.events || [];
@@ -310,6 +349,13 @@ function render({ focus = '' } = {}) {
   workspace.innerHTML = `<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><aside class="sidebar"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><nav class="nav" aria-label="Admin sections">${navGroups.map(([label, sections]) => `<div class="nav-group"><span class="nav-label">${label}</span>${sections.map(key => `<button type="button" data-section="${key}" class="${state.section === key ? 'active' : ''}" ${state.section === key ? 'aria-current="page"' : ''}>${titles[key]}</button>`).join('')}</div>`).join('')}</nav><div class="sidebar-foot"><span class="server-origin">${escapeHtml(location.host)}</span></div></aside><main class="main" id="main-content" tabindex="-1"><header class="top"><div><h1 id="page-title" tabindex="-1">${titles[state.section]}</h1></div><div class="top-actions"><div><span class="operator">${escapeHtml(state.session.username)} · ${escapeHtml(state.session.role)}</span><span id="session-status" class="sub" role="status">${escapeHtml(sessionStatus())}</span></div><button class="button" id="signout" ${state.signingOut ? 'disabled' : ''}>${state.signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}${data ? `<div class="refresh-bar"><p class="muted" role="status">${data.loading ? 'Refreshing server data…' : data.checkedAt ? 'Last loaded ' + escapeHtml(date(data.checkedAt)) : 'Ready to check server data'}</p><button class="button" id="refresh-data" type="button" ${data.loading ? 'disabled' : ''}>${data.loading ? 'Refreshing…' : 'Refresh'}</button></div>` : ''}${!directory && data?.error ? `<div class="notice error" role="alert"><p>${escapeHtml(data.error)}</p>${data.data ? '<p>Showing the last loaded data. Current server health is unconfirmed.</p>' : ''}<button class="button" id="retry-data" type="button">Try again</button></div>` : ''}${view()}</main></div>`;
   document.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.section, button.dataset.sectionTarget)));
   document.querySelectorAll('[data-maintenance]').forEach(button => button.onclick = () => showMaintenanceTask(button));
+  document.querySelector('#activity-metric')?.addEventListener('change', event => {
+    const metric = event.target.value;
+    if (!Object.hasOwn(activityMetrics, metric)) return;
+    state.insights.metric = metric;
+    document.querySelector('#activity-description').textContent = activityMetrics[metric][1];
+    document.querySelector('#activity-chart').innerHTML = activityChart(state.insights.data.activity, metric);
+  });
   document.querySelectorAll('[data-inspect]').forEach(button => button.addEventListener('click', () => {
     const filters = {};
     for (const key of ['status', 'credential', 'protection', 'signIn']) if (button.dataset[key]) filters[key] = button.dataset[key];
@@ -453,7 +499,7 @@ async function loadSection(force = false, focus = '') {
   const section = state.section;
   const key = overviewSections.has(section) ? 'overview' : section === 'roles' ? 'ownership' : section;
   if (['ownership','audit'].includes(key) && (!state.session?.managementEnabled || key === 'ownership' && state.session.role !== 'owner')) return;
-  if (!['overview', 'users', 'devices', 'invitations', 'audit', 'ownership'].includes(key) || !state.session) return;
+  if (!resources.includes(key) || !state.session) return;
   const entry = state[key];
   if (!force && (entry.data || entry.loading)) return;
   entry.controller?.abort();
@@ -531,7 +577,7 @@ function inspectDirectory(kind, filters = {}) {
   navigate(kind);
 }
 function refreshAfterManagement() {
-  for (const key of ['overview', 'users', 'devices', 'invitations', 'audit', 'ownership']) {
+  for (const key of resources) {
     const entry = state[key];
     entry.controller?.abort();
     entry.request += 1;

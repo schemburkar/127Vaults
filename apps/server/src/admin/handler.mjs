@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { verifyPassword } from './credentials.mjs';
 import { directoryInput, DirectoryInputError, readDirectory } from './directory.mjs';
+import { readInsights } from './insights.mjs';
 import { AdminManagementError } from './management.mjs';
 import { parseJsonObject, readRequestBody, HttpBoundaryError } from '../http-boundary.mjs';
 import { readSeatUsage } from '../license-seats.mjs';
@@ -175,6 +176,10 @@ export function createAdminHandler({ pool, operators, origin, vaultOrigin = orig
           configuration: { operatorCount: byName.size, smtpConfigured, subscriptionRefreshConfigured, tlsExpiresAt },
           devices: { rotationRequired: deviceCounts?.rotation_required ?? null, stale: deviceCounts?.stale ?? null, unknownProtection: deviceCounts?.unknown_protection ?? null },
           invitations: { pending: invitations.rows[0]?.pending_invitations ?? null, expired: invitations.rows[0]?.expired_invitations ?? null }, backup: await backupStatus(checkedAt) }); return true;
+      }
+      if (path === '/api/admin/insights') {
+        if (url.searchParams.size) throw new DirectoryInputError();
+        json(res, 200, await readInsights(pool, new Date(now()))); return true;
       }
       if (['/api/admin/users', '/api/admin/devices', '/api/admin/invitations'].includes(path)) {
         const kind = path.split('/').at(-1);

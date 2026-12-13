@@ -38,6 +38,16 @@ const invitations = accounts.map((account, index) => ({ id: uuid('b1', Math.floo
 let now = Date.now(), available = true, countLimit = accounts.length, licenseMode = 'active', reservedSeats = 5;
 const pool = { async query(sql, values = []) {
   if (!available) throw Error('Synthetic database outage');
+  if (sql.includes('AS "storageBytes"')) {
+    const end = Math.floor(Date.parse(values[0]) / 86_400_000);
+    return { rows: [{ checkedAt: values[0], storageBytes: 25 * 1024 ** 2,
+      activity: Array.from({ length: 14 }, (_, index) => ({
+        day: new Date((end - 14 + index) * 86_400_000).toISOString().slice(0, 10), accounts: index, devices: index + 1, signingIn: index * 2,
+      })),
+      accounts: { pending: 28, suspended: 0, blocked: 2 },
+      devices: { pending: 34, rotationRequired: 12, stale: 0, unknownProtection: 35 },
+    }] };
+  }
   if (sql.includes('SELECT id FROM vaults.installation')) return { rows: [{ id: uuid('a0', 1) }] };
   if (sql.includes('AS reserved_seats')) return { rows: [{ active_users: 110, reserved_seats: reservedSeats }] };
   if (sql.includes('schema_version')) return { rows: [{ version: 6 }] };
@@ -160,6 +170,22 @@ try {
   await page.getByRole('link', { name: 'Open downloads in Manage' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await update.evaluate(button => button === document.activeElement), true);
+  await section('Insights');
+  await page.getByRole('heading', { name: 'Daily activity' }).waitFor();
+  assert.equal(await page.locator('.activity-row').count(), 14);
+  assert.equal(await page.locator('.activity-row meter').last().getAttribute('value'), '26');
+  await page.getByLabel('Metric', { exact: true }).selectOption('devices');
+  assert.equal(await page.locator('.activity-row meter').last().getAttribute('value'), '14');
+  await page.getByText('25 MiB', { exact: true }).waitFor();
+  await screenshot('insights-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await screenshot('insights-mobile');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole('button', { name: /Sign-in restrictions/ }).click();
+  await waitText('#directory-summary', 'Showing 1–2 of 2 matching users');
+  assert.equal(await page.getByLabel('Sign-in', { exact: true }).inputValue(), 'blocked');
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
   await section('Overview');
 
   await waitText('.card', '137');

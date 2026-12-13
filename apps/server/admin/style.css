@@ -954,6 +954,55 @@ dialog::backdrop {
   font-size: .875rem;
 }
 #management-dialog [hidden] { display: none; }
+.insight-list li {
+  padding: 0;
+}
+.insight-list .text-button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: start;
+  padding-block: 10px;
+}
+.insight-count, .activity-row dd {
+  font-variant-numeric: tabular-nums;
+}
+.insight-storage {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.activity-metric { max-width: 20rem; }
+.activity-chart {
+  max-width: 52rem;
+  margin-block: 16px 0;
+}
+.activity-row, .activity-row dd {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+}
+.activity-row {
+  grid-template-columns: minmax(4.5rem, max-content) minmax(0, 1fr);
+  padding-block: 4px;
+}
+.activity-row dd {
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(2ch, max-content);
+  text-align: end;
+}
+.activity-row meter {
+  width: 100%;
+  height: 12px;
+  appearance: none;
+}
+.activity-row meter::-webkit-meter-bar {
+  background: #ffffff16;
+  border: 0;
+}
+.activity-row meter::-webkit-meter-optimum-value { background: #e0bb95; }
+.activity-row meter::-moz-meter-bar { background: #e0bb95; }
 @media (max-width: 680px) {
   .nav-group {
     display: flex;

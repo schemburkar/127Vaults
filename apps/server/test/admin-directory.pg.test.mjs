@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { schemaSql } from '../src/schema.mjs';
 import { directoryInput, readDirectory } from '../src/admin/directory.mjs';
+import { readInsights } from '../src/admin/insights.mjs';
+import { validResponse } from '../admin/api.js';
 
 // Opt-in only: the wrapper creates an empty, in-memory PostgreSQL container.
 const url = process.env.VAULTS_ADMIN_TEST_DATABASE_URL;
@@ -129,6 +131,20 @@ test('PostgreSQL admin directory covers every account, literal searches and devi
     }
     const inviter = await readDirectory(pool, 'invitations', input('invitations', { q: 'USER000' }));
     assert.equal(inviter.total, 5);
+    const checkedAt = new Date('2026-10-11T04:00:00.000Z');
+    await pool.query(`UPDATE vaults.sessions SET created_at='2026-10-10T23:00:00Z', expires_at='2026-10-11T02:00:00Z'`);
+    const insights = await readInsights(pool, checkedAt);
+    const response = JSON.parse(JSON.stringify(insights));
+    assert.equal(validResponse('insights', 'GET', response), true);
+    assert.equal(validResponse('insights', 'GET', { ...response, activity: response.activity.slice(1) }), false);
+    assert.equal(validResponse('insights', 'GET', { ...response, storageBytes: -1 }), false);
+    assert.deepEqual(insights.activity[0], { day: '2026-09-27', accounts: 0, devices: 0, signingIn: 0 });
+    assert.deepEqual(insights.activity.at(-1), { day: '2026-10-10', accounts: 136, devices: 136, signingIn: 1 });
+    assert.equal(insights.accounts.pending, 28);
+    assert.equal(insights.devices.rotationRequired, 12);
+    assert.equal(insights.devices.unknownProtection, 35);
+    assert.ok(insights.storageBytes > 0);
+    assert.deepEqual(Object.keys(insights).sort(), ['accounts', 'activity', 'checkedAt', 'devices', 'storageBytes']);
     const target = await readDirectory(pool, 'invitations', input('invitations', { q: 'pending@example.invalid' }));
     assert.equal(target.total, 1);
     assert.equal(target.invitations[0].id, invitationId);

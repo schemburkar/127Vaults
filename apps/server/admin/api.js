@@ -52,6 +52,13 @@ export function validResponse(path, method, value) {
         && optionalTimestamp(value.backup.lastAttemptAt) && (value.backup.lastAttemptOutcome == null || ['success','failed'].includes(value.backup.lastAttemptOutcome))
         && (value.backup.lastAttemptOperation == null || ['backup','restore'].includes(value.backup.lastAttemptOperation)));
   }
+  if (kind === 'insights') return timestamp(value.checkedAt) && integer(value.storageBytes)
+    && object(value.accounts) && ['pending', 'suspended', 'blocked'].every(key => integer(value.accounts[key]))
+    && object(value.devices) && ['pending', 'rotationRequired', 'stale', 'unknownProtection'].every(key => integer(value.devices[key]))
+    && Array.isArray(value.activity) && value.activity.length === 14 && value.activity.every((day, index) =>
+      object(day) && text(day.day) && /^\d{4}-\d{2}-\d{2}$/.test(day.day) && timestamp(day.day)
+      && (index === 0 || Date.parse(day.day) - Date.parse(value.activity[index - 1].day) === 86_400_000)
+      && ['accounts', 'devices', 'signingIn'].every(key => integer(day[key])));
   if (kind === 'actions') return value.suspended === true || value.reactivated === true || value.authenticationUnlocked === true || value.revoked === true
     || value.cancelled === true || ['user', 'admin'].includes(value.role) || value.acceptanceRequired === true && text(value.grantId) && timestamp(value.expiresAt)
     || text(value.invitationId) && timestamp(value.expiresAt) && integer(value.seatCount) && /^127V-I1-[A-Za-z0-9_-]{43}$/.test(value.token);

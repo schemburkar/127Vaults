@@ -49,11 +49,13 @@ test('admin sign-in is separate, read-only, and CSRF protected', async () => {
   const before = await fetch(`${base}/api/admin/users`);
   assert.equal(before.status, 401);
   assert.equal((await fetch(`${base}/api/admin/invitations`)).status, 401);
+  assert.equal((await fetch(`${base}/api/admin/insights`)).status, 401);
   const wrongOrigin = await fetch(`${base}/api/admin/session`, { method: 'POST', headers: { Origin: 'https://evil.invalid', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'localowner', password }) });
   assert.equal(wrongOrigin.status, 403);
   const login = await fetch(`${base}/api/admin/session`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'localowner', password }) });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`${base}/api/admin/insights?account=alice`, { headers: { Cookie: cookie } })).status, 400);
   const { csrf, role } = await login.json();
   assert.equal(role, 'owner');
   assert.equal((await fetch(`${base}/api/admin/client-downloads`,{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,403);
@@ -114,6 +116,7 @@ test('private-LAN mode blocks the admin surface', async () => {
   await once(blocked, 'listening');
   const response = await fetch(`http://127.0.0.1:${blocked.address().port}/admin`);
   assert.equal(response.status, 403);
+  assert.equal((await fetch(`http://127.0.0.1:${blocked.address().port}/api/admin/insights`)).status, 403);
   await new Promise(resolve => blocked.close(resolve));
 });
 
