@@ -28,7 +28,11 @@ test('unlock form submits once and refuses repeated submissions while busy or en
     assert.equal(calls, expected);
     assert.equal(prevented, 1);
   }
-  assert.match(source, /<Button type="submit" disabled=\{busy \|\| enrolling\}>/);
+  const disabled = handler('Button', 'disabled', text => text.includes('type="submit"') && text.includes('enrolling'));
+  assert.equal(disabled({ busy: false, enrolling: false, desktopInfo: undefined }), undefined);
+  assert.equal(disabled({ busy: true, enrolling: false, desktopInfo: undefined }), true);
+  assert.equal(disabled({ busy: false, enrolling: true, desktopInfo: undefined }), true);
+  assert.equal(disabled({ busy: false, enrolling: false, desktopInfo: { credentialRotationPending: true } }), true);
 });
 
 test('Escape and dismiss button keep the search query; typing reopens suggestions', () => {
