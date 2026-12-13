@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -60,6 +62,64 @@ test('options reject typos, duplicate flags, missing values and invalid network 
   for (const endpoint of ['localhost', '127.0.0.1', '10.0.0.1', '192.168.1.20', '172.16.0.1', '172.31.255.254']) {
     assert.equal(parseOptions(['--endpoint', endpoint]).engine, 'podman');
   }
+});
+
+test('host launcher opens named maintenance and recovery tasks with Docker selected', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaults-launcher-tasks-'));
+  const directory = join(root, 'bundle');
+  try {
+    await mkdir(directory);
+    const questions = [];
+    const answers = [join(root, 'missing-key'), join(root, 'backup-destination'), 'NO'];
+    const ask = async question => {
+      questions.push(question);
+      return answers.shift();
+    };
+    await assert.rejects(main(['maintain', 'backup', '--docker'], { directory, ask, log: () => {} }), /Cancelled/);
+    assert.match(questions[0], /backup key/i);
+    assert.ok(questions.every(question => !question.includes('Container engine')));
+    await assert.rejects(main(['maintain', 'unknown'], { directory, ask }), /Unknown maintenance task/);
+    await assert.rejects(main(['recover', 'cloud', '--docker', '--docker'], { directory, ask }), /Use maintain/);
+    await writeFile(join(directory, '.env'), '');
+    await assert.rejects(main(['recover', 'cloud', '--docker'], { directory, ask, log: () => {} }), /fresh extracted verified bundle/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('host launcher uses its installer-managed runtime and preserves arguments', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vaults launcher '));
+  const windows = process.platform === 'win32';
+  const name = windows ? 'install.ps1' : 'install.sh';
+  try {
+    const directory = join(root, 'server-10000000-0000-4000-8000-000000000001', 'app', 'server bundle');
+    const runtime = join(root, 'runtime');
+    await mkdir(directory, { recursive: true });
+    await mkdir(runtime);
+    await copyFile(process.execPath, join(runtime, windows ? 'node.exe' : 'node'));
+    await copyFile(new URL(name, import.meta.url), join(directory, name));
+    await writeFile(join(directory, 'install.mjs'), 'console.log(JSON.stringify([process.execPath, ...process.argv.slice(2)]));');
+    const args = ['maintain', 'backup-cloud', '--docker'];
+    const launcher = windows ? 'powershell.exe' : 'sh';
+    const prefix = windows ? ['-NoProfile', '-File'] : [];
+    const { stdout } = await promisify(execFile)(launcher, [...prefix, join(directory, name), ...args], {
+      env: { ...process.env, VAULTS_NODE: '' },
+    });
+    const [nodePath, ...received] = JSON.parse(stdout);
+    assert.equal(nodePath.toLowerCase(), join(runtime, windows ? 'node.exe' : 'node').toLowerCase());
+    assert.deepEqual(received, args);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('host launcher forwards identity and license operations to the selected container engine', async () => {
+  const commands = [];
+  const dependencies = harness({ log: () => {}, runOperator: async (_program, args) => commands.push(args) });
+  const licensePath = join(tmpdir(), 'my signed license.json');
+  assert.equal(await main(['identify', '--docker'], dependencies), 0);
+  assert.equal(await main(['license', '--file', licensePath, '--docker'], dependencies), 0);
+  assert.deepEqual(commands, [
+    ['server.mjs', 'install', 'identify', '--docker'],
+    ['server.mjs', 'install', 'license', '--docker', '--file', licensePath],
+  ]);
+  await assert.rejects(main(['license', '--file', '--docker'], dependencies), /Use license/);
 });
 
 test('options keep identity outside the bundle and preserve argument boundaries', () => {

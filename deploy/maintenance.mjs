@@ -192,7 +192,14 @@ export async function installSchedule(config,configFile,{run=localRun,platform=p
   }
   return definition;
 }
-export async function maintenanceWizard(directory,{ask,run=localRun,log=console.log,verify}={}) {
+const tasks = new Map([
+  ['schedule', '1'], ['backup', '2'], ['renew-https', '3'], ['update', '4'], ['restore-local', '5'],
+  ['rehearse', '6'], ['backup-cloud', '7'], ['schedule-cloud', '8'], ['restore-cloud', '9'],
+]);
+
+export async function maintenanceWizard(directory,{ask,run=localRun,log=console.log,verify,task,selectedEngine}={}) {
+  const selectedTask = task === undefined ? undefined : tasks.get(task);
+  if (task !== undefined && !selectedTask) throw Error('Unknown maintenance task. Run maintain without a task to see the menu.');
   let reader;
   if(!ask) {
     if(!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Maintenance wizard needs a local interactive terminal.');
@@ -202,8 +209,8 @@ export async function maintenanceWizard(directory,{ask,run=localRun,log=console.
   const absolute=async question=>{const value=await ask(question);if(!pathValue(value))throw Error('Supply an absolute local path.');return resolve(value);};
   try {
     log('Server maintenance: keys remain on this computer. Keep a separate safe copy of the backup key. No backup is useful until restoration has been rehearsed.');
-    const action=await ask('Choose: 1 daily backups, 2 backup now, 3 renew HTTPS certificate, 4 update preview, 5 restore local backup, 6 isolated restore rehearsal, 7 cloud backup now, 8 daily cloud backups, 9 restore cloud backup:');
-    const engine=(await ask('Container engine (podman/docker):'))||'podman';
+    const action=selectedTask ?? await ask('Choose: 1 daily backups, 2 backup now, 3 renew HTTPS certificate, 4 update preview, 5 restore local backup, 6 isolated restore rehearsal, 7 cloud backup now, 8 daily cloud backups, 9 restore cloud backup:');
+    const engine=selectedEngine ?? ((await ask('Container engine (podman/docker):')) || 'podman');
     if(!['podman','docker'].includes(engine))throw Error('Invalid container engine.');
     if (['1','2','7','8'].includes(action)) {
       const scheduled = action === '1' || action === '8';
@@ -292,7 +299,7 @@ export async function maintenanceWizard(directory,{ask,run=localRun,log=console.
   } finally {reader?.close();}
 }
 export async function runMaintenance(args) {
-  if(args.length!==3 || args[0]!=='run' || args[1]!=='--config' || !pathValue(args[2]))throw Error('Use maintenance run --config <absolute settings file>. For guided setup use node install.mjs maintain.');
+  if(args.length!==3 || args[0]!=='run' || args[1]!=='--config' || !pathValue(args[2]))throw Error('Use maintenance run --config <absolute settings file>. For guided setup use maintain with the host launcher.');
   const info=await lstat(args[2]);if(!info.isFile() || info.isSymbolicLink() || info.size>8192 || process.platform!=='win32'&&(info.mode&0o077))throw Error('Invalid or unprotected maintenance settings file.');
   const config=JSON.parse(await readFile(args[2],'utf8'));console.log('Encrypted backup: '+await runScheduledBackup(config));
 }

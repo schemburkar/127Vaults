@@ -57,4 +57,4 @@ Run `pnpm --filter @127vaults/server test:admin:database` for the actual Postgre
 
 In hot-reload development, port `12781` is the internal backend transport, not a separate admin site. Direct browser requests to that port fail the configured Host check with `forbidden`. Use `https://127.0.0.1:12780/admin/` through the same proxy as the vault app.
 
-Local guided maintenance is available through `node install.mjs maintain` in the extracted server bundle. Backups now retain latest-attempt outcome alongside earlier verified backup and isolated-restore dates. Scheduling, certificate renewal, update and guarded new-target recovery remain local operator ceremonies; keys and host command execution are not exposed through the browser.
+Open a terminal in the installed server bundle on the host. For the maintenance menu, run `.\install.ps1 maintain` in Windows PowerShell or `sh ./install.sh maintain` on Linux or macOS. Maintenance & updates shows a command for each task. Use `recover local` or `recover cloud` with the same launcher in a fresh bundle to recover while Server Admin is unavailable. Add `--docker` to select Docker directly or choose the engine in the wizard.

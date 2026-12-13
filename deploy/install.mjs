@@ -216,15 +216,21 @@ export async function main(args, dependencies = {}) {
   const directory = dependencies.directory ?? import.meta.dirname;
   const log = dependencies.log ?? console.log;
   const [action = 'help', ...options] = args;
-  if (action === 'maintain') {
-    if (options.length) throw Error('The maintenance wizard takes no options.');
+  if (action === 'maintain' || action === 'recover') {
+    const selectedEngine = options.includes('--docker') ? 'docker' : undefined;
+    const tasks = [...options];
+    if (selectedEngine) tasks.splice(tasks.indexOf('--docker'), 1);
+    if (tasks.length > 1 || tasks[0]?.startsWith('--') || action === 'recover' && tasks.length && !['local', 'cloud'].includes(tasks[0])) {
+      throw Error('Use maintain [task] [--docker] or recover [local|cloud] [--docker].');
+    }
+    const task = action === 'recover' ? 'restore-' + (tasks[0] ?? 'local') : tasks[0];
     const module = existsSync(resolve(directory,'lib/maintenance.mjs')) ? new URL('./lib/maintenance.mjs',import.meta.url) : new URL('./maintenance.mjs',import.meta.url);
-    await (await import(module)).maintenanceWizard(resolve(directory),{verify,...dependencies});
+    await (await import(module)).maintenanceWizard(resolve(directory),{verify,...dependencies,task,selectedEngine});
     return 0;
   }
   if (action === 'help' || action === '--help') {
-    log('Guided backups, certificate renewal, update preview and new-target restore: node install.mjs maintain');
-    log('127Vaults private test server\nUse: install.ps1 / bash install.sh <command> [options]\nCommands: verify, doctor, setup, start, status, bootstrap, stop, upgrade\nOptions: --docker, --compose-provider <path>, --endpoint <private IPv4>, --private-dir <path>, --tailscale\nupgrade requires --from <old bundle>, --backup-dir <new backup directory>, --backup-key-file <key path>.\ndoctor --json emits a redacted prerequisite report. Each external probe has a 15-second deadline.\nsetup creates a fresh identity, loads images and starts the server. Existing .env is preserved.');
+    log('Open the host maintenance menu with maintain, or use recover cloud to start cloud recovery directly.');
+    log('127Vaults private test server\nUse: install.ps1 / sh install.sh <command> [options]\nCommands: verify, doctor, setup, start, status, identify, license, bootstrap, stop, upgrade, maintain, recover\nOptions: --docker, --compose-provider <path>, --endpoint <private IPv4>, --private-dir <path>, --tailscale\nupgrade requires --from <old bundle>, --backup-dir <new backup directory>, --backup-key-file <key path>.\ndoctor --json emits a redacted prerequisite report. Each external probe has a 15-second deadline.\nsetup creates a fresh identity, loads images and starts the server. Existing .env is preserved.');
     return 0;
   }
   if (action === 'upgrade') {
@@ -246,7 +252,14 @@ export async function main(args, dependencies = {}) {
     log('Upgrade verified. Existing identity, users, license and database volume preserved. Verify an authenticated client sync before removing the prior bundle.');
     return 0;
   }
-  if (!['verify', 'doctor', 'setup', 'start', 'status', 'bootstrap', 'stop'].includes(action)) throw Error('Unknown command. Use --help.');
+  if (!['verify', 'doctor', 'setup', 'start', 'status', 'identify', 'license', 'bootstrap', 'stop'].includes(action)) throw Error('Unknown command. Use --help.');
+  let licenseFile;
+  if (action === 'license') {
+    const index = options.indexOf('--file');
+    if (index === -1 || !options[index + 1] || options[index + 1].startsWith('--') || /[\r\n\0]/.test(options[index + 1])) throw Error('Use license --file <license.json>.');
+    [, licenseFile] = options.splice(index, 2);
+    licenseFile = resolve(licenseFile);
+  }
   const parsed = parseOptions(options, { directory });
   if (parsed.json && action !== 'doctor') throw Error('--json is supported only for doctor.');
   if (action === 'doctor') {
@@ -263,7 +276,7 @@ export async function main(args, dependencies = {}) {
   const resolvedOptions = await prerequisites(options, { ...dependencies, directory,
     ...(!['setup', 'start'].includes(action) ? { inspectState: null } : {}) });
   log('Bundle checksums and prerequisites verified.');
-  const operator = command => (dependencies.runOperator ?? run)(process.execPath, ['server.mjs', 'install', command, ...resolvedOptions], directory);
+  const operator = command => (dependencies.runOperator ?? run)(process.execPath, ['server.mjs', 'install', command, ...resolvedOptions, ...(licenseFile ? ['--file', licenseFile] : [])], directory);
   if (action === 'setup') {
     if (!existsSync(resolve(directory, '.env'))) {
       const check = dependencies.checkPublication ?? (await import(existsSync(new URL('./lib/private-network.mjs', import.meta.url))

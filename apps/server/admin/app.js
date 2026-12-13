@@ -210,15 +210,15 @@ function backups() {
 }
 function placeholder(name) { return `<section class="panel empty-state"><h2>${escapeHtml(name)} is coming later</h2><p>This area is reserved for a reviewed administration workflow.</p></section>`; }
 const maintenanceTasks = [
-  [2, 'Back up now', 'Create an encrypted database backup.'],
-  [1, 'Schedule daily backups', 'Set up recurring encrypted backups.'],
-  [6, 'Rehearse a restore', 'Verify a backup in an isolated database.'],
-  [3, 'Renew HTTPS certificate', 'Renew the server certificate using the existing CA.'],
-  [4, 'Preview a server update', 'Review upgrade checks and expected downtime.'],
-  [5, 'Recover to a new installation', 'Restore a backup to a separate destination.'],
-  [7, 'Back up to cloud', 'Upload encrypted backups to your Amazon S3 bucket or Azure Blob container.'],
-  [8, 'Schedule cloud backups', 'Create and upload an encrypted backup pair daily.'],
-  [9, 'Restore from cloud', 'Download and verify a snapshot before restoring to a new installation.'],
+  [2, 'Back up now', 'Create an encrypted database backup.', 'maintain backup'],
+  [1, 'Schedule daily backups', 'Set up recurring encrypted backups.', 'maintain schedule'],
+  [6, 'Rehearse a restore', 'Verify a backup in an isolated database.', 'maintain rehearse'],
+  [3, 'Renew HTTPS certificate', 'Renew the server certificate using the existing CA.', 'maintain renew-https'],
+  [4, 'Preview a server update', 'Review upgrade checks and expected downtime.', 'maintain update'],
+  [5, 'Recover to a new installation', 'Restore a backup to a separate destination.', 'recover local'],
+  [7, 'Back up to cloud', 'Upload encrypted backups to your Amazon S3 bucket or Azure Blob container.', 'maintain backup-cloud'],
+  [8, 'Schedule cloud backups', 'Create and upload an encrypted backup pair daily.', 'maintain schedule-cloud'],
+  [9, 'Restore from cloud', 'Download and verify a snapshot before restoring to a new installation.', 'recover cloud'],
 ];
 
 function maintenance() {
@@ -233,25 +233,25 @@ function maintenance() {
 }
 
 function showMaintenanceTask(trigger) {
-  const [id, label] = maintenanceTasks.find(([id]) => String(id) === trigger.dataset.maintenance);
+  const [id, label, , command] = maintenanceTasks.find(([id]) => String(id) === trigger.dataset.maintenance);
   const dialog = document.createElement('dialog');
   dialog.setAttribute('aria-labelledby', 'maintenance-title');
   dialog.innerHTML = `<div class="dialog-head"><h2 id="maintenance-title">${label}</h2><form method="dialog"><button class="button" autofocus>Close</button></form></div>
-    <ol class="list"><li>${id === 4 || id === 9 ? 'Open a fresh, verified server bundle on the server computer.' : 'Open the extracted server bundle on the server computer.'}</li>
-    ${id >= 7 ? '<li>Install rclone and configure an S3 or Azure Blob remote on the host.</li>' : ''}
-    <li>Run the maintenance command using the Node executable provided by the installer if needed.</li>
-    <li>Choose option <strong>${id}</strong> and review the plan before confirming.</li></ol>
-    <label class="field">Maintenance command<input class="mono" readonly value="node install.mjs maintain"></label>
-    <div class="dialog-actions"><button class="button primary" type="button" id="copy-maintenance">Copy command</button>${id === 4 ? '<a href="https://manage.127vaults.com/" rel="noreferrer">Open downloads in Manage</a>' : ''}</div>
+    <p>${[4, 5, 9].includes(id) ? 'Open a terminal in a fresh, verified server bundle.' : 'Open a terminal in the server bundle on the host.'} Run the launcher there.</p>
+    ${id >= 7 ? '<p>Configure an S3 or Azure Blob remote in rclone on the host.</p>' : ''}
+    <p class="muted">Add <code>--docker</code> to select Docker directly, or choose Docker or Podman when prompted.</p>
+    ${[['Windows PowerShell', '.\\install.ps1'], ['Linux or macOS', 'sh ./install.sh']].map(([platform, launcher]) => `<label class="field">${platform}<input class="mono" readonly value="${launcher} ${command}"></label>
+      <button class="button" type="button" data-copy-launcher aria-label="Copy command for ${platform}">Copy command</button>`).join('')}
+    ${id === 4 ? '<p><a href="https://manage.127vaults.com/" rel="noreferrer">Open downloads in Manage</a></p>' : ''}
     <p class="footnote" role="status"></p>`;
   root.append(dialog);
   dialog.addEventListener('close', () => { dialog.remove(); (trigger.isConnected ? trigger : document.querySelector('#page-title'))?.focus(); }, { once: true });
-  dialog.querySelector('#copy-maintenance').onclick = async () => {
-    const input = dialog.querySelector('input');
+  dialog.querySelectorAll('[data-copy-launcher]').forEach(button => button.onclick = async () => {
+    const input = button.previousElementSibling.querySelector('input');
     const status = dialog.querySelector('[role="status"]');
     try { await navigator.clipboard.writeText(input.value); status.textContent = 'Command copied.'; }
     catch { input.focus(); input.select(); status.textContent = 'Copy the selected command.'; }
-  };
+  });
   dialog.showModal();
 }
 

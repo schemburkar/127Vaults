@@ -246,7 +246,7 @@ pub fn check_fresh_port(endpoint: Option<&str>, tailscale: bool) -> Result<()> {
 fn require_single_running(ids: &str, service: &str, directory: &Path) -> Result<String> {
     let ids: Vec<_> = ids.split_whitespace().collect();
     if ids.len() != 1 {
-        return Err(format!("Existing installation needs exactly one running {service} container (found {}). Start/recover the existing bundle at {} with node install.mjs start, then rerun. No upgrade or license change was started; do not initialize a replacement server", ids.len(), directory.display()).into());
+        return Err(format!("Existing installation needs exactly one running {service} container (found {}). Open {} and use the server launcher with start, then rerun. No upgrade or license change was started; do not initialize a replacement server", ids.len(), directory.display()).into());
     }
     Ok(ids[0].into())
 }
@@ -445,7 +445,7 @@ mod tests {
                 let error = require_single_running(ids, service, directory)
                     .unwrap_err()
                     .to_string();
-                assert!(error.contains("node install.mjs start"));
+                assert!(error.contains("server launcher with start"));
                 assert!(error.contains("No upgrade or license change was started"));
             }
             assert_eq!(

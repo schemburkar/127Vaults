@@ -1230,6 +1230,13 @@ fn execute(mut args: Args) -> Result<()> {
         cliclack::log::success(format!("{} package installed", product.name()))?;
     }
     if let Some(directory) = server_directory {
+        cliclack::note(
+            "Server bundle folder",
+            format!(
+                "{}\nKeep this folder for maintenance on the server host. Open Server Admin → Maintenance & updates for launcher commands.",
+                directory.display()
+            ),
+        )?;
         guide_server_owner(
             &state,
             &root,

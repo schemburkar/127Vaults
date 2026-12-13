@@ -167,7 +167,8 @@ try {
   await screenshot('maintenance-desktop');
   const update = page.getByRole('button', { name: 'Open instructions for preview a server update' });
   await update.click();
-  assert.equal(await page.getByLabel('Maintenance command').inputValue(), 'node install.mjs maintain');
+  assert.equal(await page.getByLabel('Windows PowerShell', { exact: true }).inputValue(), '.\\install.ps1 maintain update');
+  assert.equal(await page.getByLabel('Linux or macOS', { exact: true }).inputValue(), 'sh ./install.sh maintain update');
   await page.getByRole('link', { name: 'Open downloads in Manage' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await update.evaluate(button => button === document.activeElement), true);
@@ -341,7 +342,8 @@ try {
   assert.equal(await page.getByLabel('Latest snapshot ID').inputValue(), cloudSnapshot);
   await page.getByRole('button', { name: 'Restore from cloud', exact: true }).click();
   const cloudRestore = page.getByRole('dialog', { name: 'Restore from cloud' });
-  assert.match(await cloudRestore.textContent(), /Choose option 9/);
+  assert.equal(await cloudRestore.getByLabel('Windows PowerShell', { exact: true }).inputValue(), '.\\install.ps1 recover cloud');
+  assert.equal(await cloudRestore.getByLabel('Linux or macOS', { exact: true }).inputValue(), 'sh ./install.sh recover cloud');
   await cloudRestore.getByRole('button', { name: 'Close', exact: true }).click();
   await waitText('h2', 'Current backup status');
   await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
