@@ -8,15 +8,22 @@ const row={name:asset.name,size:bytes.length,digest:`sha256:${sha256}`,state:'up
 test('experimental Mac assets require matching provenance, experimental designation and verified archive bytes', async () => {
  const deps = { verifyRelease: async directory => {
    const product = directory.includes('desktop') ? 'desktop' : 'installer';
-   return { product, platform: 'macos-x64', packageVersion: '0.1.24', sourceRevision: revision,
+   const platform = directory.endsWith('macos-arm64') ? 'macos-arm64' : 'macos-x64';
+   return { product, platform, packageVersion: '0.1.24', sourceRevision: revision,
      experimentalMac: true, sourceDirty: false, files: [{
-       name: product === 'desktop' ? '127vaults-desktop-0.1.24-macos-x64-experimental.zip' : '127vaults-installer-0.1.24-macos-x64.tar.gz',
+       name: product === 'desktop' ? `127vaults-desktop-0.1.24-${platform}-experimental.zip` : `127vaults-installer-0.1.24-${platform}.tar.gz`,
        sizeBytes: bytes.length, sha256,
      }] };
  }, readFile: async () => bytes };
  const assets = await experimentalMacAssets('output', 'v0.1.24', revision, deps);
  assert.equal(assets.length, 3);
  assert.match(assets[2].bytes.toString(), /macos-x64-experimental.zip/);
+ const armAssets = await experimentalMacAssets('output', 'v0.1.24', revision, deps, 'macos-arm64');
+ assert.deepEqual(armAssets.map(asset => asset.name), [
+   '127vaults-installer-0.1.24-macos-arm64.tar.gz',
+   '127vaults-desktop-0.1.24-macos-arm64-experimental.zip',
+   '127vaults-0.1.24-experimental-macos-arm64-SHA256SUMS.txt',
+ ]);
  await assert.rejects(experimentalMacAssets('output', 'v0.1.24', 'b'.repeat(40), deps), /version\/source/);
  await assert.rejects(experimentalMacAssets('output', 'v0.1.24', revision, { ...deps, readFile: async () => Buffer.from('corrupt') }), /changed/);
  await assert.rejects(experimentalMacAssets('output', 'v0.1.24', revision, { ...deps,

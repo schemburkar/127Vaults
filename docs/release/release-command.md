@@ -137,14 +137,20 @@ publishes Cloudflare and GitHub through the existing scripts, retains private
 receipts, and verifies that the exact package source remains on pushed main. See
 [self-hosted runner and workflow setup](self-hosted-runner.md).
 
-The workflow first builds experimental Intel Mac Desktop and meta-installer
-packages on `macos-15-intel`, using the same source and coordinated version.
-The workstation verifies their source manifests and archive hashes before
-importing them into the coordinated ten-package set and private R2 catalogue.
+Build and verify Intel Desktop and installer on the local Intel Mac at the
+exact source commit. Before dispatch, copy the output over a private channel
+into `C:\Projects\127Vaults-Releases\intel-mac-packages\SOURCE_COMMIT`
+on the Windows workstation. Keep the staging directory writable only by
+trusted release operators. The workstation verifies these packages before
+building Windows and Linux. Only after those stages pass does the hosted
+`macos-15` runner build Apple Silicon Desktop and installer. That job runs
+package architecture, signature, version and checksum checks, with full ARM
+tests available in the separate Mac check workflow. Windows imports the
+encrypted ARM handoff and seals the twelve-package set for acceptance.
 The Windows packaging, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
 to prepare the Rust WASM target and check or install the pinned checkout-local
 `wasm-bindgen` generator. Site publication uses the same preflight.
-Both archives and their checksum list are also attached to GitHub.
+The Intel and Apple Silicon archives and each architecture’s checksum list are also attached to GitHub.
 These builds use production profiles. Desktop is ad-hoc signed and requires
 manual macOS approval, with installation guidance in the versioned notes.
 Manage and Admin list the Mac packages from the same protected catalogue.
@@ -159,12 +165,13 @@ the production job.
 
 ## Complete installer set and Cloudflare publication
 
-The Actions workflow supplies the verified Intel Mac packages automatically.
-For a local coordinated build, first build both Mac packages from the same
-commit and version using `scripts/release/experimental-mac.mjs` on an Intel Mac.
-Set `macPackages` in the private release-set configuration to the transferred
-output root containing `desktop/VERSION/macos-x64` and
-`installer/VERSION/macos-x64`. Then use these commands on the Windows build host:
+For a direct local coordinated build, prepare the Desktop and installer pairs
+for both Mac architectures from the same commit and version using
+`scripts/release/experimental-mac.mjs`. Set `macPackages` in the private
+release-set configuration to the transferred root containing the
+`macos-arm64` and `macos-x64` directories under both `desktop/VERSION`
+and `installer/VERSION`. For separate roots, set `intelMacPackages` to the
+Intel root and `macPackages` to the ARM root. Then run on Windows:
 
 ```powershell
 .\release-set.ps1 build
@@ -173,8 +180,7 @@ output root containing `desktop/VERSION/macos-x64` and
 
 `build` pins committed HEAD and selects one coordinated version above every
 component in the active private catalogue (including the installer), and prepares server/web/admin, Windows/Linux desktop,
-Windows/Linux CLI and the Chromium extension, and imports the verified Intel
-Mac Desktop and installer packages. It runs the existing product gates,
+Windows/Linux CLI and the Chromium extension, and imports the verified Mac Desktop and installer packages for both architectures. It runs the existing product gates,
 website/Cloudflare tests, checks the adopted agreements inside every package, and
 rehearses an isolated server upgrade from the active package plus backup/restore
 and signed-license preservation. Existing installations are left running. A set

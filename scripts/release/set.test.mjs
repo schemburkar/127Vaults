@@ -17,6 +17,7 @@ const revision = 'a'.repeat(40);
 const present = path => access(path).then(() => true, () => false);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const save = (path, value) => writeFile(path, JSON.stringify(value));
+const macPlatforms = ['macos-x64', 'macos-arm64'];
 const platforms = [['extension','chromium'],['desktop','windows'],['desktop','linux'],['cli','windows'],['cli','linux'],['server','linux-amd64']];
 
 async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
@@ -27,9 +28,9 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
   async function release(directory, product, platform, version, issuerKeys = issuer) {
     await mkdir(directory, { recursive: true });
     const extension = { server: 'tar.gz', extension: 'zip', cli: 'zip', desktop: 'exe', installer: 'zip' }[product];
-    const name = platform === 'macos-x64' ? product === 'desktop'
-      ? `127vaults-desktop-${version}-macos-x64-experimental.zip`
-      : `127vaults-installer-${version}-macos-x64.tar.gz`
+    const name = macPlatforms.includes(platform) ? product === 'desktop'
+      ? `127vaults-desktop-${version}-${platform}-experimental.zip`
+      : `127vaults-installer-${version}-${platform}.tar.gz`
       : `127vaults-${product}-${version}-${platform}.${extension}`;
     const files = [];
     for (const [file, bytes] of [[name, Buffer.from(name)], ['LICENSE.md', Buffer.from('Source terms\n')], ['COMMERCIAL-LICENSE.md', Buffer.from('Commercial terms\n')]]) {
@@ -38,7 +39,7 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
     await writeFile(join(directory, 'SHA256SUMS'), files.map(f => `${f.sha256}  ${f.name}\n`).join(''));
     await save(join(directory, 'release.json'), { schemaVersion: 1, status: 'complete', channel: 'private-test', signed: false,
       product, platform, packageVersion: version, sourceRevision: revision, requestedSourceRevision: revision,
-      ...(platform === 'macos-x64' ? { experimentalMac: true } : {}),
+      ...(macPlatforms.includes(platform) ? { experimentalMac: true } : {}),
       inputFingerprint: 'b'.repeat(64), files, ...(product === 'server' ? { issuerPublicKeys: issuerKeys } : {}) });
   }
   async function catalogue({ releaseDirectories }) {
@@ -68,7 +69,7 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
     deploymentConfig: join(root, 'config.json'), pointer: join(root, 'latest.json') };
   await writeFile(settings.composeProvider, ''); await writeFile(settings.sevenZip, ''); await save(settings.deploymentConfig, active);
   for (const product of ['desktop', 'installer']) {
-    await release(join(settings.macPackages, product, targetVersion, 'macos-x64'), product, 'macos-x64', targetVersion);
+    for (const platform of macPlatforms) await release(join(settings.macPackages, product, targetVersion, platform), product, platform, targetVersion);
   }
   const deps = { hostPlatform: 'win32', git: async (_repo, args) => args[0] === 'rev-parse' ? revision : '',
     createPlan: async () => ({ packageVersion: '0.1.0' }), checkLocalCatalogue, verifyRelease, catalogueIdentity, experimentalMacAssets,
@@ -76,7 +77,7 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
     loadSecrets: async () => ({ OPERATOR_TOKEN: 'private-token' }), auditPublication: async () => calls.push('audit'),
     prepareTrialCatalogue: catalogue,
     runRelease: async r => { calls.push(`build:${r.product}/${r.platform}`); await release(join(r.outputRoot, r.product, r.version, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform), r.product, r.product === 'server' ? 'linux-amd64' : r.product === 'extension' ? 'chromium' : r.platform, r.version, r.issuerPublicKeys ? await json(r.issuerPublicKeys) : issuer); },
-    verifyEmbeddedAgreements: async dirs => { assert.equal(dirs.length, 10); calls.push('embedded'); },
+    verifyEmbeddedAgreements: async dirs => { assert.equal(dirs.length, 12); calls.push('embedded'); },
     execute: async (command, args) => {
       if (command === 'podman' && args[0] === 'machine') return JSON.stringify([{ ConnectionInfo: { PodmanPipe: { Path: '\\\\.\\pipe\\fixture' } } }]);
       if (args[0]?.endsWith('server-release-smoke.mjs')) {
@@ -103,7 +104,7 @@ async function fixture(t, { baselineVersion, targetVersion = '0.1.3' } = {}) {
 test('set preview coordinates versions without creating outputs or publishing', async t => {
   const f = await fixture(t); const p = await buildSet({ ...f.request, plan: true }, f.settings, f.active, f.deps);
   assert.deepEqual(new Set(Object.values(p.versions)), new Set(['0.1.3']));
-  assert.equal(p.releaseDirectories.length, 10); assert.ok(p.releaseDirectories.every(dir => dir.includes(join('0.1.3', '')))); assert.equal(await present(p.directory), false); assert.deepEqual(f.calls, []);
+  assert.equal(p.releaseDirectories.length, 12); assert.ok(p.releaseDirectories.every(dir => dir.includes(join('0.1.3', '')))); assert.equal(await present(p.directory), false); assert.deepEqual(f.calls, []);
   assert.throws(() => nextPatch('0.1.2.3'), /explicit/);
 });
 
@@ -120,7 +121,7 @@ test('failed build leaves no ready pointer and resume preserves completed packag
 
 test('Mac packages join the protected catalogue and missing or mismatched packages stop before builds', async t => {
   const f = await fixture(t);
-  await assert.rejects(buildSet(f.request, { ...f.settings, macPackages: null }, f.active, f.deps), /Supply verified Intel Mac/);
+  await assert.rejects(buildSet(f.request, { ...f.settings, macPackages: null }, f.active, f.deps), /Supply verified Intel and Apple Silicon Mac/);
   assert.deepEqual(f.calls, []);
   const manifest = join(f.settings.macPackages, 'desktop/0.1.3/macos-x64/release.json');
   const original = await json(manifest);
@@ -131,9 +132,27 @@ test('Mac packages join the protected catalogue and missing or mismatched packag
   const record = await buildSet(f.request, f.settings, f.active, f.deps);
   const catalogue = await json(record.catalogueFile);
   for (const product of ['desktop', 'installer']) {
-    assert.ok(catalogue.artifacts.some(asset => asset.product === product && asset.platform === 'macos-x64' && !asset.supporting));
+    for (const platform of macPlatforms) assert.ok(catalogue.artifacts.some(asset => asset.product === product && asset.platform === platform && !asset.supporting));
   }
-  assert.ok(!f.calls.some(call => call.endsWith('/macos-x64')));
+  assert.ok(!f.calls.some(call => macPlatforms.some(platform => call.endsWith('/' + platform))));
+});
+
+test('workstation packages before the ARM handoff and seal requires both Mac architectures', async t => {
+  const f = await fixture(t);
+  const stage = part => ({ ...f.request, action: 'package', packagePart: part });
+  for (const part of ['extension', 'desktop', 'cli', 'server', 'installer']) {
+    await buildSet(stage(part), { ...f.settings, macPackages: null }, f.active, f.deps);
+  }
+  const beforeSeal = f.calls.filter(call => call.startsWith('build:')).length;
+  assert.equal(beforeSeal, 8);
+  const manifest = join(f.settings.macPackages, 'installer/0.1.3/macos-arm64/release.json');
+  const original = await json(manifest);
+  await save(manifest, { ...original, sourceRevision: 'b'.repeat(40) });
+  await assert.rejects(buildSet(stage('seal'), f.settings, f.active, f.deps), /version\/source/);
+  await save(manifest, original);
+  await buildSet(stage('seal'), f.settings, f.active, f.deps);
+  assert.equal(f.calls.filter(call => call.startsWith('build:')).length, beforeSeal);
+  assert.equal((await buildSet({ ...f.request, action: 'accept' }, f.settings, f.active, f.deps)).status, 'tested');
 });
 
 test('embedded Mac app agreements are read from the signed app resources', async t => {

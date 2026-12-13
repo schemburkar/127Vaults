@@ -19,7 +19,8 @@ import { validateIssuerPublicKeys } from '../ops/issuer-key.mjs';
 
 const exists = async path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
-const components = [['extension', 'chromium'], ['desktop', 'windows'], ['desktop', 'linux'], ['cli', 'windows'], ['cli', 'linux'], ['server', 'linux-amd64'], ['installer', 'windows'], ['installer', 'linux'], ['desktop', 'macos-x64'], ['installer', 'macos-x64']];
+const components = [['extension', 'chromium'], ['desktop', 'windows'], ['desktop', 'linux'], ['cli', 'windows'], ['cli', 'linux'], ['server', 'linux-amd64'], ['installer', 'windows'], ['installer', 'linux'], ['desktop', 'macos-x64'], ['installer', 'macos-x64'], ['desktop', 'macos-arm64'], ['installer', 'macos-arm64']];
+const isMacPlatform = platform => ['macos-x64', 'macos-arm64'].includes(platform);
 const products = ['extension', 'desktop', 'cli', 'server', 'installer'];
 function setLabel(value) {
   labelValue(value);
@@ -68,7 +69,7 @@ export function retainPreviousMajors(catalogue, baseline, state) {
 export async function settingsFor(request) {
   const file = resolve(request.config || join(repository, '.cloudflare-deploy/release-set.json'));
   const value = await exists(file) ? await json(file) : {};
-  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile', 'macPackages', 'issuerPublicKeys', 'acceptanceIssuerPrivateKey', 'acceptanceAllowClassicalIssuer'];
+  const allowed = ['deploymentConfig', 'outputRoot', 'cacheRoot', 'wslDistro', 'wslUser', 'linuxCacheRoot', 'composeProvider', 'sevenZip', 'port', 'version', 'versions', 'r2CredentialsFile', 'macPackages', 'intelMacPackages', 'issuerPublicKeys', 'acceptanceIssuerPrivateKey', 'acceptanceAllowClassicalIssuer'];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw Error('Unknown release-set configuration field.');
   const path = (name, fallback) => resolve(dirname(file), value[name] || fallback);
   const settings = { deploymentConfig: path('deploymentConfig', 'config.json'),
@@ -81,6 +82,7 @@ export async function settingsFor(request) {
     port: value.port ?? 12935, version: value.version, versions: value.versions || {},
     r2CredentialsFile: value.r2CredentialsFile ? path('r2CredentialsFile') : null,
     macPackages: value.macPackages ? path('macPackages') : null,
+    intelMacPackages: value.intelMacPackages ? path('intelMacPackages') : null,
     issuerPublicKeys: value.issuerPublicKeys ? path('issuerPublicKeys') : null,
     acceptanceIssuerPrivateKey: value.acceptanceIssuerPrivateKey ? path('acceptanceIssuerPrivateKey') : null,
     acceptanceAllowClassicalIssuer: value.acceptanceAllowClassicalIssuer === true,
@@ -173,15 +175,18 @@ async function fixtureEnvironment(settings, deps) {
 }
 
 export async function buildSet(request, settings, active, deps = defaults) {
-  if (deps.hostPlatform !== 'win32' && !request.plan) throw Error('The coordinated release set requires the Windows build host with WSL and verified Intel Mac packages.');
+  if (deps.hostPlatform !== 'win32' && !request.plan) throw Error('The coordinated release set requires the Windows build host with WSL and verified Mac packages.');
   const plan = await planSet(request, settings, active, deps);
   if (request.plan) { console.log(JSON.stringify({ ...plan, baseline: undefined, remoteChanges: false }, null, 2)); return plan; }
   const packaging = request.action !== 'accept';
   const part = request.packagePart || null;
   if (part && (request.action !== 'package' || ![...products, 'seal'].includes(part))) throw Error('Invalid coordinated package part.');
-  if (packaging) {
-    if (!settings.macPackages) throw Error('Supply verified Intel Mac packages built from the same release source and version.');
-    await deps.experimentalMacAssets(settings.macPackages, `v${plan.versions.desktop}`, plan.revision);
+  const importMac = packaging && (!part || part === 'seal');
+  const intelMacRoot = settings.intelMacPackages ?? settings.macPackages;
+  if (importMac) {
+    if (!intelMacRoot || !settings.macPackages) throw Error('Supply verified Intel and Apple Silicon Mac packages from the same release source and version.');
+    await deps.experimentalMacAssets(intelMacRoot, `v${plan.versions.desktop}`, plan.revision);
+    await deps.experimentalMacAssets(settings.macPackages, `v${plan.versions.desktop}`, plan.revision, {}, 'macos-arm64');
   }
   await deploymentSource(plan.revision, deps);
   await deps.protectedDirectory(plan.directory);
@@ -209,8 +214,9 @@ export async function buildSet(request, settings, active, deps = defaults) {
         }
         await deps.execute(process.execPath, ['--test', ...tests]);
       }
-      for (const product of part === 'seal' ? [] : part ? [part] : products) {
-        const selected = components.filter(([p]) => p === product);
+      for (const product of part && part !== 'seal' ? [part] : products) {
+        const selected = components.filter(([p, platform]) => p === product
+          && (!part || part === 'seal' || !isMacPlatform(platform)));
         const complete = await Promise.all(selected.map(async ([p, platform]) => {
           const directory = join(settings.outputRoot, p, plan.versions[p], platform);
           if (!await exists(directory)) return false;
@@ -218,14 +224,15 @@ export async function buildSet(request, settings, active, deps = defaults) {
           if (p === 'server' && JSON.stringify(manifest.issuerPublicKeys) !== JSON.stringify(plan.issuerKeys)) throw Error('Existing server output has different issuer pins.');
           if (manifest.product !== p || manifest.platform !== platform || manifest.packageVersion !== plan.versions[p]
             || (manifest.requestedSourceRevision || manifest.sourceRevision) !== plan.revision
-            || (platform === 'macos-x64' && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
+            || (isMacPlatform(platform) && (!manifest.experimentalMac || manifest.sourceRevision !== plan.revision))) throw Error('Existing release output belongs to another build.');
           return true;
         }));
         for (let i = 0; i < selected.length; i++) {
           if (complete[i]) continue;
           const platform = selected[i][1];
-          if (platform === 'macos-x64') {
-            const source = join(settings.macPackages, product, plan.versions[product], platform);
+          if (part === 'seal' && !isMacPlatform(platform)) throw Error(`Complete ${product}/${platform} before sealing the release.`);
+          if (isMacPlatform(platform)) {
+            const source = join(platform === 'macos-x64' ? intelMacRoot : settings.macPackages, product, plan.versions[product], platform);
             const destination = join(settings.outputRoot, product, plan.versions[product], platform);
             const staged = destination + '.import-' + crypto.randomUUID();
             try {

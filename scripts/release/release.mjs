@@ -58,7 +58,7 @@ export async function snapshot(plan, attempt) {
 }
 export async function doctor(plan) {
   if (Number(process.versions.node.split('.')[0]) !== 24) throw Error('Release tooling requires Node.js 24.');
-  if (process.arch !== 'x64' && plan.product !== 'extension' && !(process.platform === 'darwin' && plan.product === 'desktop' && process.arch === 'arm64')) throw Error('This build requires x64, or Apple Silicon for Mac desktop.');
+  if (process.arch !== 'x64' && plan.product !== 'extension' && !(process.platform === 'darwin' && ['desktop', 'installer'].includes(plan.product) && process.arch === 'arm64')) throw Error('This build requires x64, or Apple Silicon for Mac desktop and installer.');
   const versions = { node: process.version, git: await execute('git', ['--version'], { capture: true, quiet: true }), platform: process.platform, architecture: process.arch };
   await execute('tar', ['--version'], { capture: true, quiet: true });
   if (process.platform !== 'win32' && plan.product === 'extension') await execute('zip', ['-v'], { capture: true, quiet: true });
@@ -97,7 +97,8 @@ export async function gates(plan, source) {
     await action();
     checks.push({ name, status: 'passed' });
   };
-  if (plan.product === 'installer') {
+  const armMacBuild = plan.experimentalMac && plan.platforms.includes('macos-arm64');
+  if (plan.product === 'installer' && !armMacBuild) {
     await record('subscription setup and resume tests', () => execute(process.execPath, ['--test', 'apps/installer/subscription-setup.test.mjs'], { cwd: source }));
     await record('Rust installer tests', () => execute('cargo', ['test', '--locked', '-p', 'vaults-installer'], { cwd: source }));
     await record('Rust installer lint', () => execute('cargo', ['clippy', '--locked', '-p', 'vaults-installer', '--all-targets', '--', '-D', 'warnings'], { cwd: source }));
@@ -113,7 +114,7 @@ export async function gates(plan, source) {
     await record('extension runtime syntax', async () => { for (const name of scripts) await execute(process.execPath, ['--check', join(directory, name)], { quiet: true }); });
     await record('extension tests', async () => execute(process.execPath, ['--test', ...await testFiles(source, 'apps/extension/test')], { cwd: source }));
   }
-  if (['desktop', 'cli'].includes(plan.product)) {
+  if (!armMacBuild && ['desktop', 'cli'].includes(plan.product)) {
     if (plan.product === 'desktop') {
       await record('desktop types and native check', () => pnpm(['--filter', '@127vaults/desktop', 'check'], { cwd: source }));
       await record('desktop tests', async () => execute(process.execPath, ['--test', ...await testFiles(source, 'apps/desktop/test')], { cwd: source }));
@@ -158,6 +159,12 @@ async function build(plan, platform, attempt) {
   if (plan.product === 'installer') await packageInstaller(stage, options);
   if (plan.product === 'installer') {
     const binary = join(source, 'target/release', process.platform === 'win32' ? '127vaults-install.exe' : '127vaults-install');
+    if (plan.experimentalMac) {
+      const expectedArch = platform === 'macos-arm64' ? 'arm64' : 'x86_64';
+      if (await execute('lipo', ['-archs', binary], { capture: true }) !== expectedArch) throw Error('Installer binary architecture differs from the release target.');
+      await execute('codesign', ['--verify', '--strict', binary]);
+      checks.push({ name: 'Mac installer architecture and signature', status: 'passed' });
+    }
     await execute(binary, ['--help'], { capture: true, quiet: true });
     if (await execute(binary, ['--version'], { capture: true, quiet: true }) !== `127vaults-install ${plan.packageVersion}`) throw Error('Installer executable version differs from release metadata.');
     checks.push({ name: 'installer startup and independent version', status: 'passed' });
@@ -195,6 +202,7 @@ async function build(plan, platform, attempt) {
     if (cliVersion !== `127vaults ${plan.packageVersion}`) throw Error(`Packaged CLI reports ${cliVersion}; expected ${plan.packageVersion}.`);
     checks.push({ name: 'CLI startup', status: 'passed' });
   }
+  if (plan.experimentalMac && plan.product === 'desktop') checks.push({ name: 'Mac app and sidecar architecture, signature and embedded version', status: 'passed' });
   await writeRelease(payload, { product: plan.product, platform, label: plan.label, packageVersion: plan.packageVersion,
     sourceRevision: plan.revision, sourceDirty: false, experimentalMac: plan.experimentalMac, inputFingerprint: plan.inputFingerprint, builderFingerprint: plan.builderFingerprint,
     builtAt: new Date().toISOString(), toolchain, checks, compatibility: plan.compatibility,

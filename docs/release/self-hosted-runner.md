@@ -107,11 +107,13 @@ GitHub shows each stage separately:
 
 1. The owner's main-branch dispatch authorizes both builds automatically. Both
    the original actor and the rerun actor must be the configured owner.
-2. GitHub's Intel Mac runner builds the installer and desktop app in separate
-   steps. The public repo receives only an encrypted Mac handoff (seven-day
-   retention). The Windows runner decrypts it locally, verifies source, version
-   and hashes, then packages and checksums all ten targets. No cleartext binary is
-   uploaded before publication approval.
+2. Stage the Intel Mac Desktop and installer on the workstation before dispatch
+   using the instructions in [the release command](release-command.md). The Windows
+   runner verifies the Intel pair and completes Windows and Linux packaging.
+   GitHub's Apple Silicon runner then builds the ARM Desktop and installer.
+   Windows decrypts the ARM handoff, verifies source, version and hashes, and
+   seals all twelve targets. The Actions handoff contains only ciphertext and
+   expires after seven days.
 3. A separate acceptance job tests the staged server, including backup and
    restore and any required upgrade, without rebuilding. Its job summary displays
    the source, package checksums and acceptance result. Build-only dispatches stop here.

@@ -127,7 +127,13 @@ test('isolated release jobs prepare their dependencies before checks and publish
   const stage = name => './scripts/release/actions-stage.ps1 -Stage ' + name;
   const install = 'pnpm install --frozen-lockfile';
   const wasm = 'node scripts/build-fixture.mjs --provision';
-  inOrder(steps('package'), install, stage('Preflight'), stage('WorkspaceCheck'), stage('WorkspaceTest'), stage('PackageSeal'));
+  inOrder(steps('package'), install, stage('Preflight'), stage('WorkspaceCheck'), stage('WorkspaceTest'), stage('PackageInstaller'));
+  assert.ok(steps('experimental-mac').includes('needs: package'));
+  assert.ok(steps('experimental-mac').includes('runs-on: macos-15'));
+  assert.ok(steps('seal').includes('needs: experimental-mac'));
+  inOrder(steps('seal'), install, stage('PackageSeal'));
+  assert.ok(!steps('seal').includes('run: ' + stage('Source')), 'Source receipt is created once per attempt');
+  assert.ok(steps('acceptance').includes('needs: seal'));
   inOrder(steps('acceptance'), install, wasm, stage('Accept'), stage('RunnerSignIn'));
   const publish = steps('publish');
   inOrder(publish, install, stage('RunnerSignInBeforeDeploy'), stage('CodeQL'), wasm, stage('Deploy'),

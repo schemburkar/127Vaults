@@ -259,7 +259,7 @@ mod tests {
         assert!(safe_path(Path::new("bundle/lib/install.mjs")));
     }
     #[test]
-    fn selects_intel_mac_desktop_zip_without_selecting_other_architectures() {
+    fn selects_the_native_mac_desktop_archive() {
         let asset = Artifact {
             id: "desktop-macos-x64-0".into(),
             filename: "127vaults-desktop-0.1.25-macos-x64-experimental.zip".into(),
@@ -295,6 +295,25 @@ mod tests {
                 "x86_64"
             )
             .is_err()
+        );
+        let arm = Artifact {
+            id: "desktop-macos-arm64-0".into(),
+            filename: "127vaults-desktop-0.1.25-macos-arm64-experimental.zip".into(),
+            platform: "macos-arm64".into(),
+            ..asset.clone()
+        };
+        let packages = [asset.clone(), arm.clone()];
+        assert_eq!(
+            select_artifact(&packages, Product::Desktop, "macos", "aarch64")
+                .unwrap()
+                .id,
+            arm.id
+        );
+        assert_eq!(
+            select_artifact(&packages, Product::Desktop, "macos", "x86_64")
+                .unwrap()
+                .id,
+            asset.id
         );
         assert!(
             select_artifact(&[asset.clone(), asset], Product::Desktop, "macos", "x86_64").is_err()

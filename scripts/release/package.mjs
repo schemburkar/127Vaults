@@ -113,7 +113,7 @@ export async function packageDesktop(output, options = {}) {
   const execute = (program, args, settings = {}) => run(program, args, { cwd: sourceRoot, env: buildEnvironment, ...settings });
   const mac = process.platform === 'darwin';
   if (!['win32', 'linux', 'darwin'].includes(process.platform) || (!mac && process.arch !== 'x64') || !['x64', 'arm64'].includes(process.arch)) throw Error('Build desktop natively on Windows/Linux x64 or a Mac with Intel/Apple Silicon.');
-  const experimentalMac = mac && process.arch === 'x64' && options.experimentalMac === true;
+  const experimentalMac = mac && options.experimentalMac === true;
   if (mac && !experimentalMac && !macSigningReady()) throw Error('Mac distribution requires a Developer ID signing identity and Apple notarization credentials. Compile checks can run without publishing packages.');
   const windows = process.platform === 'win32';
   const suffix = windows ? '.exe' : '';
@@ -146,9 +146,14 @@ export async function packageDesktop(output, options = {}) {
     const app = join(sourceRoot, 'target/release/bundle/macos', `${applicationIdentity.productName ?? '127Vaults Desktop'}.app`);
     const embeddedVersion = await execute('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { capture: true });
     if (embeddedVersion !== packageVersion) throw Error('Experimental Mac app version differs from the coordinated release.');
+    const executable = await execute('plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', join(app, 'Contents/Info.plist')], { capture: true });
+    for (const name of [executable, ...sidecars.map(entry => entry.name)]) {
+      const actual = await execute('lipo', ['-archs', join(app, 'Contents/MacOS', name)], { capture: true });
+      if (actual !== (process.arch === 'arm64' ? 'arm64' : 'x86_64')) throw Error('Mac app binary architecture differs from the release target.');
+    }
     await execute('codesign', ['--verify', '--deep', '--strict', app]);
     await execute('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app,
-      join(output, `127vaults-desktop-${packageVersion}-macos-x64-experimental.zip`)]);
+      join(output, `127vaults-desktop-${packageVersion}-${platform}-experimental.zip`)]);
     return;
   }
   if (!options.minimal && !mac) {
@@ -179,14 +184,15 @@ export async function packageInstaller(output, options = {}) {
   const configured = /^version\s*=\s*"([^"]+)"/m.exec(await readFile(join(sourceRoot, 'apps/installer/Cargo.toml'), 'utf8'))?.[1];
   const packageVersion = options.version ?? configured;
   if (!configured || !/^\d+\.\d+\.\d+$/.test(packageVersion)) throw Error('Installer package version must be numeric X.Y.Z.');
-  if (!['win32', 'linux', 'darwin'].includes(process.platform) || process.arch !== 'x64') throw Error('Installer packages require Windows/Linux/macOS x64.');
+  if (!['win32', 'linux', 'darwin'].includes(process.platform) || (process.arch !== 'x64' && !(process.platform === 'darwin' && process.arch === 'arm64'))) throw Error('Installer packages require Windows/Linux x64 or Intel/Apple Silicon Mac.');
   await run('cargo', ['build', '--release', '--locked', '-p', 'vaults-installer'],
     { cwd: sourceRoot, env: { ...namespaceBuildEnvironment(options), VAULTS_PACKAGE_VERSION: packageVersion } });
   const filename = `127vaults-install${process.platform === 'win32' ? '.exe' : ''}`;
-  // Linux has no filename suffix; wrap both platforms uniformly for catalogue delivery.
-  const directory = join(output, `127vaults-installer-${packageVersion}-${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'}-x64`);
+  const binary = join(sourceRoot, 'target/release', filename);
+  if (options.experimentalMac) await run('codesign', ['--force', '--sign', '-', binary], { cwd: sourceRoot });
+  const directory = join(output, `127vaults-installer-${packageVersion}-${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch}`);
   await mkdir(directory);
-  await copyFile(join(sourceRoot, 'target/release', filename), join(directory, filename));
+  await copyFile(binary, join(directory, filename));
   if (process.platform !== 'win32') await chmod(join(directory, filename), 0o755);
   await copyFile(join(sourceRoot, `docs/release/${options.experimentalMac ? 'experimental-mac' : 'installer'}.md`), join(directory, 'README.md'));
   await copyLicenses(sourceRoot, directory);

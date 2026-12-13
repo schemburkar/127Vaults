@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,79}$')][string]$Label,
     [ValidateRange(1,9999)][int]$Attempt = 1,
     [string]$MacPackages,
+    [string]$IntelMacPackages,
     [switch]$Plan,
     [switch]$BuildOnly,
     [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
@@ -45,6 +46,7 @@ if (Test-Path -LiteralPath $requestPath) {
     if(-not $settings.deploymentConfig){$settings.deploymentConfig=Join-Path $originalDirectory 'config.json'}
     $settings.outputRoot=Join-Path $runRoot 'packages'; $settings.version=$Version
     if($MacPackages){$settings.macPackages=[IO.Path]::GetFullPath($MacPackages)}
+    if($IntelMacPackages){$settings.intelMacPackages=[IO.Path]::GetFullPath($IntelMacPackages)}
     $settings | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     $request | ConvertTo-Json | Set-Content -LiteralPath $requestPath -Encoding utf8NoBOM
 }
@@ -71,8 +73,9 @@ try {
     if($Plan) {
         Invoke-ReleaseStep 'Coordinated release plan' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label,'-Plan')
     } elseif ($Stage -eq 'Preflight') {
-        if(-not $MacPackages -or -not (Test-Path -LiteralPath $MacPackages -PathType Container)){throw 'Verified experimental Mac packages from this Actions run are required.'}
-        Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
+        $intelRoot = if ($IntelMacPackages) { $IntelMacPackages } else { $MacPackages }
+        if (-not $intelRoot -or -not (Test-Path -LiteralPath $intelRoot -PathType Container)) { throw 'Stage the verified Intel Mac packages on the workstation before dispatch.' }
+        Invoke-ReleaseStep 'Local Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$intelRoot,$Version,$Revision,'macos-x64')
         Invoke-ReleaseStep 'Provision and build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs','--provision')
     } elseif ($Stage -eq 'Source') {
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin',$mainRefspec)
@@ -91,7 +94,7 @@ try {
             Invoke-ReleaseStep 'Packaged server acceptance and restore' 'pwsh' ($setArgs + @('accept') + $configArgs)
         }
         $build = Get-Content -LiteralPath (Join-Path $setRoot 'build.json') -Raw | ConvertFrom-Json
-        if ($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 10 -or
+        if ($build.status -ne 'tested' -or $build.revision -ne $Revision -or $build.releaseDirectories.Count -ne 12 -or
             @($build.versions.PSObject.Properties | Where-Object {$_.Value -ne $Version}).Count) {
             throw 'Tested packages do not match the dispatched source and coordinated version.'
         }

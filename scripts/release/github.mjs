@@ -26,17 +26,18 @@ export async function installerAssets(root, tag, revision, deps = {}) {
   return assets;
 }
 
-export async function experimentalMacAssets(root, tag, revision, deps = {}) {
+export async function experimentalMacAssets(root, tag, revision, deps = {}, platform = 'macos-x64') {
+  if (!['macos-x64', 'macos-arm64'].includes(platform)) throw Error('Invalid Mac package platform.');
   const assets = [];
   for (const product of ['installer', 'desktop']) {
-    const directory = join(resolve(root), product, tag.slice(1), 'macos-x64');
+    const directory = join(resolve(root), product, tag.slice(1), platform);
     const manifest = await (deps.verifyRelease || verifyRelease)(directory);
-    if (manifest.product !== product || manifest.platform !== 'macos-x64' || !manifest.experimentalMac
+    if (manifest.product !== product || manifest.platform !== platform || !manifest.experimentalMac
       || manifest.packageVersion !== tag.slice(1) || manifest.sourceRevision !== revision || manifest.sourceDirty) {
       throw Error('Experimental Mac package does not match release version/source.');
     }
-    const name = product === 'desktop' ? `127vaults-desktop-${tag.slice(1)}-macos-x64-experimental.zip`
-      : `127vaults-installer-${tag.slice(1)}-macos-x64.tar.gz`;
+    const name = product === 'desktop' ? `127vaults-desktop-${tag.slice(1)}-${platform}-experimental.zip`
+      : `127vaults-installer-${tag.slice(1)}-${platform}.tar.gz`;
     const entry = manifest.files.find(file => file.name === name);
     if (!entry) throw Error('Experimental Mac archive is missing.');
     const bytes = await (deps.readFile || readFile)(join(directory, name));
@@ -45,7 +46,7 @@ export async function experimentalMacAssets(root, tag, revision, deps = {}) {
     assets.push({ name, bytes, sha256 });
   }
   const bytes = Buffer.from(assets.map(asset => `${asset.sha256}  ${asset.name}\n`).join(''));
-  assets.push({ name: `127vaults-${tag.slice(1)}-experimental-macos-x64-SHA256SUMS.txt`, bytes,
+  assets.push({ name: `127vaults-${tag.slice(1)}-experimental-${platform}-SHA256SUMS.txt`, bytes,
     sha256: createHash('sha256').update(bytes).digest('hex') });
   return assets;
 }
@@ -114,7 +115,8 @@ export async function publishNotes([tag, revision, notesFile, mode = '--plan', i
   if (!await request(`/commits/${revision}`)) throw Error('Push the release source commit before publishing its GitHub release.');
   const body = await (deps.readFile || readFile)(notesFile, 'utf8');
   const assets = [...(installersRoot ? await installerAssets(installersRoot, tag, revision, deps) : []),
-    ...(macRoot ? await experimentalMacAssets(macRoot, tag, revision, deps) : [])];
+    ...(macRoot ? await experimentalMacAssets(macRoot, tag, revision, deps) : []),
+    ...(macRoot ? await experimentalMacAssets(macRoot, tag, revision, deps, 'macos-arm64') : [])];
   async function upload(id, asset) {
     const url = `https://uploads.github.com/repos/${match[1]}/${match[2]}/releases/${id}/assets?name=${encodeURIComponent(asset.name)}`;
     const response = await (deps.fetch || fetch)(url, { method: 'POST', signal: AbortSignal.timeout(120000), redirect: 'error',

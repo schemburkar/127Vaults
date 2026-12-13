@@ -470,6 +470,7 @@ fn execute(mut args: Args) -> Result<()> {
             return manage_local_server(&mut args, action, interactive);
         }
     }
+    let apple_silicon = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     if args.components.is_empty() {
         if args.yes || !interactive {
             return Err(
@@ -479,6 +480,7 @@ fn execute(mut args: Args) -> Result<()> {
         }
         let intent = match args.intent {
             Some(value) => value,
+            None if apple_silicon => journey::Intent::Join,
             None => cliclack::select("What would you like to do?")
                 .item(
                     journey::Intent::Host,
@@ -510,7 +512,7 @@ fn execute(mut args: Args) -> Result<()> {
             .map(|r| r.product)
             .collect::<Vec<_>>();
         let selection = cliclack::multiselect("Recommended apps — adjust if needed");
-        let selection = if intent == journey::Intent::Join {
+        let selection = if apple_silicon || intent == journey::Intent::Join {
             selection
         } else {
             selection.item(
@@ -519,21 +521,37 @@ fn execute(mut args: Args) -> Result<()> {
                 "Private server, database and web app",
             )
         };
-        args.components = selection
+        let selection = selection
             .item(Product::Desktop, "Desktop", "Native vault client")
             .item(
                 Product::Extension,
                 "Browser extension",
                 "Install extension and connect it to Desktop or CLI",
-            )
-            .item(Product::Cli, "CLI", "Terminal client and native connector")
+            );
+        let selection = if apple_silicon {
+            selection
+        } else {
+            selection.item(Product::Cli, "CLI", "Terminal client and native connector")
+        };
+        let mut recommended = journey::recommended(intent, &existing);
+        if apple_silicon {
+            recommended.retain(|product| !matches!(product, Product::Server | Product::Cli));
+        }
+        args.components = selection
             .item(
                 Product::Pwa,
                 "PWA",
                 "Install the server web app through your browser",
             )
-            .initial_values(journey::recommended(intent, &existing))
+            .initial_values(recommended)
             .interact()?;
+    }
+    if apple_silicon
+        && (args.intent == Some(journey::Intent::Host)
+            || args.components.contains(&Product::Server)
+            || args.components.contains(&Product::Cli))
+    {
+        return Err("On Apple Silicon, use the installer to connect Desktop to an existing server. The server and standalone CLI require a supported host.".into());
     }
     if args.intent == Some(journey::Intent::Join) && args.components.contains(&Product::Server) {
         return Err("Joining does not install a server. Choose Set up my server instead.".into());

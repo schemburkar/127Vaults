@@ -16,6 +16,7 @@ $parameters = @{
     Label = $label
     Attempt = [int]$env:RELEASE_ATTEMPT
     MacPackages = Join-Path $runRoot 'mac-packages'
+    IntelMacPackages = Join-Path $paths.Output "intel-mac-packages/$env:RELEASE_SOURCE"
     BuildOnly = $env:RELEASE_BUILD_ONLY -eq 'true'
     Stage = $Stage
 }

@@ -52,7 +52,7 @@ export function targets(product, requested = 'native', host = process.platform, 
     return [product === 'server' ? 'linux-amd64' : 'chromium'];
   }
   if (host === 'darwin' && requested === 'native') {
-    if (!(product === 'desktop' && ['arm64','x64'].includes(arch)) && !(product === 'installer' && arch === 'x64')) throw Error('Mac packaging supports desktop on Intel and Apple Silicon, and installer on Intel.');
+    if (!['desktop', 'installer'].includes(product) || !['arm64', 'x64'].includes(arch)) throw Error('Mac packaging supports Desktop and installer on Intel and Apple Silicon.');
     return [`macos-${arch}`];
   }
   const native = host === 'win32' ? 'windows' : host === 'linux' ? 'linux' : null;
@@ -96,8 +96,8 @@ export async function createPlan(request) {
   const product = request.product;
   const platforms = targets(product, request.platform || 'native');
   const experimentalMac = request.experimentalMac === true;
-  if (experimentalMac && (!['desktop', 'installer'].includes(product) || platforms.join() !== 'macos-x64')) {
-    throw Error('Experimental Mac packages require a native Intel Mac desktop or installer build.');
+  if (experimentalMac && (!['desktop', 'installer'].includes(product) || !['macos-x64', 'macos-arm64'].includes(platforms.join()))) {
+    throw Error('Experimental Mac packages require a native Mac desktop or installer build.');
   }
   if (!['podman', 'docker'].includes(request.engine || 'podman')) throw Error('Engine must be podman or docker.');
   const ref = request.ref || 'HEAD';
@@ -130,7 +130,7 @@ export async function createPlan(request) {
   const outputRelative = relative(outputRoot, cacheRoot);
   const nested = rel => !rel || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
   if (nested(cacheRelative) || nested(outputRelative)) throw Error('CacheRoot and OutputRoot must be separate directories, neither nested inside the other.');
-  if (experimentalMac) source.fingerprint = hash(source.fingerprint + '\0experimental-macos-x64');
+  if (experimentalMac) source.fingerprint = hash(source.fingerprint + '\0experimental-' + platforms[0]);
   return { product, platforms, experimentalMac, revision, ref, label, packageVersion: version, inputFingerprint: source.fingerprint,
     inputEntries: source.entries, issuerPublicKeys, allowClassicalIssuer: request.allowClassicalIssuer === true, builderFingerprint: await builderFingerprint(), repository, outputRoot, cacheRoot,
     engine: request.engine || 'podman', force: Boolean(request.force || request.refreshImages), refreshImages: Boolean(request.refreshImages),

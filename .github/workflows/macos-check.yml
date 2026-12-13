@@ -28,6 +28,8 @@ jobs:
           export TMPDIR="$(cd -- "$TMPDIR" && pwd -P)"
           cargo check --locked -p vaults-cli
           cargo test --locked -p vaults-cli --lib
+          cargo test --locked -p vaults-installer
+          node --test apps/installer/subscription-setup.test.mjs
           pnpm --filter @127vaults/desktop check
           pnpm --filter @127vaults/desktop test
           pnpm --filter @127vaults/extension test

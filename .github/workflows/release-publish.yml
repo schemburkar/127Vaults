@@ -43,59 +43,9 @@ jobs:
             echo 'Expected coordinated version X.Y.Z.' >&2
             exit 1
           fi
-  experimental-mac:
-    name: Build Intel Mac packages
-    needs: authorize-build
-    runs-on: macos-15-intel
-    timeout-minutes: 120
-    outputs:
-      transfer: ${{ steps.transfer.outputs.name }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.20.0'
-      - name: Install pinned package manager and check Rust toolchain
-        shell: bash
-        run: |
-          npm install --global "$(node -p 'require("./package.json").packageManager')"
-          rustup show
-      - name: Build Intel Mac installer
-        shell: bash
-        run: node scripts/release/experimental-mac.mjs "$RELEASE_VERSION" "$RUNNER_TEMP/mac-packages" installer
-      - name: Build Intel Mac desktop app
-        shell: bash
-        run: node scripts/release/experimental-mac.mjs "$RELEASE_VERSION" "$RUNNER_TEMP/mac-packages" desktop
-      - name: Verify Mac package source and checksums
-        shell: bash
-        run: node scripts/release/experimental-mac.mjs verify "$RUNNER_TEMP/mac-packages" "$RELEASE_VERSION" "$RELEASE_SOURCE"
-      - name: Encrypt handoff to the Windows runner
-        id: transfer
-        shell: bash
-        run: |
-          recipient="$(cat scripts/release/mac-transfer-recipient.txt)"
-          [[ "$recipient" =~ ^age1pq1[0-9a-z]+$ && "${#recipient}" -eq 1959 ]]
-          url=https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-darwin-amd64.tar.gz
-          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/age.tar.gz"
-          echo "1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade  $RUNNER_TEMP/age.tar.gz" | shasum -a 256 --check
-          tar -xf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
-          # Copy only complete release outputs, not the source/working cache.
-          COPYFILE_DISABLE=1 tar -cf "$RUNNER_TEMP/mac-packages.tar" -C "$RUNNER_TEMP/mac-packages" installer desktop
-          "$RUNNER_TEMP/age/age" -r "$recipient" -o "$RUNNER_TEMP/mac-packages.tar.age" "$RUNNER_TEMP/mac-packages.tar"
-          echo "name=mac-handoff-$RELEASE_RUN-$RELEASE_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Transfer ciphertext only
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.transfer.outputs.name }}
-          path: ${{ runner.temp }}/mac-packages.tar.age
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
   package:
     name: Build coordinated Windows and Linux packages
-    needs: [authorize-build, experimental-mac]
+    needs: authorize-build
     runs-on: [self-hosted, Windows, X64, vaults-release]
     defaults:
       run:
@@ -110,15 +60,6 @@ jobs:
           persist-credentials: false
       - name: Check release notes and exact pushed source
         run: ./scripts/release/actions-stage.ps1 -Stage Source
-      - name: Download encrypted Mac handoff
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.experimental-mac.outputs.transfer }}
-          path: ${{ runner.temp }}/mac-handoff-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Import and verify Intel Mac packages privately
-        run: |
-          $handoff = Join-Path $env:RUNNER_TEMP "mac-handoff-$env:RELEASE_RUN-$env:RELEASE_ATTEMPT/mac-packages.tar.age"
-          ./scripts/release/actions-mac-import.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -RunId $env:RELEASE_RUN -EncryptedBundle $handoff
       - name: Install pinned workspace dependencies
         run: pnpm install --frozen-lockfile
       - name: Prepare browser cryptography
@@ -131,19 +72,96 @@ jobs:
         run: ./scripts/release/actions-stage.ps1 -Stage WorkspaceTest
       - name: Package Chromium extension
         run: ./scripts/release/actions-stage.ps1 -Stage PackageExtension
-      - name: Package Windows and Linux desktop apps and import Intel Mac desktop
+      - name: Package Windows and Linux desktop apps
         run: ./scripts/release/actions-stage.ps1 -Stage PackageDesktop
       - name: Package Windows and Linux CLI
         run: ./scripts/release/actions-stage.ps1 -Stage PackageCli
       - name: Package Linux server
         run: ./scripts/release/actions-stage.ps1 -Stage PackageServer
-      - name: Package Windows and Linux installers and import Intel Mac installer
+      - name: Package Windows and Linux installers
         run: ./scripts/release/actions-stage.ps1 -Stage PackageInstaller
+  experimental-mac:
+    name: Build Apple Silicon Mac packages
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 120
+    outputs:
+      transfer: ${{ steps.transfer.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+      - name: Install pinned package manager and check Rust toolchain
+        shell: bash
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          [[ "$(uname -m)" == arm64 && "$(node -p process.arch)" == arm64 ]]
+          rustup show
+      - name: Build Apple Silicon Mac installer
+        shell: bash
+        run: node scripts/release/experimental-mac.mjs "$RELEASE_VERSION" "$RUNNER_TEMP/mac-packages" installer
+      - name: Build Apple Silicon Mac desktop app
+        shell: bash
+        run: node scripts/release/experimental-mac.mjs "$RELEASE_VERSION" "$RUNNER_TEMP/mac-packages" desktop
+      - name: Verify Mac package source and checksums
+        shell: bash
+        run: node scripts/release/experimental-mac.mjs verify "$RUNNER_TEMP/mac-packages" "$RELEASE_VERSION" "$RELEASE_SOURCE" macos-arm64
+      - name: Encrypt handoff to the Windows runner
+        id: transfer
+        shell: bash
+        run: |
+          recipient="$(cat scripts/release/mac-transfer-recipient.txt)"
+          [[ "$recipient" =~ ^age1pq1[0-9a-z]+$ && "${#recipient}" -eq 1959 ]]
+          url=https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-darwin-arm64.tar.gz
+          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/age.tar.gz"
+          echo "4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876  $RUNNER_TEMP/age.tar.gz" | shasum -a 256 --check
+          tar -xf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
+          # Copy only complete release outputs, not the source/working cache.
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-acls --no-fflags -cf "$RUNNER_TEMP/mac-packages.tar" -C "$RUNNER_TEMP/mac-packages" installer desktop
+          "$RUNNER_TEMP/age/age" -r "$recipient" -o "$RUNNER_TEMP/mac-packages.tar.age" "$RUNNER_TEMP/mac-packages.tar"
+          echo "name=mac-handoff-$RELEASE_RUN-$RELEASE_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Transfer ciphertext only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.transfer.outputs.name }}
+          path: ${{ runner.temp }}/mac-packages.tar.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  seal:
+    name: Import Apple Silicon packages and seal the release set
+    needs: experimental-mac
+    runs-on: [self-hosted, Windows, X64, vaults-release]
+    defaults:
+      run:
+        shell: pwsh
+    timeout-minutes: 120
+    steps:
+      - name: Check out the exact dispatched source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Download encrypted Mac handoff
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.experimental-mac.outputs.transfer }}
+          path: ${{ runner.temp }}/mac-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Import and verify Apple Silicon packages privately
+        run: |
+          $handoff = Join-Path $env:RUNNER_TEMP "mac-handoff-$env:RELEASE_RUN-$env:RELEASE_ATTEMPT/mac-packages.tar.age"
+          ./scripts/release/actions-mac-import.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -RunId $env:RELEASE_RUN -EncryptedBundle $handoff
       - name: Verify embedded agreements and seal the checksummed package set
         run: ./scripts/release/actions-stage.ps1 -Stage PackageSeal
   acceptance:
     name: Verify staged packages without rebuilding
-    needs: package
+    needs: seal
     runs-on: [self-hosted, Windows, X64, vaults-release]
     defaults:
       run:

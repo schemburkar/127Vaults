@@ -55,6 +55,7 @@ test('target and metadata validation keep label policy separate from native vers
   assert.deepEqual(targets('desktop', 'native', 'darwin', 'arm64'), ['macos-arm64']);
   assert.deepEqual(targets('desktop', 'native', 'darwin', 'x64'), ['macos-x64']);
   assert.deepEqual(targets('installer', 'native', 'darwin', 'x64'), ['macos-x64']);
+  assert.deepEqual(targets('installer', 'native', 'darwin', 'arm64'), ['macos-arm64']);
   assert.throws(() => targets('cli', 'native', 'darwin', 'arm64'), /installer on Intel/);
   assert.throws(() => targets('web'), /server image/);
   assert.throws(() => targets('server', 'windows'), /portable package/);
