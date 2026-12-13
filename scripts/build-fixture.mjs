@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const suffix = process.platform === 'win32' ? '.exe' : '';
 const cargo = join(homedir(), '.cargo', 'bin', `cargo${suffix}`);
-const generator = join(root, '.tools', 'wasm-bindgen', 'bin', `wasm-bindgen${suffix}`);
+const generatorRoot = join(root, '.tools', 'wasm-bindgen');
+const generator = join(generatorRoot, 'bin', `wasm-bindgen${suffix}`);
+const version = '0.2.126';
+const target = 'wasm32-unknown-unknown';
 async function run(executable, args, capture = false) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit' });
@@ -18,13 +21,26 @@ async function run(executable, args, capture = false) {
   });
 }
 try {
-  try { await access(generator); } catch {
-    throw new Error('Install the pinned generator first: cargo install wasm-bindgen-cli --version 0.2.126 --locked --root .tools/wasm-bindgen');
-  }
-  if (await run(generator, ['--version'], true) !== 'wasm-bindgen 0.2.126') throw new Error('Expected wasm-bindgen 0.2.126. Reinstall the pinned generator.');
+  const args = process.argv.slice(2);
+  const provision = args.length === 1 && args[0] === '--provision';
+  if (args.length && !provision) throw new Error('Usage: node scripts/build-fixture.mjs [--provision]');
   let compiler = cargo;
   try { await access(compiler); } catch { compiler = 'cargo'; }
-  await run(compiler, ['build', '--locked', '-p', 'vaults-browser-fixture', '--target', 'wasm32-unknown-unknown', '--release']);
+  let installedVersion;
+  try { installedVersion = await run(generator, ['--version'], true); }
+  catch (error) {
+    if (!provision) throw new Error('Cannot run the pinned generator. Run node scripts/build-fixture.mjs --provision.', { cause: error });
+  }
+  if (provision) {
+    await run('rustup', ['target', 'add', target]);
+    if (installedVersion !== `wasm-bindgen ${version}`) {
+      await run(compiler, ['install', 'wasm-bindgen-cli', '--version', `=${version}`, '--locked', '--force', '--root', generatorRoot]);
+    }
+    installedVersion = await run(generator, ['--version'], true);
+  }
+  if (installedVersion !== `wasm-bindgen ${version}`) throw new Error(`Expected wasm-bindgen ${version}. Run node scripts/build-fixture.mjs --provision.`);
+  console.log(installedVersion);
+  await run(compiler, ['build', '--locked', '-p', 'vaults-browser-fixture', '--target', target, '--release']);
   await run(generator, ['--target', 'web', '--out-dir', 'apps/web/wasm', 'target/wasm32-unknown-unknown/release/vaults_browser_fixture.wasm']);
   await run(generator, ['--target', 'nodejs', '--out-dir', 'apps/server/wasm-auth', 'target/wasm32-unknown-unknown/release/vaults_browser_fixture.wasm']);
   await copyFile(join(root, 'apps/server/wasm-auth/vaults_browser_fixture.js'), join(root, 'apps/server/wasm-auth/vaults_browser_fixture.cjs'));

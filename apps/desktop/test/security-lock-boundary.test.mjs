@@ -25,6 +25,7 @@ test('locking clears decrypted conflict comparisons as well as displayed items',
   const values = { setConflict: { draft: { password: 'synthetic-secret' } }, setSettingsReview: { local: 'private-name' } };
   const context = vm.createContext({ Set, Event: class {}, cancelConfirmation() {},
     sessionRevocation: { current: { lock() {} } }, syncReviewGeneration: { current: 0 },
+    syncStatusRequest: { current: 0 }, resetItemFilters() {},
     openRequest: { current: 0 }, importGeneration: { current: 0 }, window: { dispatchEvent() {} },
     emit: async () => {}, dragSession: { lock() {} }, invoke: async () => {} });
   for (const name of new Set(code.match(/\bset[A-Z]\w+/g))) context[name] = value => { values[name] = value; };

@@ -440,7 +440,7 @@ async function refreshLocalItems() {
   const source = selectedSource, revision = sourceLoadRevision;
   if ($('results').hidden || !['desktop', 'cli'].includes(source) || !$('frames').hidden || pending) return;
   const listed = await native({ action: 'list', source, siteOrigin: originOf(targetTab.url) });
-  if (source !== selectedSource || revision !== sourceLoadRevision || pending || !$('frames').hidden || document.hidden) return;
+  if (source !== selectedSource || revision !== sourceLoadRevision || pending || $('results').hidden || !$('frames').hidden || document.hidden) return;
   const next = Array.isArray(listed) ? listed : [];
   if (JSON.stringify(next) !== JSON.stringify(items)) {
     items = next;

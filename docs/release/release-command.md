@@ -141,6 +141,9 @@ The workflow first builds experimental Intel Mac Desktop and meta-installer
 packages on `macos-15-intel`, using the same source and coordinated version.
 The workstation verifies their source manifests and archive hashes before
 importing them into the coordinated ten-package set and private R2 catalogue.
+The Windows packaging and deployment jobs run `scripts/build-fixture.mjs --provision`
+to prepare the Rust WASM target and check or install the pinned checkout-local
+`wasm-bindgen` generator. Site publication uses the same preflight.
 Both archives and their checksum list are also attached to GitHub.
 These builds use production profiles. Desktop is ad-hoc signed and requires
 manual macOS approval, with installation guidance in the versioned notes.

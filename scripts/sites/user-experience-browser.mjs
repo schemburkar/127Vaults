@@ -38,6 +38,9 @@ async function localPage(browser, width, origin) {
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (request.method() === 'GET' && url.origin === 'https://fonts.googleapis.com' && url.pathname === '/css2') {
+      return route.fulfill({ contentType: 'text/css', body: '' });
+    }
     if (url.origin !== origin || request.method() !== 'GET') {
       errors.push('Unexpected request ' + request.method() + ' ' + url.pathname);
       return route.abort();
@@ -247,11 +250,60 @@ async function admin(browser, width, origin) {
   await finish();
 }
 
+async function manageEmailCodes(browser, origin) {
+  const { page, finish } = await localPage(browser, 390, origin);
+  let starts = 0;
+  await page.route(origin + '/api/customer/start', async route => {
+    assert.equal(route.request().method(), 'POST');
+    assert.deepEqual(route.request().postDataJSON(), { email: 'preview@example.invalid' });
+    starts++;
+    await route.fulfill({ json: { challengeId: 'local-review', message: 'Local preview' } });
+  });
+  await page.clock.install();
+  await page.goto(origin + '/portal?review=signedout');
+
+  for (const [mode, email, form, id] of [
+    ['signin', 'email', 'email-start', 'code'],
+    ['signup', 'signup-email', 'signup-start', 'signup-code'],
+  ]) {
+    await page.getByRole('group', { name: 'Account access mode' }).locator(`[data-auth-mode="${mode}"]`).click();
+    await page.locator('#' + email).fill('preview@example.invalid');
+    await page.locator('#' + form + ' button[type="submit"]').click();
+    const field = page.locator('#' + id);
+    const clock = page.locator('#' + mode + '-code-time');
+    await field.waitFor();
+    assert.match(await clock.innerText(), /10:00|9:59/);
+    for (const [value, expected] of [['Code 123456 from your email', ''], ['123-456', '123456']]) {
+      await field.evaluate((input, value) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', value);
+        input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+      }, value);
+      assert.equal(await field.inputValue(), expected);
+      if (!expected) assert.match(await page.locator('#' + mode + '-paste-help').innerText(), /six digits/);
+    }
+    const changeEmail = page.locator('#' + mode + '-change-email');
+    if (mode === 'signup') {
+      await page.clock.fastForward(601000);
+      assert.match(await clock.innerText(), /code may have expired/);
+      assert.equal(await changeEmail.innerText(), 'Return to email');
+    }
+    await changeEmail.click();
+    await page.clock.fastForward(601000);
+    assert.equal(await clock.textContent(), '');
+    assert.equal(await field.inputValue(), '');
+    assert.equal(await field.isVisible(), false);
+  }
+  assert.equal(starts, 2);
+  await finish();
+}
+
 const browser = await chromium.launch({ executablePath: process.env.VAULTS_BROWSER_EXECUTABLE });
 let manageServer, adminServer;
 try {
   manageServer = await createManageReview(0);
   adminServer = await createAdminReview(0);
+  await manageEmailCodes(browser, manageServer.origin);
   for (const width of [1440, 390, 320]) {
     await faq(browser, width);
     await support(browser, width);

@@ -39,7 +39,8 @@ fn review(value: Value, now: u64) -> Result<Review, String> {
     {
         return Err("Local status is inconsistent. Reconnect and retry.".into());
     }
-    let oldest_sync_age_seconds = snapshot.last_verified_sync_at
+    let oldest_sync_age_seconds = snapshot
+        .last_verified_sync_at
         .filter(|at| *at > 0)
         .and_then(|at| now.checked_sub(at));
     let mut actions = Vec::new();
@@ -55,21 +56,31 @@ fn review(value: Value, now: u64) -> Result<Review, String> {
         actions.push("A verified sync time is missing or ahead of the local clock. Check the time and sync again.");
     }
     if snapshot.conflicts > 0 {
-        actions.push("Review conflicting changes before switching devices. Keep the current local copy.");
+        actions.push(
+            "Review conflicting changes before switching devices. Keep the current local copy.",
+        );
     }
     if snapshot.unverified_acknowledgements > 0 {
         actions.push("Some changes still need verified server history. Reconnect to the trusted server and sync.");
     }
     if snapshot.sync_errors > 0 {
-        actions.push("Some vaults reported sync errors. Retry sync and review any remaining errors.");
+        actions
+            .push("Some vaults reported sync errors. Retry sync and review any remaining errors.");
     }
     if snapshot.pending > 0 {
-        actions.push("Queued changes may be present only here. Sync this device before relying on another.");
+        actions.push(
+            "Queued changes may be present only here. Sync this device before relying on another.",
+        );
     }
     if !snapshot.online {
         actions.push("This session is offline. Reconnect to receive changes from other devices.");
     }
-    Ok(Review { snapshot, oldest_sync_age_seconds, actions, manual_test: MANUAL_TEST })
+    Ok(Review {
+        snapshot,
+        oldest_sync_age_seconds,
+        actions,
+        manual_test: MANUAL_TEST,
+    })
 }
 
 fn describe(report: &Review) -> String {
@@ -83,17 +94,32 @@ fn describe(report: &Review) -> String {
     };
     let mut lines = vec![
         "Offline preparation".to_owned(),
-        format!("Session: {}", if state.online { "online" } else { "offline" }),
+        format!(
+            "Session: {}",
+            if state.online { "online" } else { "offline" }
+        ),
         format!("Active local vaults: {}", state.active_vault_count),
         format!("Oldest verified sync across local copies: {age}"),
-        format!("Local unlock record: {}", if state.offline_record_present { "present, not tested" } else { "unavailable" }),
+        format!(
+            "Local unlock record: {}",
+            if state.offline_record_present {
+                "present, not tested"
+            } else {
+                "unavailable"
+            }
+        ),
         format!("Queued changes: {}", state.pending),
         format!("Conflicts: {}", state.conflicts),
         format!("Vaults with sync errors: {}", state.sync_errors),
-        format!("Awaiting verified history: {}", state.unverified_acknowledgements),
+        format!(
+            "Awaiting verified history: {}",
+            state.unverified_acknowledgements
+        ),
     ];
     if report.actions.is_empty() {
-        lines.push("No outstanding issues reported locally. Sync again before disconnecting.".into());
+        lines.push(
+            "No outstanding issues reported locally. Sync again before disconnecting.".into(),
+        );
     }
     lines.extend(report.actions.iter().map(|step| format!("- {step}")));
     lines.push(report.manual_test.into());
@@ -158,7 +184,12 @@ mod tests {
     #[test]
     fn multiple_problems_are_reported_together() {
         let mut data = snapshot();
-        for key in ["pending", "conflicts", "syncErrors", "unverifiedAcknowledgements"] {
+        for key in [
+            "pending",
+            "conflicts",
+            "syncErrors",
+            "unverifiedAcknowledgements",
+        ] {
             data[key] = json!(1);
         }
         data["activeVaultCount"] = json!(0);
@@ -168,8 +199,16 @@ mod tests {
         let report = review(data, 500).unwrap();
         assert_eq!(report.actions.len(), 8);
         let text = describe(&report);
-        for phrase in ["server identity", "No local unlock", "No active local", "conflicting",
-            "verified server history", "sync errors", "only here", "session is offline"] {
+        for phrase in [
+            "server identity",
+            "No local unlock",
+            "No active local",
+            "conflicting",
+            "verified server history",
+            "sync errors",
+            "only here",
+            "session is offline",
+        ] {
             assert!(text.contains(phrase), "{phrase}");
         }
     }
@@ -178,9 +217,12 @@ mod tests {
     fn rejects_incomplete_or_corrupt_snapshots() {
         assert!(review(json!({}), 500).is_err());
         for (key, invalid) in [
-            ("online", json!("yes")), ("vaultCount", json!(-1)),
-            ("activeVaultCount", json!(3)), ("syncErrors", json!(3)),
-            ("pending", Value::Null), ("lastVerifiedSyncAt", json!("yesterday")),
+            ("online", json!("yes")),
+            ("vaultCount", json!(-1)),
+            ("activeVaultCount", json!(3)),
+            ("syncErrors", json!(3)),
+            ("pending", Value::Null),
+            ("lastVerifiedSyncAt", json!("yesterday")),
         ] {
             let mut value = snapshot();
             value[key] = invalid;

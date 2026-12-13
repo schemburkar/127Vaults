@@ -2191,7 +2191,14 @@ pub fn run(cli: Cli) -> Result<String, String> {
             command: VaultCommand::List { output, .. },
         } => output.validate()?,
         Command::Item {
-            command: ItemCommand::List { output, view, search, item_type, .. },
+            command:
+                ItemCommand::List {
+                    output,
+                    view,
+                    search,
+                    item_type,
+                    ..
+                },
         } => {
             output.validate()?;
             view.validate(search.as_deref(), item_type.as_deref())?;
@@ -2308,7 +2315,11 @@ pub fn run(cli: Cli) -> Result<String, String> {
                 tailscale_ip: true,
             })
         }
-        Command::Status { json, offline_review, config_dir } => {
+        Command::Status {
+            json,
+            offline_review,
+            config_dir,
+        } => {
             let config_dir = effective_config_dir(&config_dir)?;
             if offline_review {
                 let snapshot = agent::call(&config_dir, "replica.status", serde_json::json!({}))

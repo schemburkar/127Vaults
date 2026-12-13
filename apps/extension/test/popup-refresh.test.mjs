@@ -11,12 +11,12 @@ function harness() {
   const context = vm.createContext({
     selectedSource: 'desktop', sourceLoadRevision: 1, pending: false,
     targetTab: { url: 'https://example.test/' }, items: [{ itemId: 'old' }],
-    document: { hidden: false }, frames: { hidden: true }, JSON,
+    document: { hidden: false }, frames: { hidden: true }, results: { hidden: false }, JSON,
     originOf: value => new URL(value).origin,
     native: () => new Promise(resolve => { complete = resolve; }),
     renderItems: () => { renders++; },
   });
-  context.$ = () => context.frames;
+  context.$ = id => context[id];
   vm.runInContext(source.slice(start, end), context);
   return { context, refresh: () => vm.runInContext('refreshLocalItems()', context), resolve: value => complete(value), renders: () => renders };
 }
@@ -38,6 +38,7 @@ for (const [label, change] of [
   ['manual refresh started', h => { h.context.sourceLoadRevision++; }],
   ['fill started', h => { h.context.pending = true; }],
   ['frame chooser opened', h => { h.context.frames.hidden = false; }],
+  ['results hidden', h => { h.context.results.hidden = true; }],
   ['popup hidden', h => { h.context.document.hidden = true; }],
 ]) test('late list response is ignored when ' + label, async () => {
   const h = harness(), pending = h.refresh();

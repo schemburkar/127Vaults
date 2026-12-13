@@ -5,8 +5,24 @@ use std::io::IsTerminal as _;
 mod item_inventory;
 
 pub(crate) const ITEM_TYPES: [&str; 18] = [
-    "login", "bank", "card", "wifi", "router", "ssh", "password", "note", "identity",
-    "passport", "license", "membership", "database", "email", "medical", "api", "custom", "passkey",
+    "login",
+    "bank",
+    "card",
+    "wifi",
+    "router",
+    "ssh",
+    "password",
+    "note",
+    "identity",
+    "passport",
+    "license",
+    "membership",
+    "database",
+    "email",
+    "medical",
+    "api",
+    "custom",
+    "passkey",
 ];
 
 use clap::{Args, ValueEnum};
@@ -102,7 +118,6 @@ pub(crate) fn vaults(value: &Value, output: &ListOutputArgs) -> Result<String, S
     ))
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ItemSort {
     Title,
@@ -110,6 +125,7 @@ pub enum ItemSort {
 }
 
 #[derive(Debug, Default, Args, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Independent command-line switches.
 pub struct ItemViewArgs {
     /// Print item selection codes and, with --all, vault codes only.
     #[arg(long, conflicts_with_all = ["summary", "count"])]
@@ -154,12 +170,13 @@ impl ItemViewArgs {
         if self.missing_website && kind.is_some_and(|value| value != "login") {
             return Err("--missing-website applies only to logins".into());
         }
-        if let Some(host) = &self.host {
-            if host.len() > 253 || host.contains(['/', '?', '#', '@', ':', '\\'])
-                || host.trim() != host || website_host(host).is_none()
-            {
-                return Err("--host requires a hostname without scheme, port or path".into());
-            }
+        if let Some(host) = &self.host
+            && (host.len() > 253
+                || host.contains(['/', '?', '#', '@', ':', '\\'])
+                || host.trim() != host
+                || website_host(host).is_none())
+        {
+            return Err("--host requires a hostname without scheme, port or path".into());
         }
         Ok(())
     }
@@ -170,7 +187,9 @@ fn website_host(value: &str) -> Option<String> {
         return None;
     }
     let value = value.trim();
-    if value.is_empty() || value.starts_with("//") || value.contains(['\\', '*'])
+    if value.is_empty()
+        || value.starts_with("//")
+        || value.contains(['\\', '*'])
         || value.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return None;
@@ -179,8 +198,12 @@ fn website_host(value: &str) -> Option<String> {
         url::Url::parse(value)
     } else {
         url::Url::parse(&format!("https://{value}"))
-    }.ok()?;
-    if !matches!(url.scheme(), "https" | "http") || !url.username().is_empty() || url.password().is_some() {
+    }
+    .ok()?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return None;
     }
     url.host_str().map(str::to_owned)
@@ -197,7 +220,12 @@ pub(crate) fn items(
 ) -> Result<String, String> {
     output.validate()?;
     // Preserve the exact legacy JSON response when no filters were requested.
-    if output.format == ListFormat::Json && search.is_none() && !favorites && item_type.is_none() && *view == ItemViewArgs::default() {
+    if output.format == ListFormat::Json
+        && search.is_none()
+        && !favorites
+        && item_type.is_none()
+        && *view == ItemViewArgs::default()
+    {
         return serde_json::to_string_pretty(value)
             .map_err(|_| "could not encode item list".into());
     }
@@ -207,7 +235,11 @@ pub(crate) fn items(
         Some(value) => vec![value],
         None => Vec::new(),
     };
-    let host = view.host.as_deref().map(|s| website_host(s).ok_or("invalid host")).transpose()?;
+    let host = view
+        .host
+        .as_deref()
+        .map(|s| website_host(s).ok_or("invalid host"))
+        .transpose()?;
     let mut rows = value
         .as_array()
         .ok_or("invalid item list")?
@@ -227,7 +259,9 @@ pub(crate) fn items(
             }
             let title = text(row, "title", "").to_lowercase();
             let site = website.to_lowercase();
-            terms.iter().all(|term| title.contains(*term) || (!view.title_only && site.contains(*term)))
+            terms
+                .iter()
+                .all(|term| title.contains(*term) || (!view.title_only && site.contains(*term)))
         })
         .collect::<Vec<_>>();
     let title_key = |row: &&Value| text(row, "title", "").trim().to_lowercase();
@@ -256,7 +290,9 @@ pub(crate) fn items(
         None => {}
     }
     let start = (view.offset.unwrap_or(0) as usize).min(rows.len());
-    let end = view.limit.map_or(rows.len(), |n| start.saturating_add(n as usize).min(rows.len()));
+    let end = view.limit.map_or(rows.len(), |n| {
+        start.saturating_add(n as usize).min(rows.len())
+    });
     let rows = &rows[start..end];
     if view.codes_only {
         return item_inventory::codes(rows, all, output);
@@ -265,8 +301,12 @@ pub(crate) fn items(
         return serde_json::to_string_pretty(&rows)
             .map_err(|_| "could not encode item list".into());
     }
+    Ok(item_table(rows, all, output.columns()))
+}
+
+fn item_table(rows: &[&Value], all: bool, columns: usize) -> String {
     if rows.is_empty() {
-        return Ok("No items found.".into());
+        return "No items found.".into();
     }
     let rows = rows
         .iter()
@@ -291,7 +331,7 @@ pub(crate) fn items(
     } else {
         &["Title", "Site", "Code", "Type"][..]
     };
-    Ok(table(headers, &rows, 2, output.columns()))
+    table(headers, &rows, 2, columns)
 }
 
 // Vault names, titles and sites are untrusted text. Suppress terminal commands,
@@ -417,9 +457,23 @@ mod tests {
     use clap::Parser;
     use serde_json::json;
 
-    fn items(value: &Value, output: &ListOutputArgs, all: bool, search: Option<&str>,
-        favorites: bool, item_type: Option<&str>) -> Result<String, String> {
-        super::items(value, output, all, search, favorites, item_type, &ItemViewArgs::default())
+    fn items(
+        value: &Value,
+        output: &ListOutputArgs,
+        all: bool,
+        search: Option<&str>,
+        favorites: bool,
+        item_type: Option<&str>,
+    ) -> Result<String, String> {
+        super::items(
+            value,
+            output,
+            all,
+            search,
+            favorites,
+            item_type,
+            &ItemViewArgs::default(),
+        )
     }
 
     fn options(width: u16) -> ListOutputArgs {
@@ -706,13 +760,37 @@ mod inventory_tests {
     }
 
     fn render(input: &Value, args: &[&str]) -> Result<String, String> {
-        let cli = Cli::try_parse_from(["127vaults", "item", "list"].into_iter().chain(args.iter().copied()))
-            .map_err(|error| error.to_string())?;
-        let Command::Item { command: ItemCommand::List {
-            output, view, all, search, favorites, item_type, ..
-        }} = cli.command else { unreachable!() };
+        let cli = Cli::try_parse_from(
+            ["127vaults", "item", "list"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .map_err(|error| error.to_string())?;
+        let Command::Item {
+            command:
+                ItemCommand::List {
+                    output,
+                    view,
+                    all,
+                    search,
+                    favorites,
+                    item_type,
+                    ..
+                },
+        } = cli.command
+        else {
+            unreachable!()
+        };
         view.validate(search.as_deref(), item_type.as_deref())?;
-        items(input, &output, all, search.as_deref(), favorites, item_type.as_deref(), &view)
+        items(
+            input,
+            &output,
+            all,
+            search.as_deref(),
+            favorites,
+            item_type.as_deref(),
+            &view,
+        )
     }
 
     #[test]
@@ -721,7 +799,10 @@ mod inventory_tests {
         let text = render(&data, &["--codes-only", "--favorites", "--format", "table"]).unwrap();
         assert_eq!(text, "I-187AADBE55");
         let output = render(&data, &["--codes-only", "--offset", "1", "--limit", "1"]).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([{"code":"I-008310DDDE"}]));
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            json!([{"code":"I-008310DDDE"}])
+        );
         for args in [["--codes-only", "--count"], ["--summary", "--codes-only"]] {
             assert!(render(&data, &args).is_err());
         }
@@ -749,19 +830,53 @@ mod inventory_tests {
     fn count_is_a_scalar_and_filters_apply_before_counting() {
         let input = inventory();
         assert_eq!(render(&input, &["--count"]).unwrap(), "7");
-        assert_eq!(render(&input, &["--count", "--format", "table", "--repeated-titles"]).unwrap(), "2");
-        assert_eq!(render(&input, &["--count", "--favorites", "--repeated-titles"]).unwrap(), "0");
-        assert_eq!(render(&input, &["--count", "--missing-website"]).unwrap(), "1");
-        assert_eq!(render(&input, &["--count", "--host", "ACCOUNTS.example"]).unwrap(), "2");
-        assert_eq!(render(&input, &["--count", "--host", "accounts.example", "--favorites"]).unwrap(), "1");
+        assert_eq!(
+            render(
+                &input,
+                &["--count", "--format", "table", "--repeated-titles"]
+            )
+            .unwrap(),
+            "2"
+        );
+        assert_eq!(
+            render(&input, &["--count", "--favorites", "--repeated-titles"]).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            render(&input, &["--count", "--missing-website"]).unwrap(),
+            "1"
+        );
+        assert_eq!(
+            render(&input, &["--count", "--host", "ACCOUNTS.example"]).unwrap(),
+            "2"
+        );
+        assert_eq!(
+            render(
+                &input,
+                &["--count", "--host", "accounts.example", "--favorites"]
+            )
+            .unwrap(),
+            "1"
+        );
     }
 
     #[test]
     fn website_search_excludes_paths_and_sibling_domains() {
         let rows = inventory();
         let output = render(&rows, &["--host", "accounts.example", "--sort", "title"]).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([rows[0], rows[2]]));
-        for bad in ["", " ", "http://", "//example.org", "https://user@example.org", "file:///tmp/test", "https://*/"] {
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            json!([rows[0], rows[2]])
+        );
+        for bad in [
+            "",
+            " ",
+            "http://",
+            "//example.org",
+            "https://user@example.org",
+            "file:///tmp/test",
+            "https://*/",
+        ] {
             assert_eq!(website_host(bad), None);
         }
     }
@@ -769,21 +884,50 @@ mod inventory_tests {
     #[test]
     fn words_match_across_fields_only_when_requested() {
         let input = inventory();
-        assert_eq!(render(&input, &["--count", "--search", "schedule CALENDAR"]).unwrap(), "0");
-        assert_eq!(render(&input, &["--count", "--search", "schedule CALENDAR", "--all-words"]).unwrap(), "1");
-        assert_eq!(render(&input, &["--count", "--search", "schedule", "--title-only"]).unwrap(), "0");
-        assert_eq!(render(&input, &["--count", "--search", "EXAMPLE", "--title-only"]).unwrap(), "1");
+        assert_eq!(
+            render(&input, &["--count", "--search", "schedule CALENDAR"]).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            render(
+                &input,
+                &["--count", "--search", "schedule CALENDAR", "--all-words"]
+            )
+            .unwrap(),
+            "1"
+        );
+        assert_eq!(
+            render(&input, &["--count", "--search", "schedule", "--title-only"]).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            render(&input, &["--count", "--search", "EXAMPLE", "--title-only"]).unwrap(),
+            "1"
+        );
     }
 
     #[test]
     fn stable_pagination_handles_ties_and_empty_pages() {
         let input = inventory();
-        let page = |args: &[&str]| serde_json::from_str::<Value>(&render(&input, args).unwrap()).unwrap();
-        assert_eq!(page(&["--sort", "title", "--offset", "1", "--limit", "2"]), json!([input[0], input[1]]));
-        assert_eq!(page(&["--sort", "website", "--limit", "2"]), json!([input[0], input[2]]));
+        let page =
+            |args: &[&str]| serde_json::from_str::<Value>(&render(&input, args).unwrap()).unwrap();
+        assert_eq!(
+            page(&["--sort", "title", "--offset", "1", "--limit", "2"]),
+            json!([input[0], input[1]])
+        );
+        assert_eq!(
+            page(&["--sort", "website", "--limit", "2"]),
+            json!([input[0], input[2]])
+        );
         assert_eq!(page(&["--offset", "4294967295"]), json!([]));
-        assert_eq!(page(&["--offset", "6", "--limit", "4294967295"]), json!([input[6]]));
-        assert_eq!(render(&input, &["--offset", "7", "--format", "table"]).unwrap(), "No items found.");
+        assert_eq!(
+            page(&["--offset", "6", "--limit", "4294967295"]),
+            json!([input[6]])
+        );
+        assert_eq!(
+            render(&input, &["--offset", "7", "--format", "table"]).unwrap(),
+            "No items found."
+        );
     }
 
     #[test]

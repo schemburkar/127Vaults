@@ -916,7 +916,8 @@ mod startup_tests {
 #[allow(clippy::needless_pass_by_value)]
 fn read_status_line(reader: impl BufRead, line: &mut String) -> Result<(), String> {
     const MAX_STATUS_BYTES: u64 = 16 * 1024;
-    let bytes = reader.take(MAX_STATUS_BYTES + 1)
+    let bytes = reader
+        .take(MAX_STATUS_BYTES + 1)
         .read_line(line)
         .map_err(|_| "local agent unavailable")?;
     if bytes as u64 > MAX_STATUS_BYTES || !line.ends_with('\n') {
@@ -990,7 +991,9 @@ pub fn call(config_dir: &Path, action: &str, fields: Value) -> Result<Value, Str
     if matches!(action, "status" | "replica.status") {
         read_status_line(&mut reader, &mut line)?;
     } else {
-        reader.read_line(&mut line).map_err(|_| "local agent unavailable")?;
+        reader
+            .read_line(&mut line)
+            .map_err(|_| "local agent unavailable")?;
     }
     let mut response: Response =
         serde_json::from_str(&line).map_err(|_| "invalid local agent response")?;

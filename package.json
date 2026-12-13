@@ -65,6 +65,7 @@
     "sites:local": "node scripts/build-fixture.mjs && node scripts/sites/local.mjs",
     "test:desktop:experience": "node scripts/item-workspace-desktop-smoke.mjs --isolated",
     "test:sites:experience": "node scripts/sites/user-experience-browser.mjs",
+    "test:experience": "pnpm test:sites:experience && pnpm --filter @127vaults/extension test:popup && pnpm test:desktop:experience",
     "test:sites": "node scripts/sites/check.mjs",
     "sites:mail": "node scripts/sites/mail.mjs",
     "test:isolation-settlement": "node scripts/verify-isolation-settlement.mjs",

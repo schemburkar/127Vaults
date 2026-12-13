@@ -159,3 +159,19 @@ Paused at the user's request. About 43 minutes of implementation elapsed since 2
 Resume with A13, then add coverage for M13 timer cleanup, paste rejection and both access modes using mocked responses. Complete keyboard, lock and stale-data handling and address any remaining acceptance gaps. Review the new CLI status response bound, extension stale choices, diagnostic allowlists and receipt handling. Keep production email and external services out of tests.
 
 After the timing gate, format touched Rust sources and run the scripted CLI gate with a local receipt. Run the desktop, shared UI, extension, server, maintenance, site and affected web checks. Include the new test:desktop:experience and test:sites:experience scripts and extension test:popup. Review dev.ps1, scripts/dev.mjs, the site and release workflow commands, asset staging and receipts. Use local tests and static checks only. Fix failures, record evidence per item and commit on main without pushing.
+
+## Stabilization checkpoint for 0.1.30
+
+The stabilization pass covers the sprint through `b20037c`. Run
+`pnpm test:experience` to check the Desktop workspace, extension popup, public
+FAQ and support, Manage and Global Admin together in isolated browsers. The
+Manage scenarios exercise both email access modes with mocked responses.
+Use the workspace, Rust, CLI and separated-site checks for the shared contracts,
+native code, maintenance receipts and deployment asset staging.
+
+A13 remains backlog work. Browser scenarios use synthetic data and mocked
+connectors. The separate installed Web PWA smoke still uses a classical-only
+device fixture. The current client rejects that fixture at sign-in, so the
+scenario needs PQ device enrollment and proof before it can verify the offline
+workflow. The coordinated installer and package build, packaged upgrade and
+restore, and exact-source CodeQL review remain release gates.

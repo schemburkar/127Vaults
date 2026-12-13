@@ -76,7 +76,7 @@ fn pq_passkeys_survive_encrypted_offline_storage_and_stay_redacted() {
 
 #[test]
 fn cli_browsing_reads_encrypted_offline_indexes_without_opening_item_bodies() {
-    use crate::list_output::{ListFormat, ListOutputArgs, items, vaults};
+    use crate::list_output::{ItemViewArgs, ListFormat, ListOutputArgs, items, vaults};
     let password = uuid::Uuid::new_v4().to_string();
     let (mut session, vault, item) = session_with_editable_item("http://127.0.0.1:1");
     session.online = false;
@@ -119,6 +119,7 @@ fn cli_browsing_reads_encrypted_offline_indexes_without_opening_item_bodies() {
             Some("ROUTER.EXAMPLE"),
             true,
             Some("wifi"),
+            &ItemViewArgs::default(),
         )
         .unwrap();
         assert!(result.contains(&code));

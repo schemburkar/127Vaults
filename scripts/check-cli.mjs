@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,9 +14,9 @@ if (args.length && (args.length !== 2 || args[0] !== '--receipt')) {
   throw Error('Usage: node scripts/check-cli.mjs [--os-store] [--receipt PATH]');
 }
 const checks = [];
-function run(command, commandArgs, expected = 0, contains = []) {
+function run(command, commandArgs, expected = 0, contains = [], env = process.env) {
   const start = Date.now();
-  const result = spawnSync(command, commandArgs, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const result = spawnSync(command, commandArgs, { cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   process.stdout.write(output);
   if (result.error) throw result.error;
@@ -36,20 +36,22 @@ if (osStore) run('cargo', ['test', '--locked', '-p', 'vaults-cli', '--lib', 'os_
 run('cargo', ['build', '--locked', '-p', 'vaults-cli', '--bin', '127vaults']);
 const target = resolve(root, process.env.CARGO_TARGET_DIR || 'target');
 const binary = join(target, 'debug', process.platform === 'win32' ? '127vaults.exe' : '127vaults');
-run(binary, ['login', '--help'], 0, ['--remember-secret', '--no-remembered-secret']);
-run(binary, ['account-secret', '--help'], 0, ['status', 'forget']);
-run(binary, ['credential', '--help'], 0, ['rotate-password', 'rotate-account-secret', 'resume', 'abort', 'recover-device']);
-run(binary, ['vault', 'list', '--help'], 0, ['--format', '--width', 'json', 'table']);
-run(binary, ['item', 'list', '--help'], 0, [
+const cliEnv = { ...process.env, VAULTS_NAMESPACE: 'test', VAULTS_TEST_INSTANCE: randomUUID() };
+const runCli = (args, expected, contains) => run(binary, args, expected, contains, cliEnv);
+runCli(['login', '--help'], 0, ['--remember-secret', '--no-remembered-secret']);
+runCli(['account-secret', '--help'], 0, ['status', 'forget']);
+runCli(['credential', '--help'], 0, ['rotate-password', 'rotate-account-secret', 'resume', 'abort', 'recover-device']);
+runCli(['vault', 'list', '--help'], 0, ['--format', '--width', 'json', 'table']);
+runCli(['item', 'list', '--help'], 0, [
   '--search', '--favorites', '--type', '--all', '--format', '--limit', '--offset',
   '--sort', '--count', '--summary', '--host', '--missing-website', '--repeated-titles',
   '--title-only', '--all-words', '--codes-only',
 ]);
-run(binary, ['status', '--help'], 0, ['--offline-review', '--json']);
-run(binary, ['item', 'list', '--limit', '0'], 2, ['invalid value']);
-run(binary, ['item', 'list', '--host', 'example.invalid/path'], 2, ['--host requires a hostname']);
-run(binary, ['item', 'list', '--format', 'json', '--width', '40'], 2, ['--width requires --format table']);
-run(binary, ['item', 'list', '--format', 'table', '--width', '23'], 2, ['invalid value']);
+runCli(['status', '--help'], 0, ['--offline-review', '--json']);
+runCli(['item', 'list', '--limit', '0'], 2, ['invalid value']);
+runCli(['item', 'list', '--host', 'example.invalid/path'], 2, ['--host requires a hostname']);
+runCli(['item', 'list', '--format', 'json', '--width', '40'], 2, ['--width requires --format table']);
+runCli(['item', 'list', '--format', 'table', '--width', '23'], 2, ['invalid value']);
 const files = ['Cargo.lock', 'apps/cli/Cargo.toml', 'apps/cli/src/lib.rs', 'apps/cli/src/client.rs',
   'apps/cli/src/client/transport.rs', 'apps/cli/src/client/removal.rs', 'apps/cli/src/client/credential_rotation.rs',
   'apps/cli/src/agent.rs', 'apps/cli/src/main.rs', 'apps/cli/src/credentials.rs', 'apps/cli/src/remembered_secret.rs',

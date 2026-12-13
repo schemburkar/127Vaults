@@ -2,8 +2,12 @@
 
 These opt-in scenarios use disposable synthetic data. They are separate from
 product unit tests and from the retained-fixture workflows in
-[`tests/internal`](../internal/README.md). There is no run-all entry point.
+[`tests/internal`](../internal/README.md).
 Run commands from the repository root after the documented build prerequisites.
+
+`pnpm test:experience` runs the public site, Manage, Admin, extension popup
+and Desktop workspace browser checks together. Use Playwright with Chromium
+and set `VAULTS_BROWSER_EXECUTABLE` to use a local browser for the whole run.
 
 | Canonical file | Entry point | Requirements and side effects |
 | --- | --- | --- |

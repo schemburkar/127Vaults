@@ -781,9 +781,10 @@ mod tests {
         assert_eq!(filtered.as_array().unwrap().len(), 2);
         assert_eq!(filtered[1]["entryId"], section);
         assert_eq!(filtered[1]["username"], "secondary");
-        assert_eq!(filtered[0]["vaultCode"], crate::client::Session::reference(
-            "V", rows[0]["vaultId"].as_str().unwrap()
-        ));
+        assert_eq!(
+            filtered[0]["vaultCode"],
+            crate::client::Session::reference("V", rows[0]["vaultId"].as_str().unwrap())
+        );
         assert_eq!(filtered[0]["itemCode"], filtered[1]["itemCode"]);
         assert!(filtered[0]["itemCode"].as_str().unwrap().starts_with("I-"));
         assert!(filtered[0].get("password").is_none());

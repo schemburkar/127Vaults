@@ -195,7 +195,7 @@ try {
   await page.getByRole('button', { name: 'Grid view', exact: true }).click();
   assert.equal(await page.locator('.desktop-sidebar').evaluate(node => Math.round(node.getBoundingClientRect().width)), 72);
   await page.getByRole('button', { name: 'List view', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit item', exact: true }).click();
   for (const size of [{width:1180,height:760},{width:800,height:560}]) {
     await page.setViewportSize(size);
     const pane = page.locator('.desktop-detail');

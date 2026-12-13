@@ -73,7 +73,7 @@ try {
     } elseif ($Stage -eq 'Preflight') {
         if(-not $MacPackages -or -not (Test-Path -LiteralPath $MacPackages -PathType Container)){throw 'Verified experimental Mac packages from this Actions run are required.'}
         Invoke-ReleaseStep 'Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$MacPackages,$Version,$Revision)
-        Invoke-ReleaseStep 'Build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs')
+        Invoke-ReleaseStep 'Provision and build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs','--provision')
     } elseif ($Stage -eq 'Source') {
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin',$mainRefspec)
         Invoke-ReleaseStep 'Pinned source and pushed main' 'node' @('scripts/release/workflow-gates.mjs',$sourceGate,$Revision)
