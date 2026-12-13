@@ -134,7 +134,7 @@ test('PostgreSQL management preserves data, isolates permissions, audits denials
 async function browserManagement(pool, management) {
   const require = createRequire(import.meta.url);
   const { chromium } = require(process.env.VAULTS_PLAYWRIGHT_MODULE || 'playwright');
-  const password = 'synthetic-admin-browser-password', hashed = hashPassword(password);
+  const password = randomBytes(24).toString('base64url'), hashed = hashPassword(password);
   const operator = { username: 'localowner', role: 'owner', salt: Buffer.from(hashed.salt, 'base64url'), hash: Buffer.from(hashed.hash, 'base64url') };
   const origin = 'https://admin-management.example.test';
   const vaultOrigin = 'https://vault-home.example.test:12780';
@@ -166,13 +166,11 @@ async function browserManagement(pool, management) {
     await page.locator('#management-submit').click();
     await page.getByText('Action completed.', { exact: false }).waitFor();
     await page.locator('#management-close').click();
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await bob.getByText('suspended', { exact: false }).waitFor();
     await bob.getByRole('button', { name: 'View account details for BobUser', exact: true }).click();
     await page.getByRole('button', { name: 'Reactivate account', exact: true }).click();
     await page.getByLabel('Confirm your operator password').fill(password); await page.locator('#management-submit').click();
     await page.getByText('Action completed.', { exact: false }).waitFor(); await page.locator('#management-close').click();
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await bob.getByRole('button', { name: 'View account details for BobUser', exact: true }).click();
     await page.getByRole('button', { name: 'Request ownership acceptance', exact: true }).click();
     await page.getByLabel('Confirm your operator password').fill(password); await page.locator('#management-submit').click();
@@ -182,7 +180,7 @@ async function browserManagement(pool, management) {
     await page.getByLabel('Confirm your operator password').fill(password); await page.locator('#management-submit').click();
     await page.getByText('Action completed.', { exact: false }).waitFor(); await page.locator('#management-close').click();
     await page.getByRole('button', { name: 'Invitations', exact: true }).click();
-    await page.getByRole('button', { name: 'Create invitation', exact: true }).click();
+    await page.getByRole('button', { name: 'Invite users', exact: true }).click();
     await page.getByLabel('Recipient emails, one per line').fill('browser-fixture@example.invalid');
     await page.getByLabel('Confirm your operator password').fill(password); await page.locator('#management-submit').click();
     await page.getByLabel('Invitation code').waitFor();
@@ -196,7 +194,7 @@ async function browserManagement(pool, management) {
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.locator('#management-close').click();
-    assert.equal(await page.getByLabel('Invitation code').count(), 0);
+    await page.getByLabel('Invitation code').waitFor({ state: 'detached' });
     assert.equal(await page.getByLabel('Private setup link').count(), 0);
     await page.getByRole('button', { name: 'Audit', exact: true }).click();
     await page.getByRole('cell', { name: 'invitation.create', exact: true }).first().waitFor();

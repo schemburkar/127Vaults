@@ -4,8 +4,14 @@ import { accountActions, showManagementAction } from './management.js';
 import { seatSummary } from './seat-summary.mjs';
 
 const root = document.querySelector('#app');
-const titles = { overview: 'Overview', users: 'Users', invitations: 'Invitations', roles: 'Roles & ownership', devices: 'Devices', connect: 'Connect devices', backups: 'Backups', settings: 'Settings', audit: 'Audit' };
-const overviewSections = new Set(['overview', 'backups', 'settings']);
+const workspace = root.appendChild(document.createElement('div'));
+const titles = { overview: 'Overview', maintenance: 'Maintenance & updates', backups: 'Backups', settings: 'Settings', users: 'Users', invitations: 'Invitations', roles: 'Roles & ownership', devices: 'Devices', connect: 'Connect devices', subscription: 'Subscription', audit: 'Audit' };
+const navGroups = [
+  ['Server', ['overview', 'maintenance', 'backups', 'settings']],
+  ['Access', ['users', 'invitations', 'roles', 'devices', 'connect']],
+  ['Account', ['subscription', 'audit']],
+];
+const overviewSections = new Set(['overview', 'maintenance', 'backups', 'settings', 'subscription']);
 const resource = () => ({ data: null, loading: false, error: '', checkedAt: null, request: 0, controller: null });
 const state = { session: null, section: sectionFromHash(), overview: resource(), users: newDirectory(), devices: newDirectory(), invitations: newDirectory(), audit: resource(), ownership: resource(), error: '', loginName: '', retryUntil: 0, signingOut: false, generation: 0 };
 let sessionTimer;
@@ -20,6 +26,7 @@ function cancelRequests() {
   }
 }
 function clearSession(error = '') {
+  root.querySelectorAll('dialog').forEach(dialog => dialog.remove());
   state.generation += 1;
   cancelRequests();
   clearInterval(sessionTimer);
@@ -66,7 +73,7 @@ function updateSessionStatus() {
 }
 function login() {
   clearInterval(loginTimer);
-  root.innerHTML = `<main class="login-wrap"><form class="login" id="login-form"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><h1>Sign in to your server</h1><p class="server-origin">${escapeHtml(location.host)}</p><p class="muted">Use your local operator credentials. This session is separate from your vault.</p>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}<label class="field">Operator name<input name="username" autocomplete="username" required value="${escapeHtml(state.loginName)}"></label><label class="field">Password<div class="password-control"><input name="password" aria-label="Password" type="password" autocomplete="current-password" required><button class="button" type="button" id="show-password" aria-label="Show password" aria-pressed="false">Show</button></div></label><p id="caps-lock" class="footnote session-warning" role="status" hidden>Caps Lock is on.</p><button class="button primary" type="submit" id="login-submit">Sign in</button><p id="login-wait" class="footnote" role="status"></p><p class="footnote">Local administration · experimental server<br>Sessions expire after 30 minutes.</p></form></main>`;
+  workspace.innerHTML = `<main class="login-wrap"><form class="login" id="login-form"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><h1>Sign in to your server</h1><p class="server-origin">${escapeHtml(location.host)}</p><p class="muted">Use your local operator credentials. This session is separate from your vault.</p>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}<label class="field">Operator name<input name="username" autocomplete="username" required value="${escapeHtml(state.loginName)}"></label><label class="field">Password<div class="password-control"><input name="password" aria-label="Password" type="password" autocomplete="current-password" required><button class="button" type="button" id="show-password" aria-label="Show password" aria-pressed="false">Show</button></div></label><p id="caps-lock" class="footnote session-warning" role="status" hidden>Caps Lock is on.</p><button class="button primary" type="submit" id="login-submit">Sign in</button><p id="login-wait" class="footnote" role="status"></p><p class="footnote">Local administration · experimental server<br>Sessions expire after 30 minutes.</p></form></main>`;
   const form = document.querySelector('#login-form');
   const password = form.elements.password;
   const showPassword = document.querySelector('#show-password');
@@ -133,19 +140,19 @@ function setupChecklist(overview) {
     : seats <= 0 ? 'Review pending invitations and your licensed user limit.'
     : 'Enrollment email is configured and a user seat is available.';
   const invitePanel = !activeLicense ? 'local-license-heading' : 'enrollment-email-heading';
-  const inviteSection = owners === 0 ? 'users' : !activeLicense || mail !== true ? 'settings' : 'invitations';
+  const inviteSection = owners === 0 ? 'users' : !activeLicense ? 'subscription' : mail !== true ? 'settings' : 'invitations';
   const ownerNeedsLicense = owners === 0 && overview.users?.users === 0 && !activeLicense;
   return `<section class="panel"><h2>Setup progress</h2><ul class="list setup-status">
     <li><strong>Vault owner.</strong> ${ownerStatus} ${ownerNeedsLicense
-      ? '<button type="button" class="text-button" data-section="settings" data-section-target="local-license-heading">Review local license</button>'
+      ? '<button type="button" class="text-button" data-section="subscription" data-section-target="local-license-heading">Review local license</button>'
       : '<button type="button" class="text-button" data-section="users">View users</button>'}</li>
     <li><strong>Other devices.</strong> ${overview.activeDevices > 0 ? 'Active device registrations are recorded locally.'
       : overview.activeDevices === 0 ? 'No active devices are registered.' : 'Device enrollment status is unavailable.'}
       On the new device, verify the server connection and request approval from a trusted vault session.
       <button type="button" class="text-button" data-section="connect">Get connection instructions</button></li>
     <li><strong>Invite people.</strong> ${inviteStatus}
-      <button type="button" class="text-button" data-section="${inviteSection}" ${inviteSection === 'settings' ? `data-section-target="${invitePanel}"` : ''}>${inviteSection === 'users' ? 'View users'
-        : inviteSection === 'settings' ? !activeLicense ? 'Review local license' : 'Review enrollment email' : 'Open invitations'}</button></li>
+      <button type="button" class="text-button" data-section="${inviteSection}" ${['settings', 'subscription'].includes(inviteSection) ? `data-section-target="${invitePanel}"` : ''}>${inviteSection === 'users' ? 'View users'
+        : ['settings', 'subscription'].includes(inviteSection) ? !activeLicense ? 'Review local license' : 'Review enrollment email' : 'Open invitations'}</button></li>
     <li><strong>Backup evidence.</strong> ${overview.backup?.lastBackupAt ? 'A local backup receipt is recorded.' : 'No recent backup receipt is available.'}
       <button type="button" class="text-button" data-section="backups">Review backup and recovery</button></li>
   </ul></section>`;
@@ -155,7 +162,7 @@ function overview() {
   if (!o) return state.overview.loading ? '<section class="panel empty-state" role="status"><h2>Checking your server…</h2><p>Loading API, database and account status.</p></section>' : '<section class="panel empty-state"><h2>Server status is unavailable</h2><p>Retry the check to see current health.</p></section>';
   const backup = o.backup ?? { state: 'unknown' };
   const mismatch = o.schemaVersion !== o.expectedSchemaVersion;
-  return `<p class="muted">Local operator console for this installation. Use Manage for subscriptions and packages. Vault owners create accounts and approve devices in the vault.</p><p class="muted">Local API and database checked ${escapeHtml(date(o.checkedAt))}.</p>${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.nextAction ?? backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl><p class="muted">Health reflects the live API and database check. Unknown backup status does not confirm a recent backup.</p></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p><p class="muted">This admin session has no vault unlock state or vault keys.</p></section></div>`;
+  return `${mismatch ? '<div class="notice error" role="alert"><strong>Database schema needs attention.</strong><p>The installed schema differs from the expected version. Follow the migration runbook before using the server.</p></div>' : ''}<div class="grid"><div class="card"><span class="label">API & database</span><span class="value">${escapeHtml(o.status)}</span>${badge(mismatch ? 'schema mismatch' : 'online')}</div><div class="card"><span class="label">Active vault accounts</span><span class="value">${localCount(o.users?.active_users)}</span><span class="detail">Total account records · ${localCount(o.users?.users)}</span><button class="text-button card-link" data-inspect="users" type="button">View accounts →</button></div><div class="card"><span class="label">Active device registrations</span><span class="value">${localCount(o.activeDevices)}</span><span class="detail">Local device records across accounts</span><button class="text-button card-link" data-inspect="devices" type="button">View devices →</button></div><div class="card"><span class="label">Backup</span><span class="value">${escapeHtml(backup.state)}</span><span class="detail">${escapeHtml(backup.nextAction ?? backup.detail ?? 'No recent status available')}</span><button class="text-button card-link" data-section="backups" type="button">Review backup status →</button></div></div>${licenseSummary(o.license, o.installationState)}${setupChecklist(o)}${reviewQueue(o)}<div class="columns"><section class="panel"><h2>Server details</h2><dl class="details-list"><div><dt>Vault address</dt><dd>${escapeHtml(state.session.vaultOrigin || location.origin)}</dd></div><div><dt>Installed schema</dt><dd>${escapeHtml(o.schemaVersion)}</dd></div><div><dt>Expected schema</dt><dd>${escapeHtml(o.expectedSchemaVersion)}</dd></div></dl></section><section class="panel"><h2>Operator access</h2><p class="muted">Signed in as ${escapeHtml(state.session.username)} (${escapeHtml(state.session.role)}). Session expires ${escapeHtml(date(state.session.expiresAt))}.</p></section></div>`;
 }
 function licenseSummary(license, installationState) {
   const details = license ? `<p>${escapeHtml(licenseMode(license))}${license.plan ? ' · ' + escapeHtml(license.plan) : ''}</p>
@@ -176,8 +183,10 @@ function licenseSummary(license, installationState) {
     <a href="https://manage.127vaults.com/" rel="noreferrer">Manage subscription</a></section>`;
 }
 function roles() {
-  if (state.session.managementEnabled) return '<p class="muted">Server account roles do not grant vault keys. This console uses separately configured local operators.</p><section class="panel"><h2>Manage roles</h2><p>Open an account’s details under Users to grant or remove an admin role, request ownership acceptance, or remove an owner role. Owners can manage elevated roles; admins cannot change or suspend owners.</p><p>Every action requires your current operator password. At least one active owner must remain. Recipients accept ownership in their vault web app after a fresh unlock.</p><p>License installation, destructive server operations and secret settings remain in the operator runbooks.</p></section>';
-  return `<p class="muted">Server roles are separate from vault membership and access.</p><div class="columns"><section class="panel"><h2>Owner</h2><p class="muted">Controls ownership, licensing, destructive server operations and root settings. Also has admin capabilities.</p><ul class="list"><li>Can initiate owner grants and transfers when implemented.</li><li>Cannot remove the last active owner.</li><li>Does not automatically receive vault keys or content access.</li></ul></section><section class="panel"><h2>Server admin</h2><p class="muted">Handles delegated control-plane operations such as users, invitations, authentication locks and routine settings.</p><ul class="list"><li>Cannot add, remove or demote owners.</li><li>Has no automatic access to private or shared vaults.</li><li>Exact write permissions will be finalized before controls are enabled.</li></ul></section></div><div class="notice">Role and ownership changes are not available in this version. The current database supports one provisional vault-account owner. Operator roles apply to this separate read-only console.</div>`;
+  if (!state.session.managementEnabled) {
+    return '<section class="panel"><h2>Role changes unavailable</h2><p>Manage roles after updating the server to the current database schema.</p></section>';
+  }
+  return '<section class="panel"><h2>Account roles</h2><p>Open a user to change their role or request ownership acceptance. At least one active owner must remain.</p><p class="muted">Local operator credentials are managed separately on the server.</p><button class="button" type="button" data-section="users">Open users</button></section>';
 }
 function backups() {
   if (!state.overview.data) return overview();
@@ -188,9 +197,56 @@ function backups() {
       <div><dt>Last scheduled maintenance attempt</dt><dd>${escapeHtml(backup.lastAttemptAt ? date(backup.lastAttemptAt) + " · " + backup.lastAttemptOperation + " · " + backup.lastAttemptOutcome : "No record")}</dd></div>
       <div><dt>Last database restore rehearsal</dt><dd>${escapeHtml(backup.lastRestoreCheckAt ? date(backup.lastRestoreCheckAt) : 'No record')}</dd></div>
     </dl>`}
-    <p class="footnote">On the server computer, open its extracted bundle and run <code>node install.mjs maintain</code>. Choose daily backups or backup now; review the destination, existing protected key and schedule before confirming. The same wizard provides update preview and guarded new-target recovery. Keep the database and server identity backups, store the recovery key separately, and rehearse a restore. These dates report completed database operations for this installation.</p></section>${recoveryChecklistView()}`;
+    <p class="footnote">On the server computer, open its extracted bundle and run <code>node install.mjs maintain</code>. Choose daily backups or backup now; review the destination, existing protected key and schedule before confirming. Keep the database and server identity backups, store the recovery key separately, and rehearse a restore. These dates report completed database operations for this installation.</p><button class="button" type="button" data-section="maintenance">Open maintenance tasks</button></section>${recoveryChecklistView()}`;
 }
 function placeholder(name) { return `<section class="panel empty-state"><h2>${escapeHtml(name)} is coming later</h2><p>This area is reserved for a reviewed administration workflow.</p></section>`; }
+const maintenanceTasks = [
+  [2, 'Back up now', 'Create an encrypted database backup.'],
+  [1, 'Schedule daily backups', 'Set up recurring encrypted backups.'],
+  [6, 'Rehearse a restore', 'Verify a backup in an isolated database.'],
+  [3, 'Renew HTTPS certificate', 'Renew the server certificate using the existing CA.'],
+  [4, 'Preview a server update', 'Review upgrade checks and expected downtime.'],
+  [5, 'Recover to a new installation', 'Restore a backup to a separate destination.'],
+];
+
+function maintenance() {
+  const data = state.overview.data;
+  return `${data ? `<section class="panel"><h2>Server status</h2><dl class="details-list">
+    <div><dt>Database schema</dt><dd>${localCount(data.schemaVersion)}</dd></div>
+    <div><dt>Last verified database backup</dt><dd>${escapeHtml(date(data.backup?.lastBackupAt))}</dd></div>
+    <div><dt>HTTPS certificate expires</dt><dd>${escapeHtml(date(data.configuration?.tlsExpiresAt))}</dd></div>
+  </dl></section>` : ''}<section class="panel"><h2>Maintenance tasks</h2><p class="muted">Run these tasks on the server computer.</p><ul class="review-list">
+    ${maintenanceTasks.map(([id, label, description]) => `<li><div><h3>${label}</h3><p class="muted">${description}</p></div><button class="button" type="button" data-maintenance="${id}" aria-label="Open instructions for ${label.toLowerCase()}">Open instructions</button></li>`).join('')}
+    </ul></section>`;
+}
+
+function showMaintenanceTask(trigger) {
+  const [id, label] = maintenanceTasks.find(([id]) => String(id) === trigger.dataset.maintenance);
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-labelledby', 'maintenance-title');
+  dialog.innerHTML = `<div class="dialog-head"><h2 id="maintenance-title">${label}</h2><form method="dialog"><button class="button" autofocus>Close</button></form></div>
+    <ol class="list"><li>${id === 4 ? 'Open a fresh, verified server bundle on the server computer.' : 'Open the extracted server bundle on the server computer.'}</li>
+    <li>Run the maintenance command using the Node executable provided by the installer if needed.</li>
+    <li>Choose option <strong>${id}</strong> and review the plan before confirming.</li></ol>
+    <label class="field">Maintenance command<input class="mono" readonly value="node install.mjs maintain"></label>
+    <div class="dialog-actions"><button class="button primary" type="button" id="copy-maintenance">Copy command</button>${id === 4 ? '<a href="https://manage.127vaults.com/" rel="noreferrer">Open downloads in Manage</a>' : ''}</div>
+    <p class="footnote" role="status"></p>`;
+  root.append(dialog);
+  dialog.addEventListener('close', () => { dialog.remove(); (trigger.isConnected ? trigger : document.querySelector('#page-title'))?.focus(); }, { once: true });
+  dialog.querySelector('#copy-maintenance').onclick = async () => {
+    const input = dialog.querySelector('input');
+    const status = dialog.querySelector('[role="status"]');
+    try { await navigator.clipboard.writeText(input.value); status.textContent = 'Command copied.'; }
+    catch { input.focus(); input.select(); status.textContent = 'Copy the selected command.'; }
+  };
+  dialog.showModal();
+}
+
+function subscription() {
+  const data = state.overview.data;
+  return data ? licenseSummary(data.license, data.installationState) : overview();
+}
+
 function settings() {
   const configuration = state.overview.data?.configuration;
   if (!state.overview.data) return overview();
@@ -198,7 +254,7 @@ function settings() {
   const configured = value => value ? 'Configured' : 'Not configured';
   return `<section class="panel"><h2>Server configuration</h2><dl class="details-list">
     <div><dt>Operator accounts</dt><dd>${escapeHtml(configuration.operatorCount)}</dd></div>
-    <div><dt>HTTPS certificate expires</dt><dd>${escapeHtml(date(configuration.tlsExpiresAt))}</dd></div><div><dt>Renew HTTPS</dt><dd>Run <code>node install.mjs maintain</code> on the server and choose Renew HTTPS certificate. Review the expiry and brief downtime before confirming. This preserves the CA; do not generate a new CA.</dd></div>
+    <div><dt>HTTPS certificate expires</dt><dd>${escapeHtml(date(configuration.tlsExpiresAt))}</dd></div>
     <div><dt id="enrollment-email-heading" tabindex="-1">Enrollment email (SMTP)</dt><dd>${configured(configuration.smtpConfigured)}</dd></div>
     <div><dt>Subscription refresh</dt><dd>${configured(configuration.subscriptionRefreshConfigured)}</dd></div>
     </dl><p>Enrollment uses email verification. To set up enrollment email, run the installer on the server computer, select Server and choose enrollment email. Have your provider’s SMTP hostname, username, password and verified sender address ready.</p>
@@ -216,12 +272,12 @@ function settings() {
     <p>Keep using your original vault URL to approve devices enrolling at the new address. Adding an address renews the HTTPS leaf certificate and restarts the vault and relay. Server Admin then uses <code>https://127.0.0.1:12781/admin/</code>.</p>
     <pre><code id="network-access-command"></code></pre>
     <p>The vault uses port 12780 in every mode. With home-network or Tailscale access, Server Admin uses the server computer’s loopback address on port 12781. In this-computer-only mode, Admin shares port 12780.</p>
-    </div></section>${licenseSummary(state.overview.data.license, state.overview.data.installationState)}`;
+    </div></section>`;
 }
 function connectDevices() {
-  return '<section class="panel"><h2>Share server connection</h2><button class="button primary" id="add-person">Add a person</button><p id="connection-readiness" role="status">Checking the configured address and certificate…</p><p>Download one connection file and send it through a trusted channel, such as Signal, WhatsApp or email. The same file works with Windows and Linux Desktop, and is designed for future macOS support.</p><p>Recipients install Desktop, choose <strong>Import server connection</strong>, select this file and confirm your server. They then sign in and approve their device. New users still need an account invitation.</p><p>The file contains the server address, installation ID and public certificate. It grants no account or vault access. Recipients must be able to reach your server over your private network or Tailscale.</p><p>A loopback-only server address works only on the server computer. Configure a reachable private-network address before sharing with another computer.</p><button class="button primary" id="download-connection">Download connection file</button><button class="button" id="download-public-ca">Download public CA and fingerprint</button><output id="public-ca-fingerprint"></output><p id="connection-status" role="status" aria-live="polite"></p></section>';
+  return '<section class="panel"><h2>Share server connection</h2><button class="button primary" id="add-person">Add a person</button><p id="connection-readiness" role="status">Checking the configured address and certificate…</p><p>Share the connection file with people who can reach your server. It contains the server address and public certificate.</p><p>In Desktop, choose <strong>Import server connection</strong>. New users also need an invitation.</p><button class="button primary" id="download-connection">Download connection file</button><button class="button" id="download-public-ca">Download public CA and fingerprint</button><output id="public-ca-fingerprint"></output><p id="connection-status" role="status" aria-live="polite"></p></section>';
 }
-const views = { connect: connectDevices, overview, users: () => directoryView('users', state.users), invitations: () => '<p class="muted">Pending: waiting for account creation. Redeemed: accepted. Expired: no longer usable. Revoked: cancelled by an administrator.</p>' + directoryView('invitations', state.invitations), roles: () => roles() + ownershipView(), devices: () => directoryView('devices', state.devices), backups, settings, audit: auditView };
+const views = { maintenance, subscription, connect: connectDevices, overview, users: () => directoryView('users', state.users), invitations: () => directoryView('invitations', state.invitations), roles: () => roles() + ownershipView(), devices: () => directoryView('devices', state.devices), backups, settings, audit: auditView };
 function currentResource() { return overviewSections.has(state.section) ? state.overview : ['users', 'devices', 'invitations'].includes(state.section) ? state[state.section] : state.session.managementEnabled && state.section === 'audit' ? state.audit : state.session.managementEnabled && state.session.role === 'owner' && state.section === 'roles' ? state.ownership : null; }
 function auditView() {
   if (!state.session.managementEnabled) return placeholder('Audit');
@@ -251,8 +307,9 @@ function render({ focus = '' } = {}) {
   if (!view) return;
   const data = currentResource();
   const directory = ['users', 'devices', 'invitations'].includes(state.section);
-  root.innerHTML = `<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><aside class="sidebar"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><nav class="nav" aria-label="Admin sections">${Object.entries(titles).map(([key, text]) => `<button type="button" data-section="${key}" class="${state.section === key ? 'active' : ''}" ${state.section === key ? 'aria-current="page"' : ''}>${text}</button>`).join('')}</nav><div class="sidebar-foot"><span class="server-origin">${escapeHtml(location.host)}</span><br>Local operator console<br>Experimental server</div></aside><main class="main" id="main-content" tabindex="-1"><header class="top"><div><p class="eyebrow">Control plane</p><h1 id="page-title" tabindex="-1">${titles[state.section]}</h1></div><div class="top-actions"><div><span class="operator">${escapeHtml(state.session.username)} · ${escapeHtml(state.session.role)}</span><span id="session-status" class="sub" role="status">${escapeHtml(sessionStatus())}</span></div><button class="button" id="signout" ${state.signingOut ? 'disabled' : ''}>${state.signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}${data ? `<div class="refresh-bar"><p class="muted" role="status">${data.loading ? 'Refreshing server data…' : data.checkedAt ? 'Last loaded ' + escapeHtml(date(data.checkedAt)) : 'Ready to check server data'}</p><button class="button" id="refresh-data" type="button" ${data.loading ? 'disabled' : ''}>${data.loading ? 'Refreshing…' : 'Refresh'}</button></div>` : ''}${!directory && data?.error ? `<div class="notice error" role="alert"><p>${escapeHtml(data.error)}</p>${data.data ? '<p>Showing the last loaded data. Current server health is unconfirmed.</p>' : ''}<button class="button" id="retry-data" type="button">Try again</button></div>` : ''}${view()}</main></div>`;
+  workspace.innerHTML = `<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><aside class="sidebar"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><nav class="nav" aria-label="Admin sections">${navGroups.map(([label, sections]) => `<div class="nav-group"><span class="nav-label">${label}</span>${sections.map(key => `<button type="button" data-section="${key}" class="${state.section === key ? 'active' : ''}" ${state.section === key ? 'aria-current="page"' : ''}>${titles[key]}</button>`).join('')}</div>`).join('')}</nav><div class="sidebar-foot"><span class="server-origin">${escapeHtml(location.host)}</span></div></aside><main class="main" id="main-content" tabindex="-1"><header class="top"><div><h1 id="page-title" tabindex="-1">${titles[state.section]}</h1></div><div class="top-actions"><div><span class="operator">${escapeHtml(state.session.username)} · ${escapeHtml(state.session.role)}</span><span id="session-status" class="sub" role="status">${escapeHtml(sessionStatus())}</span></div><button class="button" id="signout" ${state.signingOut ? 'disabled' : ''}>${state.signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}${data ? `<div class="refresh-bar"><p class="muted" role="status">${data.loading ? 'Refreshing server data…' : data.checkedAt ? 'Last loaded ' + escapeHtml(date(data.checkedAt)) : 'Ready to check server data'}</p><button class="button" id="refresh-data" type="button" ${data.loading ? 'disabled' : ''}>${data.loading ? 'Refreshing…' : 'Refresh'}</button></div>` : ''}${!directory && data?.error ? `<div class="notice error" role="alert"><p>${escapeHtml(data.error)}</p>${data.data ? '<p>Showing the last loaded data. Current server health is unconfirmed.</p>' : ''}<button class="button" id="retry-data" type="button">Try again</button></div>` : ''}${view()}</main></div>`;
   document.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.section, button.dataset.sectionTarget)));
+  document.querySelectorAll('[data-maintenance]').forEach(button => button.onclick = () => showMaintenanceTask(button));
   document.querySelectorAll('[data-inspect]').forEach(button => button.addEventListener('click', () => {
     const filters = {};
     for (const key of ['status', 'credential', 'protection', 'signIn']) if (button.dataset[key]) filters[key] = button.dataset[key];
@@ -264,7 +321,7 @@ function render({ focus = '' } = {}) {
   document.querySelector('#retry-data')?.addEventListener('click', () => loadSection(true, 'refresh-data'));
   document.querySelector('#add-person')?.addEventListener('click',event=>{
     if(!state.session.managementEnabled){document.querySelector('#connection-readiness').textContent='Invitation management is not configured on this server.';return;}
-    showManagementAction(root,state.session,{action:'invitation.create',label:'Add a person',detail:'Step 1: invite their email. Step 2: confirm with your operator password. Step 3: share their joining kit. Account creation and device approval happen on the private server.'},null,()=>{state.invitations.data=null;},event.currentTarget);
+    showManagementAction(root,state.session,{action:'invitation.create',label:'Add a person',detail:'Invite up to 10 people and share the joining kit after confirming.'},null,refreshAfterManagement,event.currentTarget);
   });
   if(state.section==='connect') api('connection-check').then(value=>{const target=document.querySelector('#connection-readiness');if(target)target.textContent=value.sharing+' Certificate: '+value.certificateState+'. '+value.browserTrust;}).catch(()=>{const target=document.querySelector('#connection-readiness');if(target)target.textContent='Cannot verify the configured address or public certificate. Check server TLS settings before sharing.';});
   if (state.section === 'settings' && document.querySelector('#network-access-status')) {
@@ -369,14 +426,14 @@ function render({ focus = '' } = {}) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  if (state.session.managementEnabled && state.section === 'invitations') {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'button primary'; button.textContent = 'Create invitation';
-    button.onclick = () => showManagementAction(root, state.session, { action: 'invitation.create', label: 'Create invitation', detail: 'Reserve seats for up to ten email addresses. Share the resulting code through your chosen trusted channel. Recipients must verify their email during enrollment.' }, null, () => { state.invitations.data = null; }, button);
+  if (state.session.managementEnabled && ['users', 'invitations'].includes(state.section)) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'button primary'; button.textContent = 'Invite users';
+    button.onclick = () => showManagementAction(root, state.session, { action: 'invitation.create', label: 'Invite users', detail: 'Invite up to 10 people. Each recipient verifies their email during setup.' }, null, refreshAfterManagement, button);
     document.querySelector('#page-title').parentElement.append(button);
   }
   document.querySelectorAll('[data-cancel-grant]').forEach(button => {
     const grant = state.ownership.data.grants[Number(button.dataset.cancelGrant)];
-    button.onclick = () => showManagementAction(root, state.session, { action: 'ownership.cancel', label: 'Cancel ownership request', detail: 'The recipient can no longer accept this request. Existing ownership is unchanged.' }, grant.grantId, () => { state.ownership.data = null; }, button);
+    button.onclick = () => showManagementAction(root, state.session, { action: 'ownership.cancel', label: 'Cancel ownership request', detail: 'The recipient can no longer accept this request. Existing ownership is unchanged.' }, grant.grantId, refreshAfterManagement, button);
   });
   updateSessionStatus();
   const target = focus || previousFocus;
@@ -473,12 +530,26 @@ function inspectDirectory(kind, filters = {}) {
   state[kind].filters = { ...state[kind].filters, ...filters };
   navigate(kind);
 }
+function refreshAfterManagement() {
+  for (const key of ['overview', 'users', 'devices', 'invitations', 'audit', 'ownership']) {
+    const entry = state[key];
+    entry.controller?.abort();
+    entry.request += 1;
+    Object.assign(entry, { controller: null, loading: false, data: null, checkedAt: null, error: '' });
+  }
+  void loadSection(true, 'page-title');
+  if (state.section === 'connect') render({ focus: 'page-title' });
+}
+
 function showDetails(kind, item, trigger) {
   const wrapper = document.createElement('div');
   wrapper.innerHTML = detailsView(kind, item);
   const dialog = wrapper.firstElementChild;
   root.append(dialog);
-  dialog.addEventListener('close', () => { dialog.remove(); trigger.focus(); }, { once: true });
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (!root.querySelector('dialog[open]')) (trigger.isConnected ? trigger : document.querySelector('#page-title'))?.focus();
+  }, { once: true });
   dialog.querySelector('#close-details').addEventListener('click', () => dialog.close());
   dialog.querySelector('#copy-id').addEventListener('click', async () => {
     const status = dialog.querySelector('#copy-status');
@@ -487,10 +558,22 @@ function showDetails(kind, item, trigger) {
   });
   dialog.querySelector('#details-devices')?.addEventListener('click', () => { dialog.close(); accountDevices(item); });
   if (state.session.managementEnabled) {
-    for (const descriptor of accountActions(kind, item, state.session.role)) {
+    const actions = accountActions(kind, item, state.session.role);
+    const controls = document.createElement('section');
+    controls.className = 'record-actions';
+    if (actions.length) {
+      controls.innerHTML = '<h3>Manage access</h3><div class="dialog-actions"></div>';
+      dialog.append(controls);
+    }
+    for (const descriptor of actions) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'button'; button.textContent = descriptor.label;
-      button.onclick = () => { dialog.close(); showManagementAction(root, state.session, descriptor, item.id, () => { state[kind].data = null; }, trigger); };
-      dialog.append(button);
+      button.onclick = () => {
+        const targetLabel = kind === 'invitations' ? item.email : kind === 'devices'
+          ? `${item.username} · ${item.id.slice(0, 8)}` : item.username;
+        dialog.close();
+        showManagementAction(root, state.session, { ...descriptor, targetLabel }, item.id, refreshAfterManagement, trigger);
+      };
+      controls.lastElementChild.append(button);
     }
   }
   dialog.showModal();
@@ -510,6 +593,6 @@ async function signOut() {
   }
 }
 
-root.innerHTML = '<main class="login-wrap"><section class="login" role="status"><h1>Connecting to your server…</h1><p class="muted">Checking your operator session.</p></section></main>';
+workspace.innerHTML = '<main class="login-wrap"><section class="login" role="status"><h1>Connecting to your server…</h1><p class="muted">Checking your operator session.</p></section></main>';
 try { setSession(await api('session')); }
 catch (error) { state.error = error.status === 401 ? '' : message(error); login(); }

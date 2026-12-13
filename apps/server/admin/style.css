@@ -919,3 +919,47 @@ dialog::backdrop {
 #recovery-checklist-status:empty { display:none; }
 
 #diagnostic-preview { max-width:100%; overflow-wrap:anywhere; white-space:pre-wrap; font-size:13px; line-height:1.5; }
+
+.nav-group {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+.sidebar .brand {
+  gap: 8px;
+  padding-inline: 4px;
+}
+.sidebar .brand span { min-width: 0; }
+.sidebar .brand span img { max-width: 100%; object-fit: contain; }
+.sidebar .brand small { letter-spacing: .05em; }
+.nav-label {
+  color: #a5b0c6;
+  font-size: .75rem;
+  padding: .375rem .75rem;
+}
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.record-actions {
+  border-top: 1px solid #25304a;
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.record-actions h3 {
+  margin: 0 0 12px;
+  font-size: .875rem;
+}
+#management-dialog [hidden] { display: none; }
+@media (max-width: 680px) {
+  .nav-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .nav-group button { width: auto; }
+  .nav-label { width: 100%; }
+}

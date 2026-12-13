@@ -20,7 +20,7 @@ Restart the container so it loads the file, then open the Admin address for your
 
 The file format allows multiple operators with `owner` or `admin` roles. Additional entries must use unique names and the same salt/hash format. For now, these roles authorize this separate local operator console, including its management writes. Schema 7 supports multiple server owners, admins and users. Existing schema 6 is frozen and needs an explicit backed-up migration. The [management contract](../architecture/internal-admin-management.md) defines permissions, fresh authentication, last-owner protection and recipient acceptance.
 
-## Current pages and limits
+## Admin workspace
 
 - **Overview** shows API and database health, schema version, active accounts and devices, and the installed license with seat usage and expiry. The review queue links to sign-in restrictions, invitations, device credential issues and backup status.
 - **Users** supports search and filtering by role, enrollment status and sign-in restriction. Account details distinguish temporary delays from locks and show the retry time for delays. Operators can clear a restriction or suspend and reactivate an account with fresh password confirmation. Account details link to the account’s device inventory.
@@ -28,8 +28,10 @@ The file format allows multiple operators with `owner` or `admin` roles. Additio
 - **Roles & ownership:** Owners grant/revoke admin roles, request recipient ownership acceptance, cancel pending requests and demote owners while retaining at least one active owner. Account roles and local console operators remain distinct.
 - **Devices:** Search all devices by device ID, username or account name; filter by lifecycle status, protection and credential state. Inspect full device/account IDs, credential state, creation and revocation/replacement timestamps. Device details show the last sign-in from retained session records and count current sessions at the time of the directory refresh. The sign-in timestamp records session creation. An account-specific inventory can be cleared with **All accounts**. Fresh-password device revocation is supported; an admin cannot target an owner. Offline copies are not remotely erased.
 - **Backups** shows the last recorded verified database backup and isolated restore rehearsal for the installation. An absent or unreadable receipt leaves that date unconfirmed. Backups and restore still use the operator runbook.
+- **Maintenance & updates** links server health information to task-specific instructions for immediate and scheduled backups, restore rehearsal, HTTPS renewal, upgrade preview, and recovery. Copy the maintenance command into a terminal on the server. The existing wizard runs the selected task and asks for confirmation on the host.
 - **Audit** shows up to 100 recent actions matching the selected outcome. The console shows actor and target IDs. The redacted JSON download includes only the displayed action names, outcomes and timestamps.
-- **Settings** shows when the HTTPS certificate expires, whether enrollment email and subscription refresh are configured, and how many local operator accounts are loaded. It shows the installed license and seat usage. Configuration changes use the server host and operator runbook.
+- **Settings** shows when the HTTPS certificate expires, whether enrollment email and subscription refresh are configured, and how many local operator accounts are loaded. Configuration changes use the server host and operator runbook.
+- **Subscription** shows the installed license, seat usage, and validation status, with a link to Manage for account and subscription changes.
 
 Pass `--admin-status-dir <installation-identity>/output` to the existing `node server.mjs database backup` and `node server.mjs database rehearse` commands to record successful operations for the console. Use the `output` directory inside the identity folder named by `VAULTS_TLS_DIR`. The server reads the receipts on refresh. The dates concern database backup and restoration. Keep the server identity backup and recovery key in their own protected locations, and confirm the backup file is still available. [Backup and recovery runbook](../release/server-test-install.md)
 
@@ -38,6 +40,8 @@ Operator sessions are memory-only and expire after 30 minutes or on server resta
 Sign-in preserves the operator name after a failed attempt and clears the password. The password visibility button and Caps Lock hint help correct entry mistakes. When the server supplies a retry delay, the sign-in button shows a countdown and becomes available when that delay ends. A request is bounded to 15 seconds; unreachable servers and incompatible responses receive clear recovery guidance.
 
 Pages load on demand. Sort accounts by creation time or username, devices by creation time or account, and invitations by creation time, expiration or recipient email. Search applies the selected filters and order together. Clearing filters preserves your sort order and page size. Top controls can jump directly to a page; previous/next navigation is also available below the results.
+
+Start an invitation from Users or Invitations. Account, device, and invitation details group available changes under **Manage access**. Closing a successful confirmation refreshes the current page with its filters intact.
 
 **Refresh** checks the current section; failed refreshes label retained results as out of date and offer **Try again**. An expired session clears displayed directory data and returns to sign-in with an explanation. A failed sign-out leaves the console visible and says sign-out was not confirmed. The header shows session time remaining and the server address is visible in the console and sign-in screen.
 

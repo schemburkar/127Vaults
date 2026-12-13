@@ -1,10 +1,11 @@
 // End-to-end console regression using the real admin handler and synthetic rows.
 // No operator files, live database, or existing installation are read or changed.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createAdminHandler } from '../src/admin/handler.mjs';
 import { hashPassword } from '../src/admin/credentials.mjs';
@@ -12,7 +13,7 @@ import { hashPassword } from '../src/admin/credentials.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.VAULTS_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://admin.example.test';
-const password = 'disposable-admin-browser-fixture-password';
+const password = randomBytes(24).toString('base64url');
 const hashed = hashPassword(password);
 const operator = { username: 'localowner', role: 'owner', salt: Buffer.from(hashed.salt, 'base64url'), hash: Buffer.from(hashed.hash, 'base64url') };
 const longOperator = { ...operator, username: 'a'.repeat(64), role: 'admin' };
@@ -68,6 +69,16 @@ const pool = { async query(sql, values = []) {
 } };
 pool.connect = async () => ({ query: (sql, values) => sql.startsWith('SELECT') ? pool.query(sql, values) : Promise.resolve({}), release() {} });
 const handler = createAdminHandler({ pool, operators: [operator, longOperator], origin, schemaVersion: 6, now: () => now,
+  management: {
+    denied: async () => {},
+    async execute(operator, input) {
+      assert.equal(operator.username, 'localowner');
+      assert.equal(input.action, 'account.unlock');
+      assert.equal(input.targetId, accounts[1].id);
+      accounts[1].sign_in_status = 'clear';
+      return { authenticationUnlocked: true };
+    },
+  },
   loadEntitlement: async () => {
     if (licenseMode === 'unavailable') throw Error('Synthetic license read failure');
     return { mode: licenseMode, plan: 'commercial', maxActiveUsers: 125, expiresAt: new Date(now + 86400_000).toISOString() };
@@ -94,6 +105,11 @@ try {
   const intercept = async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/brand-mark.svg' || path === '/wordmark.svg') {
+      const body = await readFile(new URL('../../web/public' + path, import.meta.url));
+      await route.fulfill({ contentType: 'image/svg+xml', body });
+      return;
+    }
     if (path === '/api/admin/session' && request.method() === 'DELETE' && signoutFailure) {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'admin_data_unavailable' }) }); return;
     }
@@ -135,7 +151,15 @@ try {
   await page.getByText('License status unavailable.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Review local license', exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === 'local-license-heading');
-  assert.equal(new URL(page.url()).hash, '#settings');
+  assert.equal(new URL(page.url()).hash, '#subscription');
+  await section('Maintenance & updates');
+  await screenshot('maintenance-desktop');
+  const update = page.getByRole('button', { name: 'Open instructions for preview a server update' });
+  await update.click();
+  assert.equal(await page.getByLabel('Maintenance command').inputValue(), 'node install.mjs maintain');
+  await page.getByRole('link', { name: 'Open downloads in Manage' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await update.evaluate(button => button === document.activeElement), true);
   await section('Overview');
 
   await waitText('.card', '137');
@@ -355,6 +379,17 @@ try {
   await waitText('#directory-summary', 'Showing 1–25 of 137 users');
   assert.equal(await page.locator('#login-form').count(), 0);
   assert.equal(await page.locator('[role="alert"]').count(), 0);
+  const account = page.getByRole('row').filter({ hasText: 'user001' });
+  assert.match(await account.textContent(), /Sign-in locked/);
+  await account.getByRole('button', { name: 'View account details for user001' }).click();
+  await page.getByRole('button', { name: 'Clear authentication lock' }).click();
+  const action = page.getByRole('dialog', { name: 'Clear authentication lock' });
+  await action.getByLabel('Confirm your operator password').fill(password);
+  await action.getByRole('button', { name: 'Clear authentication lock' }).click();
+  await action.getByText('Action completed.').waitFor();
+  await action.getByRole('button', { name: 'Close', exact: true }).click();
+  await waitText('#directory-summary', 'Showing 1–25 of 137 users');
+  assert.doesNotMatch(await account.textContent(), /Sign-in locked/);
   // Check the local expiry timer independently of a failed API request.
   await page.clock.install({ time: Date.now() });
   await page.clock.fastForward(31 * 60_000);
@@ -434,7 +469,7 @@ try {
   assert.equal(await narrowPage.getByRole('dialog').evaluate(el => el.getBoundingClientRect().width <= innerWidth), true);
   await narrowContext.close();
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, accounts: 137, pagination: true, pageJump: true, sorting: true, search: true, filters: true, details: true, accountDevices: true, invitations: true, reviewQueue: true, outageRetry: true, timeoutRetry: true, signoutFailure: true, expiry: true, staleRequestIsolation: true, clipboardFallback: true, cooldown: true, operatorRoles: ['owner', 'admin'], mobile: true, viewports: [1440, 390, 320], screenshots: outputDir }));
+  console.log(JSON.stringify({ ok: true, accounts: 137, pagination: true, pageJump: true, sorting: true, search: true, filters: true, details: true, accountDevices: true, invitations: true, reviewQueue: true, maintenanceInstructions: true, subscriptionNavigation: true, managementRefresh: true, outageRetry: true, timeoutRetry: true, signoutFailure: true, expiry: true, staleRequestIsolation: true, clipboardFallback: true, cooldown: true, operatorRoles: ['owner', 'admin'], mobile: true, viewports: [1440, 390, 320], screenshots: outputDir }));
 } finally {
   await browser?.close();
   await new Promise(done => server.close(done));

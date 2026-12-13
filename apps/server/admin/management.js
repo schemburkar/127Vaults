@@ -19,16 +19,16 @@ export function accountActions(kind, item, role) {
 
 export function showManagementAction(root, session, descriptor, targetId, completed, trigger) {
   const wrapper = document.createElement('div');
-  wrapper.innerHTML = `<dialog id="management-dialog" aria-labelledby="management-title"><form id="management-form"><div class="dialog-head"><h2 id="management-title">${escapeHtml(descriptor.label)}</h2><button class="button" type="button" id="management-close">Cancel</button></div><p>${escapeHtml(descriptor.detail)}</p>${descriptor.action === 'invitation.create' ? '<label class="field">Recipient emails, one per line<textarea id="management-emails" required maxlength="2600" rows="4"></textarea></label><label class="field">Expires<select id="management-expiry"><option value="24">24 hours</option><option value="48">48 hours</option></select></label>' : ''}<label class="field">Confirm your operator password<input id="management-password" type="password" autocomplete="current-password" required minlength="16" maxlength="256"></label><p id="management-status" role="status" aria-live="polite"></p><button class="button primary" id="management-submit" type="submit">${escapeHtml(descriptor.label)}</button><div id="management-result" hidden></div></form></dialog>`;
+  wrapper.innerHTML = `<dialog id="management-dialog" aria-labelledby="management-title"><form id="management-form"><div class="dialog-head"><h2 id="management-title">${escapeHtml(descriptor.label)}</h2><button class="button" type="button" id="management-close">Cancel</button></div>${descriptor.targetLabel ? `<p class="muted">${escapeHtml(descriptor.targetLabel)}</p>` : ''}<p>${escapeHtml(descriptor.detail)}</p>${descriptor.action === 'invitation.create' ? '<label class="field">Recipient emails, one per line<textarea id="management-emails" required maxlength="2600" rows="4"></textarea></label><label class="field">Expires<select id="management-expiry"><option value="24">24 hours</option><option value="48">48 hours</option></select></label>' : ''}<label class="field">Confirm your operator password<input id="management-password" type="password" autocomplete="current-password" required minlength="16" maxlength="256"></label><p id="management-status" role="status" aria-live="polite"></p><button class="button primary" id="management-submit" type="submit">${escapeHtml(descriptor.label)}</button><div id="management-result" hidden></div></form></dialog>`;
   const dialog = wrapper.firstElementChild;
   root.append(dialog);
-  let pending = false, requestId = null, lastInput = null;
+  let pending = false, succeeded = false, requestId = null, lastInput = null;
   const status = dialog.querySelector('#management-status');
   dialog.querySelector('#management-close').onclick = () => { if (!pending) dialog.close(); };
   dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
-  dialog.addEventListener('close', () => { dialog.remove(); trigger?.isConnected && trigger.focus(); }, { once: true });
+  dialog.addEventListener('close', () => { dialog.remove(); if (succeeded) completed(); else (trigger?.isConnected ? trigger : root.querySelector('#page-title'))?.focus(); }, { once: true });
   dialog.querySelector('#management-form').onsubmit = async event => {
-    event.preventDefault(); if (pending) return;
+    event.preventDefault(); if (pending || succeeded) return;
     const fields = { action: descriptor.action, ...(targetId ? { targetId } : {}), ...(descriptor.role ? { role: descriptor.role } : {}) };
     if (descriptor.action === 'invitation.create') {
       fields.emails = dialog.querySelector('#management-emails').value.split(/[\n,;]/).map(value => value.trim()).filter(Boolean);
@@ -38,7 +38,7 @@ export function showManagementAction(root, session, descriptor, targetId, comple
     if (lastInput !== fingerprint) { requestId = crypto.randomUUID(); lastInput = fingerprint; }
     const passwordInput = dialog.querySelector('#management-password'), password = passwordInput.value;
     passwordInput.value = '';
-    pending = true; status.textContent = 'Confirming and applying this action…';
+    pending = true; status.textContent = 'Applying change…';
     dialog.querySelectorAll('button,input,textarea,select').forEach(element => { element.disabled = true; });
     try {
       const result = await requestAdmin('actions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-127v-admin-csrf': session.csrf }, body: JSON.stringify({ ...fields, requestId, password }) });
@@ -58,15 +58,18 @@ export function showManagementAction(root, session, descriptor, targetId, comple
         output.replaceChildren(note, address, copy, code);
         appendJoiningKit(output,session,link.href);
       }
-      status.textContent = result.acceptanceRequired ? 'Ownership request created. The recipient must accept in their vault web app after a fresh unlock.' : 'Action completed. Refresh the directory to see the current state.';
+      status.textContent = result.acceptanceRequired ? 'Ownership request created. The recipient must accept in their vault web app after a fresh unlock.' : 'Action completed.';
       dialog.querySelector('#management-submit').hidden = true;
       dialog.querySelector('#management-password').parentElement.hidden = true;
       dialog.querySelector('#management-close').textContent = 'Close';
-      completed();
-    } catch (error) { if (dialog.isConnected) status.textContent = errorMessage(error) + ' Retry keeps the same request ID when the action is unchanged.'; }
+      succeeded = true;
+    } catch (error) { if (dialog.isConnected) status.textContent = errorMessage(error); }
     finally {
       pending = false;
-      if (dialog.isConnected) dialog.querySelectorAll('button,input,textarea,select').forEach(element => { element.disabled = false; });
+      if (dialog.isConnected) {
+        dialog.querySelectorAll('button,input,textarea,select').forEach(element => { element.disabled = false; });
+        dialog.querySelector(succeeded ? '#management-close' : '#management-password').focus();
+      }
     }
   };
   dialog.showModal(); dialog.querySelector(descriptor.action==='invitation.create'?'#management-emails':'#management-password').focus();
