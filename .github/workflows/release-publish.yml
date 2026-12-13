@@ -158,6 +158,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned workspace dependencies
         run: pnpm install --frozen-lockfile
+      - name: Prepare browser cryptography for acceptance
+        run: node scripts/build-fixture.mjs --provision
       - name: Run packaged server acceptance and restore
         run: ./scripts/release/actions-stage.ps1 -Stage Accept
       - name: Verify enrolled Admin runner sign-in before production approval
