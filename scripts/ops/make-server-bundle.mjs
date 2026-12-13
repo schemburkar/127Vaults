@@ -74,6 +74,7 @@ for (const [source, target] of [
   ['deploy/private-network.mjs', 'lib/private-network.mjs'],
   ['deploy/recovery.mjs', 'lib/recovery.mjs'],
   ['deploy/maintenance.mjs', 'lib/maintenance.mjs'],
+  ['deploy/cloud-backup.mjs', 'lib/cloud-backup.mjs'],
   ['apps/server/src/hostname.mjs', 'lib/hostname.mjs'],
   ['deploy/upgrade.mjs', 'lib/upgrade.mjs'],
   ['deploy/license-files.mjs', 'lib/license-files.mjs'],
@@ -108,6 +109,7 @@ for (const name of ['server-image.tar', 'postgres-image.tar', 'openssl-image.tar
 files['lib/hostname.mjs'] = await hash(join(destination, 'lib/hostname.mjs'));
 files['lib/recovery.mjs'] = await hash(join(destination, 'lib/recovery.mjs'));
 files['lib/maintenance.mjs'] = await hash(join(destination, 'lib/maintenance.mjs'));
+files['lib/cloud-backup.mjs'] = await hash(join(destination, 'lib/cloud-backup.mjs'));
 if (issuerKeys) files['issuer-keys.json'] = await hash(join(destination, 'issuer-keys.json'));
 await writeFile(join(destination, 'manifest.json'), JSON.stringify({ format: 1, createdAt: new Date().toISOString(), revision, sourceDirty: Boolean(changed), image, ...(options.provenance ? { imageIds } : {}), files }, null, 2) + '\n', { flag: 'wx' });
 console.log(`Offline test bundle: ${destination}`);

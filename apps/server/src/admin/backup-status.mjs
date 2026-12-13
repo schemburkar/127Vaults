@@ -31,9 +31,9 @@ function latestAttempt(summary, specific, operation) {
 }
 
 export async function readAdminBackupStatus(directory, installationId, now) {
-  const [backup, restore, summary, backupAttempt, restoreAttempt] = await Promise.all([
+  const [backup, restore, summary, backupAttempt, restoreAttempt, cloud] = await Promise.all([
     'database-backup.json', 'database-restore-rehearsal.json', 'maintenance-attempt.json',
-    'maintenance-backup-attempt.json', 'maintenance-restore-attempt.json'
+    'maintenance-backup-attempt.json', 'maintenance-restore-attempt.json', 'maintenance-cloud-backup.json'
   ].map(name => readReceipt(directory, name, installationId, now)));
 
   const messages = [];
@@ -94,6 +94,9 @@ export async function readAdminBackupStatus(directory, installationId, now) {
     || backup.schemaVersion !== restore.schemaVersion;
   return {
     history,
+    cloud: cloud && ['s3', 'azureblob'].includes(cloud.provider)
+      && typeof cloud.snapshot === 'string' && /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(cloud.snapshot)
+      ? { provider: cloud.provider, snapshot: cloud.snapshot, uploadedAt: cloud.completedAt } : null,
     needsReview,
     nextAction: needsReview
       ? failureAction ?? missingEvidence ??

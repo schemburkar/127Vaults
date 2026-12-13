@@ -13,6 +13,7 @@ import { hashPassword } from '../src/admin/credentials.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.VAULTS_PLAYWRIGHT_MODULE || 'playwright');
 const origin = 'https://admin.example.test';
+const cloudSnapshot = '2026-10-10T00-00-00-000Z-10000000-0000-4000-8000-000000000001';
 const password = randomBytes(24).toString('base64url');
 const hashed = hashPassword(password);
 const operator = { username: 'localowner', role: 'owner', salt: Buffer.from(hashed.salt, 'base64url'), hash: Buffer.from(hashed.hash, 'base64url') };
@@ -94,7 +95,7 @@ const handler = createAdminHandler({ pool, operators: [operator, longOperator], 
     return { mode: licenseMode, plan: 'commercial', maxActiveUsers: 125, expiresAt: new Date(now + 86400_000).toISOString() };
   },
   smtpConfigured: true, tlsExpiresAt: '2027-10-10T00:00:00.000Z', backupStatus: () => ({ state: 'recorded', lastBackupAt: '2026-10-10T00:00:00.000Z',
-    lastRestoreCheckAt: '2026-10-11T00:00:00.000Z' }) });
+    lastRestoreCheckAt: '2026-10-11T00:00:00.000Z', cloud: { provider: 'azureblob', snapshot: cloudSnapshot, uploadedAt: '2026-10-10T00:00:00.000Z' } }) });
 const server = createServer(async (req, res) => { if (!await handler(req, res)) { res.writeHead(404); res.end(); } });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -336,6 +337,12 @@ try {
   await bounded(overviewRequested, 'Overview refresh');
   await section('Backups');
   releaseOverview(); holdOverview = null;
+  await page.getByRole('heading', { name: 'Cloud backups' }).waitFor();
+  assert.equal(await page.getByLabel('Latest snapshot ID').inputValue(), cloudSnapshot);
+  await page.getByRole('button', { name: 'Restore from cloud', exact: true }).click();
+  const cloudRestore = page.getByRole('dialog', { name: 'Restore from cloud' });
+  assert.match(await cloudRestore.textContent(), /Choose option 9/);
+  await cloudRestore.getByRole('button', { name: 'Close', exact: true }).click();
   await waitText('h2', 'Current backup status');
   await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
   assert.match(await page.locator('main').textContent(), /Last verified database backup/);

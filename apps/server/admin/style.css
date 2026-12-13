@@ -954,6 +954,7 @@ dialog::backdrop {
   font-size: .875rem;
 }
 #management-dialog [hidden] { display: none; }
+#cloud-copy-status:empty { display: none; }
 .insight-list li {
   padding: 0;
 }

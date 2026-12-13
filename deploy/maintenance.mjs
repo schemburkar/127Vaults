@@ -1,12 +1,13 @@
 // Local operator ceremonies. Browser administration never receives key paths or runs commands.
 import { readFile, writeFile, mkdir, lstat, rename, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { resolve, join, relative, isAbsolute, sep } from 'node:path';
+import { resolve, join, relative, isAbsolute, sep, basename } from 'node:path';
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
+import { uploadCloudBackup, downloadCloudBackup, validateCloudDestination, validateSnapshot } from './cloud-backup.mjs';
 
 const licenseVerifier = existsSync(new URL('./license-status.mjs',import.meta.url)) ? './license-status.mjs' : '../apps/server/src/license-status.mjs';
 
@@ -20,12 +21,13 @@ const envValue = (text,key) => {
   return rows[0].slice(key.length+1);
 };
 export function validateMaintenance(value) {
-  const keys=['version','bundle','keyFile','destination','engine','hour','minute'];
+  const keys=['version','bundle','keyFile','destination','engine','hour','minute','cloudDestination'];
   if(!value || Object.keys(value).some(key=>!keys.includes(key)) || value.version!==1 ||
      !['bundle','keyFile','destination'].every(key=>pathValue(value[key])) || !['podman','docker'].includes(value.engine) ||
      !Number.isInteger(value.hour) || value.hour<0 || value.hour>23 || !Number.isInteger(value.minute) || value.minute<0 || value.minute>59)
     throw Error('Invalid maintenance settings. Use absolute paths and a daily time.');
   const config={...value,bundle:resolve(value.bundle),keyFile:resolve(value.keyFile),destination:resolve(value.destination)};
+  if (Object.hasOwn(value, 'cloudDestination')) validateCloudDestination(value.cloudDestination);
   if(within(config.bundle,config.destination) || within(config.bundle,config.keyFile) || within(config.destination,config.keyFile))
     throw Error('Keep encrypted backups outside the bundle and keep the key separate from both.');
   return config;
@@ -79,11 +81,15 @@ export async function recordMaintenanceAttempt(directory, identity, outcome, ope
     completedAt: now.toISOString(), outcome, operation
   }) + '\n';
   for (const name of ['maintenance-' + operation + '-attempt.json', 'maintenance-attempt.json']) {
-    const destination = join(directory, name);
-    const temporary = destination + '.' + randomUUID() + '.tmp';
-    await writeFile(temporary, receipt, { flag: 'wx', mode: 0o644 });
-    await rename(temporary, destination);
+    await writeStatus(directory, name, receipt);
   }
+}
+async function writeStatus(directory, name, receipt) {
+  const destination = join(directory, name);
+  const temporary = destination + '.' + randomUUID() + '.tmp';
+  await writeFile(temporary, receipt, { flag: 'wx', mode: 0o644 });
+  try { await rename(temporary, destination); }
+  catch (error) { await unlink(temporary).catch(() => {}); throw error; }
 }
 export async function runScheduledBackup(value,{run=localRun,now=new Date()}={}) {
   const config=validateMaintenance(value);await validateKey(config.keyFile);
@@ -103,6 +109,17 @@ export async function runScheduledBackup(value,{run=localRun,now=new Date()}={})
     await run(process.execPath,[operator,'database','backup','--engine',config.engine,'--container',info.database,'--key-file',config.keyFile,'--output',join(output,'database.vaults-backup'),'--admin-status-dir',statusDir],config.bundle);
     await run(process.execPath,[operator,'identity','backup','--private-dir',info.privateDir,'--key-file',config.keyFile,'--server-id',info.installationId,'--output',join(output,'identity.vaults-backup')],config.bundle);
     await writeFile(join(output,'receipt.json'),JSON.stringify({version:1,installationId:info.installationId,completedAt:now.toISOString(),database:'database.vaults-backup',identity:'identity.vaults-backup'})+'\n',{flag:'wx',mode:0o600});
+    if (config.cloudDestination) {
+      let cloud;
+      try {
+        cloud = await uploadCloudBackup({ bundle: config.bundle, directory: output, destination: config.cloudDestination,
+          keyFile: config.keyFile, installationId: info.installationId }, run);
+      } catch {
+        throw Error(`Cloud upload failed. The encrypted backup pair is available at ${output}. Check rclone, remote permissions and archive sizes.`);
+      }
+      await writeStatus(statusDir, 'maintenance-cloud-backup.json', JSON.stringify({ version: 1, installationId: info.installationId,
+        schemaVersion: info.schemaVersion, completedAt: new Date().toISOString(), ...cloud }) + '\n');
+    }
     await recordMaintenanceAttempt(statusDir,info,'success','backup',now);
     return output;
   } catch(error) { await recordMaintenanceAttempt(statusDir,info,'failed','backup').catch(()=>{}); throw error; }
@@ -185,22 +202,31 @@ export async function maintenanceWizard(directory,{ask,run=localRun,log=console.
   const absolute=async question=>{const value=await ask(question);if(!pathValue(value))throw Error('Supply an absolute local path.');return resolve(value);};
   try {
     log('Server maintenance: keys remain on this computer. Keep a separate safe copy of the backup key. No backup is useful until restoration has been rehearsed.');
-    const action=await ask('Choose: 1 daily backups, 2 backup now, 3 renew HTTPS certificate, 4 update preview, 5 restore/migrate into a new installation, 6 isolated restore rehearsal:');
+    const action=await ask('Choose: 1 daily backups, 2 backup now, 3 renew HTTPS certificate, 4 update preview, 5 restore local backup, 6 isolated restore rehearsal, 7 cloud backup now, 8 daily cloud backups, 9 restore cloud backup:');
     const engine=(await ask('Container engine (podman/docker):'))||'podman';
     if(!['podman','docker'].includes(engine))throw Error('Invalid container engine.');
-    if(action==='1'||action==='2') {
+    if (['1','2','7','8'].includes(action)) {
+      const scheduled = action === '1' || action === '8';
+      const cloud = action === '7' || action === '8';
       const keyFile=await absolute('Existing protected 32-byte backup key path:'),destination=await absolute('Encrypted backup destination (separate from the key and bundle):');
-      const time=action==='1'?await ask('Daily local time HH:MM (24-hour):'):'02:00';
+      const cloudDestination = cloud ? validateCloudDestination(await ask('S3 or Azure rclone remote (remote:bucket-or-container/optional-prefix):')) : null;
+      const time=scheduled?await ask('Daily local time HH:MM (24-hour):'):'02:00';
       if(!/^\d{2}:\d{2}$/.test(time))throw Error('Invalid daily time.');
-      const [hour,minute]=time.split(':').map(Number);const config=validateMaintenance({version:1,bundle:directory,keyFile,destination,engine,hour,minute});
+      const [hour,minute]=time.split(':').map(Number);const config=validateMaintenance({version:1,bundle:directory,keyFile,destination,engine,hour,minute,...(cloud ? { cloudDestination } : {})});
       log(JSON.stringify(config,null,2));
-      if(action==='1') {
+      if(scheduled) {
         const file=await absolute('New maintenance settings file path (outside the bundle):');
         if(within(directory,file))throw Error('Keep schedule settings outside the bundle.');
         log(schedulerDefinition(config,file).availability);await confirm('Create the daily schedule and its first encrypted backup?');
         const first=await runScheduledBackup(config,{run});log('First verified database + identity backup: '+first);
+        if (cloud) log('Cloud snapshot ID: ' + basename(first));
         log((await installSchedule(config,file,{run})).availability);
-      } else {await confirm('Create an encrypted database and identity backup?');log('Backup completed: '+await runScheduledBackup(config,{run}));}
+      } else {
+        await confirm(cloud ? 'Create and upload the encrypted backup pair?' : 'Create an encrypted database and identity backup?');
+        const output = await runScheduledBackup(config,{run});
+        log('Backup completed: '+output);
+        if (cloud) log('Cloud snapshot ID: ' + basename(output));
+      }
     } else if(action==='6') {
       const keyFile=await absolute('Matching protected backup key:'),input=await absolute('Encrypted database backup to rehearse:');
       await validateKey(keyFile);const info=await installation({bundle:directory,engine},run),statusDir=join(info.privateDir,'output');
@@ -228,12 +254,33 @@ export async function maintenanceWizard(directory,{ask,run=localRun,log=console.
       await confirm('Apply this backed-up update with the established upgrade workflow?');
       await run(process.execPath,['install.mjs','upgrade','--from',from,'--backup-dir',backupDirectory,'--backup-key-file',keyFile,...(engine==='docker'?['--docker']:[])],directory);
       log('Update any daily backup schedule to this new bundle path before retiring the old bundle. Schedules are never silently redirected.');
-    } else if(action==='5') {
+    } else if(action==='5' || action==='9') {
       if(existsSync(join(directory,'.env')))throw Error('Run recovery from a fresh extracted verified bundle. Existing installations cannot be overwritten.');
-      const identityDestination=await absolute('New private identity directory:'),databaseBackup=await absolute('Encrypted database backup:'),identityBackup=await absolute('Matching encrypted identity backup:'),keyFile=await absolute('Matching backup key:');
+      const identityDestination=await absolute('New private identity directory:');
+      let databaseBackup, identityBackup, keyFile, installationId;
       if(existsSync(identityDestination))throw Error('Identity destination must not exist.');
-      await validateKey(keyFile);if(verify)await verify(directory);
-      const installationId=await ask('Original installation UUID:'),endpoint=await ask('Original private IPv4 endpoint (or 127.0.0.1):'),hostname=(await ask('Original custom DNS hostname, or leave empty:'))||undefined;
+      if (action === '9') {
+        const destination = validateCloudDestination(await ask('S3 or Azure rclone remote (remote:bucket-or-container/optional-prefix):'));
+        const snapshot = validateSnapshot(await ask('Cloud snapshot ID:'));
+        const staging = await absolute('New folder for the downloaded encrypted backups:');
+        keyFile = await absolute('Matching backup key:');
+        if (within(directory, staging) || within(directory, identityDestination) || within(staging, identityDestination)
+          || within(identityDestination, staging) || within(staging, keyFile) || within(identityDestination, keyFile)) {
+          throw Error('Keep the recovery key, downloaded archives, new identity and bundle in separate locations.');
+        }
+        await validateKey(keyFile);
+        if (verify) await verify(directory);
+        ({ installationId, databaseBackup, identityBackup } = await downloadCloudBackup({ bundle: directory, directory: staging, destination, snapshot, keyFile }, run));
+        log('Verified the encrypted cloud backup pair for installation ' + installationId + '.');
+      } else {
+        databaseBackup = await absolute('Encrypted database backup:');
+        identityBackup = await absolute('Matching encrypted identity backup:');
+        keyFile = await absolute('Matching backup key:');
+        await validateKey(keyFile);
+        if (verify) await verify(directory);
+        installationId = await ask('Original installation UUID:');
+      }
+      const endpoint=await ask('Original private IPv4 endpoint (or 127.0.0.1):'),hostname=(await ask('Original custom DNS hostname, or leave empty:'))||undefined;
       const plan=restorePlan({bundle:directory,identityDestination,databaseBackup,identityBackup,keyFile,installationId,endpoint,hostname,engine});
       log('This preserves the original CA, signing identity and database installation ID in a NEW project. Stop the original server before starting the replacement; never run both identities concurrently. Keep the original host and all backups intact.');
       log(JSON.stringify(plan,null,2));await confirm('Original server is stopped, destination is new, and both backups belong to this installation. Restore?');

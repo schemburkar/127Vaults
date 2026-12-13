@@ -46,6 +46,8 @@ export function validResponse(path, method, value) {
       && (value.invitations === undefined || object(value.invitations) && ['pending', 'expired'].every(key => value.invitations[key] === null || integer(value.invitations[key])))
       && (!value.backup || object(value.backup) && text(value.backup.state) && (value.backup.detail === undefined || text(value.backup.detail))
         && validMaintenanceHistory(value.backup.history)
+        && (value.backup.cloud == null || object(value.backup.cloud) && ['s3', 'azureblob'].includes(value.backup.cloud.provider)
+          && text(value.backup.cloud.snapshot) && value.backup.cloud.snapshot.length === 61 && timestamp(value.backup.cloud.uploadedAt))
         && (value.backup.needsReview === undefined || typeof value.backup.needsReview === 'boolean')
         && (value.backup.nextAction === undefined || text(value.backup.nextAction) && value.backup.nextAction.length <= 512)
         && optionalTimestamp(value.backup.lastBackupAt) && optionalTimestamp(value.backup.lastRestoreCheckAt)

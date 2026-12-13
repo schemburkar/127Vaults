@@ -198,7 +198,15 @@ function backups() {
       <div><dt>Last scheduled maintenance attempt</dt><dd>${escapeHtml(backup.lastAttemptAt ? date(backup.lastAttemptAt) + " · " + backup.lastAttemptOperation + " · " + backup.lastAttemptOutcome : "No record")}</dd></div>
       <div><dt>Last database restore rehearsal</dt><dd>${escapeHtml(backup.lastRestoreCheckAt ? date(backup.lastRestoreCheckAt) : 'No record')}</dd></div>
     </dl>`}
-    <p class="footnote">On the server computer, open its extracted bundle and run <code>node install.mjs maintain</code>. Choose daily backups or backup now; review the destination, existing protected key and schedule before confirming. Keep the database and server identity backups, store the recovery key separately, and rehearse a restore. These dates report completed database operations for this installation.</p><button class="button" type="button" data-section="maintenance">Open maintenance tasks</button></section>${recoveryChecklistView()}`;
+    <button class="button" type="button" data-section="maintenance">Open maintenance tasks</button></section>
+    <section class="panel"><h2>Cloud backups</h2>
+    ${backup.cloud ? `<dl class="details-list"><div><dt>Provider</dt><dd>${backup.cloud.provider === 's3' ? 'Amazon S3' : 'Azure Blob Storage'}</dd></div>
+      <div><dt>Last upload</dt><dd>${escapeHtml(date(backup.cloud.uploadedAt))}</dd></div></dl>
+      <label class="field">Latest snapshot ID<input id="cloud-snapshot" class="mono" readonly value="${escapeHtml(backup.cloud.snapshot)}"></label>
+      <button class="button" type="button" id="copy-cloud-snapshot">Copy snapshot ID</button><p class="footnote" id="cloud-copy-status" role="status"></p>`
+      : '<p class="muted">No cloud upload recorded. Store a copy of the encrypted backup pair in your own Amazon S3 bucket or Azure Blob container.</p>'}
+    <p class="muted">Use the matching recovery key and snapshot ID to restore on a new server.</p>
+    <div class="dialog-actions"><button class="button" type="button" data-maintenance="7">Back up to cloud</button><button class="button" type="button" data-maintenance="8">Schedule cloud backups</button><button class="button" type="button" data-maintenance="9">Restore from cloud</button></div></section>${recoveryChecklistView()}`;
 }
 function placeholder(name) { return `<section class="panel empty-state"><h2>${escapeHtml(name)} is coming later</h2><p>This area is reserved for a reviewed administration workflow.</p></section>`; }
 const maintenanceTasks = [
@@ -208,6 +216,9 @@ const maintenanceTasks = [
   [3, 'Renew HTTPS certificate', 'Renew the server certificate using the existing CA.'],
   [4, 'Preview a server update', 'Review upgrade checks and expected downtime.'],
   [5, 'Recover to a new installation', 'Restore a backup to a separate destination.'],
+  [7, 'Back up to cloud', 'Upload encrypted backups to your Amazon S3 bucket or Azure Blob container.'],
+  [8, 'Schedule cloud backups', 'Create and upload an encrypted backup pair daily.'],
+  [9, 'Restore from cloud', 'Download and verify a snapshot before restoring to a new installation.'],
 ];
 
 function maintenance() {
@@ -226,7 +237,8 @@ function showMaintenanceTask(trigger) {
   const dialog = document.createElement('dialog');
   dialog.setAttribute('aria-labelledby', 'maintenance-title');
   dialog.innerHTML = `<div class="dialog-head"><h2 id="maintenance-title">${label}</h2><form method="dialog"><button class="button" autofocus>Close</button></form></div>
-    <ol class="list"><li>${id === 4 ? 'Open a fresh, verified server bundle on the server computer.' : 'Open the extracted server bundle on the server computer.'}</li>
+    <ol class="list"><li>${id === 4 || id === 9 ? 'Open a fresh, verified server bundle on the server computer.' : 'Open the extracted server bundle on the server computer.'}</li>
+    ${id >= 7 ? '<li>Install rclone and configure an S3 or Azure Blob remote on the host.</li>' : ''}
     <li>Run the maintenance command using the Node executable provided by the installer if needed.</li>
     <li>Choose option <strong>${id}</strong> and review the plan before confirming.</li></ol>
     <label class="field">Maintenance command<input class="mono" readonly value="node install.mjs maintain"></label>
@@ -349,6 +361,12 @@ function render({ focus = '' } = {}) {
   workspace.innerHTML = `<a class="skip-link" href="#main-content">Skip to content</a><div class="shell"><aside class="sidebar"><div class="brand"><img src="/brand-mark.svg" width="35" height="35" alt=""><span><img src="/wordmark.svg" width="127" height="40" alt="127 Vaults"><small>Server administration</small></span></div><nav class="nav" aria-label="Admin sections">${navGroups.map(([label, sections]) => `<div class="nav-group"><span class="nav-label">${label}</span>${sections.map(key => `<button type="button" data-section="${key}" class="${state.section === key ? 'active' : ''}" ${state.section === key ? 'aria-current="page"' : ''}>${titles[key]}</button>`).join('')}</div>`).join('')}</nav><div class="sidebar-foot"><span class="server-origin">${escapeHtml(location.host)}</span></div></aside><main class="main" id="main-content" tabindex="-1"><header class="top"><div><h1 id="page-title" tabindex="-1">${titles[state.section]}</h1></div><div class="top-actions"><div><span class="operator">${escapeHtml(state.session.username)} · ${escapeHtml(state.session.role)}</span><span id="session-status" class="sub" role="status">${escapeHtml(sessionStatus())}</span></div><button class="button" id="signout" ${state.signingOut ? 'disabled' : ''}>${state.signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>${state.error ? `<p class="notice error" role="alert">${escapeHtml(state.error)}</p>` : ''}${data ? `<div class="refresh-bar"><p class="muted" role="status">${data.loading ? 'Refreshing server data…' : data.checkedAt ? 'Last loaded ' + escapeHtml(date(data.checkedAt)) : 'Ready to check server data'}</p><button class="button" id="refresh-data" type="button" ${data.loading ? 'disabled' : ''}>${data.loading ? 'Refreshing…' : 'Refresh'}</button></div>` : ''}${!directory && data?.error ? `<div class="notice error" role="alert"><p>${escapeHtml(data.error)}</p>${data.data ? '<p>Showing the last loaded data. Current server health is unconfirmed.</p>' : ''}<button class="button" id="retry-data" type="button">Try again</button></div>` : ''}${view()}</main></div>`;
   document.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.section, button.dataset.sectionTarget)));
   document.querySelectorAll('[data-maintenance]').forEach(button => button.onclick = () => showMaintenanceTask(button));
+  document.querySelector('#copy-cloud-snapshot')?.addEventListener('click', async () => {
+    const input = document.querySelector('#cloud-snapshot');
+    const status = document.querySelector('#cloud-copy-status');
+    try { await navigator.clipboard.writeText(input.value); status.textContent = 'Snapshot ID copied.'; }
+    catch { input.focus(); input.select(); status.textContent = 'Copy the selected snapshot ID.'; }
+  });
   document.querySelector('#activity-metric')?.addEventListener('change', event => {
     const metric = event.target.value;
     if (!Object.hasOwn(activityMetrics, metric)) return;

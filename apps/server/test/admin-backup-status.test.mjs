@@ -8,7 +8,7 @@ import { readAdminBackupStatus } from '../src/admin/backup-status.mjs';
 test('backup status reports only bounded receipts from this installation', async t => {
   const directory = await mkdtemp(join(tmpdir(), '127v-admin-backup-status-'));
   t.after(async () => {
-    await Promise.all(['database-backup.json', 'database-restore-rehearsal.json','maintenance-attempt.json'].map(name => unlink(join(directory, name)).catch(() => {})));
+    await Promise.all(['database-backup.json', 'database-restore-rehearsal.json','maintenance-attempt.json', 'maintenance-cloud-backup.json'].map(name => unlink(join(directory, name)).catch(() => {})));
     await rmdir(directory);
   });
   const installationId = '18f5b79a-6cab-4ae2-8f2e-2f42b88a38bc';
@@ -18,6 +18,14 @@ test('backup status reports only bounded receipts from this installation', async
   await write('database-backup.json', receipt);
   await write('database-restore-rehearsal.json', { ...receipt, installationId: 'different' });
   const status = await readAdminBackupStatus(directory, installationId, now);
+  assert.equal(status.cloud, null);
+  const snapshot = '2026-10-10T00-00-00-000Z-' + crypto.randomUUID();
+  await write('maintenance-cloud-backup.json', { ...receipt, provider: 'azureblob', snapshot, destination: 'internal:private' });
+  assert.deepEqual((await readAdminBackupStatus(directory, installationId, now)).cloud, {
+    provider: 'azureblob', snapshot, uploadedAt: receipt.completedAt,
+  });
+  await write('maintenance-cloud-backup.json', { ...receipt, provider: 'azureblob', snapshot: '../unsafe' });
+  assert.equal((await readAdminBackupStatus(directory, installationId, now)).cloud, null);
   assert.equal(status.state, 'recorded');
   assert.equal(status.lastBackupAt, receipt.completedAt);
   assert.equal(status.lastRestoreCheckAt, null);
