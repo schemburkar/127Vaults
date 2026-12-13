@@ -16,7 +16,7 @@ if(operation && process.argv.slice(2).some(arg=>!['--operation','--vault-keys'].
 const classicalOnly = process.argv.includes('--classical-server');
 const nativeCompatibility = process.argv.includes('--native-compatibility');
 const classicalCertificate = process.argv.includes('--classical-certificate') || process.argv.includes('--firefox') || process.argv.includes('--edge') || nativeCompatibility;
-const expectNativeReject = !nativeCompatibility && (classicalOnly || classicalCertificate);
+const expectNativeReject = !nativeCompatibility && classicalOnly;
 const dir = await mkdtemp(join(tmpdir(), '127vaults-pqc-'));
 const file = name => join(dir, name);
 const db = 'pqc-' + randomBytes(12).toString('hex');
@@ -67,6 +67,8 @@ try {
     env.VAULTS_LICENSE_CLOCK_FILE = file('fixture-license-clock.json');
   }
   if (classicalOnly) { env.VAULTS_CLASSICAL_TLS = '1'; env.VAULTS_TLS_GROUPS = 'X25519'; }
+  // Exercise hybrid-only key exchange independently of the certificate type.
+  else env.VAULTS_CLASSICAL_TLS = '0';
   let log = '', partial = '', inHello = false, groups = [];
   async function launch(serverEnv) {
   log='';partial='';inHello=false;
@@ -101,7 +103,7 @@ try {
         ecdhCurve:'X25519', minVersion:'TLSv1.3', maxVersion:'TLSv1.3', rejectUnauthorized:true }, done);
       req.on('error', reject);
     }), error => /handshake|SSL|TLS/.test(error.message));
-    console.log('Default Vault TLS rejects a classical-only key-exchange offer.');
+    console.log('Strict Vault TLS rejects a classical-only key-exchange offer.');
   }
   for (const [group,id] of (classicalOnly ? [['X25519',29]] : [['X25519MLKEM768',4588]])) {
     groups = [];
@@ -120,6 +122,20 @@ try {
     await delay(100); assert.deepEqual([...new Set(groups)],[id]);
     console.log('Node reference client:',group,'TLS 1.3, verified certificate, protected route 401');
   }
+  // Native trust checks require a fresh installation, before browser account enrollment.
+  groups = [];
+  const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli',...(nativeCompatibility ? ['--features','classical-tls'] : []),'--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
+  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(expectNativeReject ? 'Default native CLI rejects classical-only TLS.' : `Native CLI trusted client: protected route 401, selected group ID ${groups[0]}`);
+  groups = [];
+  const installer = await run('cargo', ['test','--locked','--offline','-p','vaults-installer',
+    ...(nativeCompatibility ? ['--features','classical-tls'] : []),'--bin','127vaults-install',
+    'transport::tests::disposable_installer_pq_tls','--','--exact','--ignored'],
+    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
+  assert.match(installer.stdout,/1 passed/); await delay(100);
+  assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
+  console.log(expectNativeReject ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
   if (process.argv.includes('--firefox')) {
     const {probeFirefox} = await import('./pqc-firefox.mjs');
     groups = [];
@@ -147,18 +163,6 @@ try {
     console.log('Edge selected TLS group ID', groups[0]);
     groups = [];
   }
-  const native = await run('cargo',['test','--locked','--offline','-p','vaults-cli',...(nativeCompatibility ? ['--features','classical-tls'] : []),'--lib','tests::disposable_vault_tls','--','--exact','--ignored'],
-    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
-  assert.match(native.stdout,/1 passed/); await delay(100); assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
-  console.log(expectNativeReject ? 'Default native CLI rejects classical-only TLS.' : `Native CLI trusted client: protected route 401, selected group ID ${groups[0]}`);
-  groups = [];
-  const installer = await run('cargo', ['test','--locked','--offline','-p','vaults-installer',
-    ...(nativeCompatibility ? ['--features','classical-tls'] : []),'--bin','127vaults-install',
-    'transport::tests::disposable_installer_pq_tls','--','--exact','--ignored'],
-    {env:{...process.env,PQC_FIXTURE_PROFILE:dir,PQC_FIXTURE_PORT:String(port),PQC_FIXTURE_EXPECT_CLASSICAL_REJECT:expectNativeReject?'1':'0'},windowsHide:true});
-  assert.match(installer.stdout,/1 passed/); await delay(100);
-  assert.deepEqual([...new Set(groups)],expectNativeReject ? [] : [classicalOnly ? 29 : 4588]);
-  console.log(expectNativeReject ? 'Default standalone installer rejects classical-only TLS.' : `Standalone installer trusted client: health route 200, selected group ID ${groups[0]}`);
   if(operation){
     groups=[];
     let positiveGroups,negativeGroups;

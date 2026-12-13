@@ -173,5 +173,7 @@ A13 remains backlog work. Browser scenarios use synthetic data and mocked
 connectors. The separate installed Web PWA smoke still uses a classical-only
 device fixture. The current client rejects that fixture at sign-in, so the
 scenario needs PQ device enrollment and proof before it can verify the offline
-workflow. The coordinated installer and package build, packaged upgrade and
-restore, and exact-source CodeQL review remain release gates.
+workflow. The isolated HTTPS/PostgreSQL transport scenario separately verifies
+that the real installed Edge PWA can enroll a PQ device, sign in, lock and
+unlock again. The coordinated installer and package build, packaged upgrade
+and restore, and exact-source CodeQL review remain release gates.
