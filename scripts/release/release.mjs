@@ -149,6 +149,7 @@ async function build(plan, platform, attempt) {
   const toolchain = await doctor(plan);
   const source = await snapshot(plan, attempt);
   const checks = await gates(plan, source);
+  const armMacBuild = plan.experimentalMac && platform === 'macos-arm64';
   const stage = join(attempt, 'stage');
   const payload = join(attempt, 'payload');
   await mkdir(stage); await mkdir(payload);
@@ -165,9 +166,9 @@ async function build(plan, platform, attempt) {
       await execute('codesign', ['--verify', '--strict', binary]);
       checks.push({ name: 'Mac installer architecture and signature', status: 'passed' });
     }
-    await execute(binary, ['--help'], { capture: true, quiet: true });
+    if (!armMacBuild) await execute(binary, ['--help'], { capture: true, quiet: true });
     if (await execute(binary, ['--version'], { capture: true, quiet: true }) !== `127vaults-install ${plan.packageVersion}`) throw Error('Installer executable version differs from release metadata.');
-    checks.push({ name: 'installer startup and independent version', status: 'passed' });
+    checks.push({ name: armMacBuild ? 'installer executable version' : 'installer startup and independent version', status: 'passed' });
   }
   if (plan.product === 'server') {
     const issuerFile = join(attempt, 'issuer-keys.json');
@@ -186,13 +187,13 @@ async function build(plan, platform, attempt) {
   await copyFile(join(source, `docs/release/${plan.experimentalMac ? 'experimental-mac' : documentation}.md`), join(payload, 'README.md'));
   await copyLicenses(source, payload);
   await copyFile(join(import.meta.dirname, 'verify-release.mjs'), join(payload, 'verify-release.mjs'));
-  if (plan.product === 'installer') {
+  if (plan.product === 'installer' && !armMacBuild) {
     const binary = join(source, 'target/release', process.platform === 'win32' ? '127vaults-install.exe' : '127vaults-install');
     const actual = await execute(binary, ['--version'], { capture: true, quiet: true });
     if (actual !== `127vaults-install ${plan.packageVersion}`) throw Error(`Packaged installer reports ${actual}; expected ${plan.packageVersion}.`);
     checks.push({ name: 'installer embedded version', status: 'passed' });
   }
-  if (['desktop', 'cli'].includes(plan.product)) {
+  if (['desktop', 'cli'].includes(plan.product) && !armMacBuild) {
     const host = join(source, 'target/release', process.platform === 'win32' ? '127vaults-extension-host.exe' : '127vaults-extension-host');
     await execute(process.execPath, [join(import.meta.dirname, 'smoke-native-host.mjs'), host]);
     checks.push({ name: 'packaged native-host framed discovery', status: 'passed' });

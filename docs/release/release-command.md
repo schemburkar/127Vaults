@@ -145,7 +145,9 @@ trusted release operators. The workstation verifies these packages before
 building Windows and Linux. Only after those stages pass does the hosted
 `macos-15` runner build Apple Silicon Desktop and installer. That job runs
 package architecture, signature, version and checksum checks, with full ARM
-tests available in the separate Mac check workflow. Windows imports the
+tests available in the separate Mac check workflow. The hosted release job
+runs the standalone installer only with `--version`. Desktop, its sidecars
+and the vault server stay stopped. Windows imports the
 encrypted ARM handoff and seals the twelve-package set for acceptance.
 The Windows packaging, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
 to prepare the Rust WASM target and check or install the pinned checkout-local
