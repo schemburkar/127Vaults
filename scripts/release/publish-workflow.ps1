@@ -8,12 +8,12 @@ param(
     [string]$MacPackages,
     [switch]$Plan,
     [switch]$BuildOnly,
-    [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
+    [ValidateSet('Source','Preflight','Sites','WorkspaceCheck','WorkspaceTest','PackageExtension','PackageDesktop','PackageCli','PackageServer','PackageInstaller','PackageSeal','Accept','RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','Notes','GitHub','VerifyGitHub','Finalize')][string]$Stage
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Plan -and -not $Stage) { throw 'Specify a release workflow stage, or use -Plan.' }
 if ($Plan -and $Stage) { throw 'Specify either a release workflow stage or -Plan.' }
-$publishStages = @('RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','PostCheck','PostTest','Notes','GitHub','VerifyGitHub','Finalize')
+$publishStages = @('RunnerSignIn','RunnerSignInBeforeDeploy','CodeQL','Deploy','Live','Notes','GitHub','VerifyGitHub','Finalize')
 if ($BuildOnly -and $Stage -in $publishStages) { throw 'Build-only requests cannot call publish stages.' }
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'Never'
@@ -119,8 +119,6 @@ try {
             'Live' {
                 Invoke-ReleaseStep 'Cloudflare protected delivery verification' 'pwsh' ($setArgs + @('verify-deployment') + $configArgs)
             }
-            'PostCheck' { Invoke-ReleaseStep 'Workspace checks after deployment' 'pnpm' @('check') }
-            'PostTest' { Invoke-ReleaseStep 'Workspace tests after deployment' 'pnpm' @('test') }
             'Notes' {
                 $active = Get-Content -LiteralPath $settings.deploymentConfig -Raw | ConvertFrom-Json
                 $notes = Invoke-WebRequest -Uri "$($active.origin)/downloads" -Headers @{'Cache-Control'='no-cache'}

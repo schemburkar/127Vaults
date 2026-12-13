@@ -141,7 +141,7 @@ The workflow first builds experimental Intel Mac Desktop and meta-installer
 packages on `macos-15-intel`, using the same source and coordinated version.
 The workstation verifies their source manifests and archive hashes before
 importing them into the coordinated ten-package set and private R2 catalogue.
-The Windows packaging and deployment jobs run `scripts/build-fixture.mjs --provision`
+The Windows packaging, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
 to prepare the Rust WASM target and check or install the pinned checkout-local
 `wasm-bindgen` generator. Site publication uses the same preflight.
 Both archives and their checksum list are also attached to GitHub.
@@ -151,7 +151,11 @@ Manage and Admin list the Mac packages from the same protected catalogue.
 The coordinated package set uses the normal build and acceptance gates. Publication also requires
 successful CodeQL analyses for all four configured languages at the exact
 source commit and no unresolved open findings. The workflow retains that
-review receipt before deploying.
+review receipt before deploying. The publish job installs locked dependencies
+before rechecking the enrolled Admin runner. Workspace checks and tests run
+before packaging; after deployment, verify live delivery and release notes,
+then publish and verify the GitHub assets. Do not repeat workspace tests in
+the production job.
 
 ## Complete installer set and Cloudflare publication
 

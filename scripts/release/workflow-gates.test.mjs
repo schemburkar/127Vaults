@@ -106,3 +106,33 @@ test('Windows Actions source stage works in a detached checkout with private sta
   assert.equal(await readFile(join(dev,'local-draft'),'utf8'),'leave me alone');
   assert.equal(git(runner,'status','--porcelain'),'');
 });
+
+test('isolated release jobs prepare their dependencies before checks and publish only verifies live output', async () => {
+  const yaml = await readFile(new URL('../../.github/workflows/release-publish.yml', import.meta.url), 'utf8');
+  function steps(job) {
+    const start = yaml.split(/\r?\n/).findIndex(line => line === '  ' + job + ':');
+    assert.ok(start >= 0, 'Release job missing: ' + job);
+    const lines = yaml.split(/\r?\n/).slice(start + 1);
+    const end = lines.findIndex(line => /^  [\w-]+:/.test(line));
+    return (end < 0 ? lines : lines.slice(0, end)).map(line => line.trim());
+  }
+  function inOrder(lines, ...commands) {
+    let previous = -1;
+    for (const command of commands) {
+      const index = lines.indexOf('run: ' + command);
+      assert.ok(index > previous, 'Missing or out-of-order release command: ' + command);
+      previous = index;
+    }
+  }
+  const stage = name => './scripts/release/actions-stage.ps1 -Stage ' + name;
+  const install = 'pnpm install --frozen-lockfile';
+  const wasm = 'node scripts/build-fixture.mjs --provision';
+  inOrder(steps('package'), install, stage('Preflight'), stage('WorkspaceCheck'), stage('WorkspaceTest'), stage('PackageSeal'));
+  inOrder(steps('acceptance'), install, wasm, stage('Accept'), stage('RunnerSignIn'));
+  const publish = steps('publish');
+  inOrder(publish, install, stage('RunnerSignInBeforeDeploy'), stage('CodeQL'), wasm, stage('Deploy'),
+    stage('Live'), stage('Notes'), stage('GitHub'), stage('VerifyGitHub'), stage('Finalize'));
+  assert.deepEqual(publish.filter(line => line.startsWith('run: ')), [install, stage('RunnerSignInBeforeDeploy'),
+    stage('CodeQL'), wasm, stage('Deploy'), stage('Live'), stage('Notes'), stage('GitHub'), stage('VerifyGitHub'),
+    stage('Finalize')].map(command => 'run: ' + command));
+});

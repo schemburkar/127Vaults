@@ -188,22 +188,18 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Install pinned workspace dependencies
+        run: pnpm install --frozen-lockfile
       - name: Recheck enrolled Admin runner sign-in before deployment
         run: ./scripts/release/actions-stage.ps1 -Stage RunnerSignInBeforeDeploy
       - name: Check exact-source CodeQL results
         run: ./scripts/release/actions-stage.ps1 -Stage CodeQL
-      - name: Install pinned workspace dependencies
-        run: pnpm install --frozen-lockfile
       - name: Prepare browser cryptography for deployment
         run: node scripts/build-fixture.mjs --provision
       - name: Back up, upload privately and deploy to Cloudflare
         run: ./scripts/release/actions-stage.ps1 -Stage Deploy
       - name: Verify Cloudflare protected downloads
         run: ./scripts/release/actions-stage.ps1 -Stage Live
-      - name: Check workspace after deployment
-        run: ./scripts/release/actions-stage.ps1 -Stage PostCheck
-      - name: Run workspace tests after deployment
-        run: ./scripts/release/actions-stage.ps1 -Stage PostTest
       - name: Verify live release notes
         run: ./scripts/release/actions-stage.ps1 -Stage Notes
       - name: Publish GitHub release and approved binaries
