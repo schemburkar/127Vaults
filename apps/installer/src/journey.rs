@@ -23,6 +23,29 @@ pub fn recommended(intent: Intent, existing: &[Product]) -> Vec<Product> {
     }
 }
 
+/// Correct a rejected input once. A failed or cancelled prompt exits immediately.
+pub(crate) fn input_with_retry<T>(read: impl FnMut() -> Result<Result<T>>) -> Result<T> {
+    input_with_retry_notice(read, |error| {
+        cliclack::log::warning(format!("{error} You have one retry."))?;
+        Ok(())
+    })
+}
+
+fn input_with_retry_notice<T>(
+    mut read: impl FnMut() -> Result<Result<T>>,
+    notice: impl FnOnce(&dyn std::error::Error) -> Result<()>,
+) -> Result<T> {
+    match read()? {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            notice(error.as_ref())?;
+            read()?.map_err(|error| {
+                format!("{error} Restart the installer when you have the correct input.").into()
+            })
+        }
+    }
+}
+
 pub fn connection_path(input: &str, home: Option<&Path>) -> Result<PathBuf> {
     connection_path_for(input, home, cfg!(windows))
 }
@@ -147,10 +170,14 @@ impl Connection {
             _ => format!("Cannot open the connection file {}: {error}", path.display()),
         })?.take(32769).read_to_end(&mut bytes)?;
         if bytes.len() > 32768 {
-            return Err("Connection file is too large".into());
+            return Err("Connection file exceeds 32 KiB. Ask your server administrator for a fresh .127vaults-server file.".into());
         }
-        let value: Self = serde_json::from_slice(&bytes)?;
-        value.validate()?;
+        let value: Self = serde_json::from_slice(&bytes).map_err(|_| {
+            "This file is not a readable .127vaults-server connection file. Ask your server administrator for a fresh copy."
+        })?;
+        value.validate().map_err(|_| {
+            "The connection file contains invalid server identity or certificate information. Ask your server administrator to export a fresh copy."
+        })?;
         Ok(value)
     }
     fn validate(&self) -> Result<()> {
@@ -470,6 +497,46 @@ fn desktop_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_input_gets_one_retry_and_cancel_exits_immediately() {
+        for succeeds in [true, false] {
+            let mut attempts = 0;
+            let mut notices = 0;
+            let result = input_with_retry_notice(
+                || {
+                    attempts += 1;
+                    Ok(if attempts == 2 && succeeds {
+                        Ok("corrected")
+                    } else {
+                        Err("Use a connection file".into())
+                    })
+                },
+                |error| {
+                    notices += 1;
+                    assert_eq!(error.to_string(), "Use a connection file");
+                    Ok(())
+                },
+            );
+            assert_eq!(attempts, 2);
+            assert_eq!(notices, 1);
+            if succeeds {
+                assert_eq!(result.unwrap(), "corrected");
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Restart the installer")
+                );
+            }
+        }
+        let cancelled = input_with_retry_notice::<()>(
+            || Err("Cancelled".into()),
+            |_| panic!("Cancellation must not offer a retry"),
+        );
+        assert_eq!(cancelled.unwrap_err().to_string(), "Cancelled");
+    }
     #[test]
     fn mac_handoff_requires_bundle_and_passes_only_public_connection() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

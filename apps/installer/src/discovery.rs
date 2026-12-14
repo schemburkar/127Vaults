@@ -255,7 +255,9 @@ fn running_service(directory: &Path, engine: &str, service: &str) -> Result<Stri
     if !["podman", "docker"].contains(&engine) {
         return Err("Select the existing server engine".into());
     }
-    let project = project(directory)?;
+    let project = project(directory).map_err(|error| {
+        format!("Cannot read the recorded server project at {}: {error}. Verify that the original bundle and its .env file are available before retrying.", directory.display())
+    })?;
     let output = Command::new(engine)
         .args([
             "ps",
@@ -266,7 +268,8 @@ fn running_service(directory: &Path, engine: &str, service: &str) -> Result<Stri
             "--format",
             "{{.ID}}",
         ])
-        .bounded_output()?;
+        .bounded_output()
+        .map_err(|error| format!("Could not inspect the {service} container for the existing installation using {engine}: {error}. Check that {engine} and its original connection are running, then retry."))?;
     if !output.status.success() {
         return Err("Cannot inspect the existing server engine; use the same Windows account and engine connection as the original installation".into());
     }

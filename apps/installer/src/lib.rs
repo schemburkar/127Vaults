@@ -20,6 +20,9 @@ impl Invitation {
     /// # Errors
     /// Rejects malformed invitations, non-HTTPS URLs and embedded credentials.
     pub fn parse(input: &str) -> Result<Self> {
+        if input.len() > 8192 || input.chars().any(char::is_control) {
+            return Err("Invalid setup link".into());
+        }
         let url = Url::parse(input).map_err(|_| "Invalid setup link")?;
         if url.scheme() != "https"
             || !url.username().is_empty()
@@ -359,4 +362,12 @@ mod tests {
             .is_err()
         );
     }
+}
+#[test]
+fn rejects_oversized_setup_link_before_parsing() {
+    let link = format!("https://example.invalid/trial#{}", "x".repeat(8192));
+    assert_eq!(
+        Invitation::parse(&link).err().unwrap().to_string(),
+        "Invalid setup link"
+    );
 }

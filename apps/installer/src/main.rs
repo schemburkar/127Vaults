@@ -303,6 +303,23 @@ fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
     Ok(())
 }
 
+fn setup_invitation(value: &str, joining: bool, installing_server: bool) -> Result<Invitation> {
+    let invitation = Invitation::parse(value.trim()).map_err(|_| {
+        if joining {
+            "Invalid client download link. Ask your server administrator for the complete joining link."
+        } else {
+            "Invalid setup link. Open Manage → Downloads and license and copy the complete setup link."
+        }
+    })?;
+    if joining && !invitation.client_only {
+        return Err("This is a Manage setup link. Ask your server administrator for the separate client-only joining link.".into());
+    }
+    if installing_server && invitation.client_only {
+        return Err("This joining link downloads clients only. For Server, copy the setup link from Manage → Downloads and license.".into());
+    }
+    Ok(invitation)
+}
+
 fn main() {
     if let Err(error) = execute(cli::parse()) {
         let _ = cliclack::outro_cancel(error.to_string());
@@ -556,34 +573,23 @@ fn execute(mut args: Args) -> Result<()> {
     if args.intent == Some(journey::Intent::Join) && args.components.contains(&Product::Server) {
         return Err("Joining does not install a server. Choose Set up my server instead.".into());
     }
-    if args.intent == Some(journey::Intent::Join)
-        && args.connection_file.is_none()
-        && interactive
-        && !args.yes
-    {
+    let connection = if let Some(path) = &args.connection_file {
+        Some(journey::Connection::read(path)?)
+    } else if args.intent == Some(journey::Intent::Join) && interactive && !args.yes {
         cliclack::note(
             "Two separate inputs",
-            "First select the downloaded .127vaults-server connection file. Paste its full path or drag it here. The next prompt asks for your client-only download link. A web link is not a connection file",
+            "First paste the full path to the downloaded .127vaults-server file or drag it here. Then paste the separate client download link.",
         )?;
-        let path: String =
-            cliclack::input("Connection file path (.127vaults-server; not a web link)")
-                .validate(|value: &String| {
-                    journey::connection_path(value, dirs::home_dir().as_deref())
-                        .and_then(|path| journey::Connection::read(&path))
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                })
+        Some(journey::input_with_retry(|| {
+            let path: String = cliclack::input("Connection file path (.127vaults-server)")
+                .required(false)
                 .interact()?;
-        args.connection_file = Some(journey::connection_path(
-            &path,
-            dirs::home_dir().as_deref(),
-        )?);
-    }
-    let connection = args
-        .connection_file
-        .as_deref()
-        .map(journey::Connection::read)
-        .transpose()?;
+            Ok(journey::connection_path(&path, dirs::home_dir().as_deref())
+                .and_then(|path| journey::Connection::read(&path)))
+        })?)
+    } else {
+        None
+    };
     if args.intent == Some(journey::Intent::Join) && connection.is_none() {
         return Err("Joining requires --connection-file with the downloaded .127vaults-server file. Your private client download link is a separate input".into());
     }
@@ -608,19 +614,33 @@ fn execute(mut args: Args) -> Result<()> {
     if args.keep_existing_license && !args.components.contains(&Product::Server) {
         return Err("--keep-existing-license requires an existing server selection".into());
     }
-    let invitation = match args.invitation.take().or_else(|| std::env::var("VAULTS_INSTALL_INVITATION").ok()) {
-        Some(value) => Invitation::parse(&value)?,
-        None if interactive => {
-            Invitation::parse(&cliclack::password(if args.intent==Some(journey::Intent::Join) {"Paste the client-only joining link from your administrator"} else {"Paste your setup link from Manage (Downloads and license)"}).interact()?)?
-        }
-        None => return Err("Get a setup link from Manage → Downloads and license, then provide VAULTS_INSTALL_SETUP_LINK or --setup-link".into()),
+    let joining = args.intent == Some(journey::Intent::Join);
+    let installing_server = args.components.contains(&Product::Server);
+    let prompt = if joining {
+        "Paste the client-only joining link from your administrator"
+    } else {
+        "Paste your setup link from Manage (Downloads and license)"
     };
-    if invitation.client_only && args.components.contains(&Product::Server) {
-        return Err(
-            "This joining link downloads clients only. Use the operator's setup link for Server"
-                .into(),
-        );
-    }
+    let mut supplied = args
+        .invitation
+        .take()
+        .or_else(|| std::env::var("VAULTS_INSTALL_INVITATION").ok());
+    let invitation = if interactive && !args.yes {
+        journey::input_with_retry(|| {
+            let value = match supplied.take() {
+                Some(value) => value,
+                None => cliclack::password(prompt).allow_empty().interact()?,
+            };
+            Ok(setup_invitation(&value, joining, installing_server))
+        })?
+    } else {
+        let value = supplied.ok_or(if joining {
+            "Ask your server administrator for the client download link, then provide VAULTS_INSTALL_SETUP_LINK or --setup-link."
+        } else {
+            "Copy the setup link from Manage → Downloads and license, then provide VAULTS_INSTALL_SETUP_LINK or --setup-link."
+        })?;
+        setup_invitation(&value, joining, installing_server)?
+    };
     // Validate entitlement before inspecting or choosing any existing installation.
     let setup_id = hex::encode(Sha256::digest(
         format!(
@@ -630,9 +650,9 @@ fn execute(mut args: Args) -> Result<()> {
         .as_bytes(),
     ));
     let api = transport::Api::new(invitation)?;
-    let release: Release = api.request("installer", None)?.json()?;
+    let release: Release = api.release()?;
     if release.protocol_version != 1 || release.source_revision.len() < 40 {
-        return Err("Invalid release metadata".into());
+        return Err("The private download service returned incompatible release metadata. Download the current installer and rerun with the same link. If it still fails, contact support with the installer version.".into());
     }
     let root = args.directory.clone().unwrap_or(
         dirs::data_local_dir()
@@ -674,7 +694,7 @@ fn execute(mut args: Args) -> Result<()> {
                     "{} project {} at {}. To stop it explicitly: {} compose --project-name {} --project-directory \"{}\" stop",
                     server.engine, server.project, server.directory.display(), server.engine, server.project, server.directory.display()
                 )).collect::<Vec<_>>().join("\n");
-                return Err(format!("Fresh setup cannot use occupied port 12780. No server was stopped or adopted:\n{conflicts}\nStop the intended old project yourself, then rerun the same setup link").into());
+                return Err(format!("An existing server occupies port 12780:\n{conflicts}\nTo keep using that server, choose Local server settings or Update installed apps. If you intend to install a separate server here, stop the listed project first, then rerun with this fresh setup link.").into());
             }
             discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
         } else {
@@ -711,7 +731,7 @@ fn execute(mut args: Args) -> Result<()> {
             .any(|r| r.product == Product::Server && r.complete)
         {
             return Err(
-                "Server already tracked; omit --from and use the recorded installation".into(),
+                "This installer already tracks a server here. To update it, start the recorded server and rerun without --from. To manage or check it, choose Local server settings.".into(),
             );
         }
         let from = fs::canonicalize(from)?;
@@ -826,10 +846,13 @@ fn execute(mut args: Args) -> Result<()> {
             product,
             std::env::consts::OS,
             std::env::consts::ARCH,
-        )?;
+        ).map_err(|error| format!(
+            "Cannot select {} for {}/{}: {error}. Check Downloads and license for an available package for this platform. If one is listed, contact support with the installer version.",
+            product.name(), std::env::consts::OS, std::env::consts::ARCH
+        ))?;
         let existing = state.records.iter().find(|r| r.product == product);
         if existing.is_some_and(|r| !r.complete && r.digest != asset.sha256) {
-            return Err("Incomplete installation uses an older artifact. Recover it before selecting another release".into());
+            return Err("An incomplete installation uses a different package. Resume with the link for the original release if it is still available. If you cannot resume, contact support with the component and installer version before removing any files.".into());
         }
         let action = if existing.is_some_and(|r| r.complete && r.digest == asset.sha256) {
             "Check existing installation"
@@ -1008,7 +1031,7 @@ fn execute(mut args: Args) -> Result<()> {
         let old = state.records.iter().find(|r| r.product == product);
         if let Some(record) = old.filter(|r| r.complete && r.digest == asset.sha256) {
             if !record.directory.is_dir() {
-                return Err("Recorded installation is missing; restore it before retrying".into());
+                return Err("The recorded installation folder is missing. Restore it from backup before retrying. For a lost server, use Replace server in Manage to prepare a fresh setup.".into());
             }
             if product == Product::Desktop && cfg!(target_os = "macos") {
                 let package = record.directory.join(&asset.filename);
@@ -1043,7 +1066,7 @@ fn execute(mut args: Args) -> Result<()> {
             && old_directory.is_some()
             && (args.backup_dir.is_none() || args.backup_key_file.is_none())
         {
-            return Err("Server upgrade requires --backup-dir NEW-DIRECTORY and --backup-key-file EXISTING-32-BYTE-KEY".into());
+            return Err("This server is already installed and the selected package would upgrade it. Rerun with --backup-dir pointing to a new directory and --backup-key-file pointing to your existing 32-byte backup key. To check or start the current installation, choose Local server settings.".into());
         }
         let pending = old
             .filter(|r| !r.complete && r.digest == asset.sha256)
@@ -1056,7 +1079,12 @@ fn execute(mut args: Args) -> Result<()> {
             let download = work.join(&asset.filename);
             let spinner = cliclack::spinner();
             spinner.start(format!("Downloading and verifying {}", asset.filename));
-            api.download(&asset, &download)?;
+            if let Err(error) = api.download(&asset, &download) {
+                spinner.stop("Download stopped");
+                return Err(
+                    format!("Could not download and verify {}: {error}", asset.filename).into(),
+                );
+            }
             spinner.stop("SHA-256 and size verified");
             let extracted = work.join("app");
             if product != Product::Desktop
@@ -1129,7 +1157,9 @@ fn execute(mut args: Args) -> Result<()> {
                         .arg("--backup-key-file")
                         .arg(fs::canonicalize(args.backup_key_file.as_ref().unwrap())?);
                     add_options(&mut command, &args, &engine, false);
-                    prerequisites::stage("Server upgrade", &mut command)?;
+                    prerequisites::stage("Server upgrade", &mut command).map_err(|error| {
+                        format!("{error} Open the recorded server bundle and check its server and database status. Follow the interrupted-upgrade recovery instructions before attempting another upgrade.")
+                    })?;
                     state.pending_upgrade = None;
                 } else {
                     discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
@@ -1149,7 +1179,9 @@ fn execute(mut args: Args) -> Result<()> {
                     prerequisites::stage(
                         "Server certificates and container startup",
                         &mut command,
-                    )?;
+                    ).map_err(|error| {
+                        format!("{error} Check that {engine} is running and inspect the server and database container logs. Once the cause is fixed, rerun with the same setup link to resume.")
+                    })?;
                 }
                 // Save successful setup/upgrade before license network access, so a
                 // disconnected trial service can be retried without another upgrade.
@@ -1818,7 +1850,7 @@ fn manage_local_server(
         .records
         .iter()
         .find(|record| record.product == Product::Server && record.complete)
-        .ok_or("No completed server installation was recorded here")?;
+        .ok_or("No completed server installation was recorded here. Use --directory with the original installer state folder, or resume an incomplete setup with its original setup link.")?;
     namespace::Namespace::current()?.validate_profile(&record.directory)?;
     let engine = record
         .engine

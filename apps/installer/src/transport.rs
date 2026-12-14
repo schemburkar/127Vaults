@@ -1,3 +1,4 @@
+use crate::Release;
 use reqwest::blocking::{Client, Response};
 use sha2::{Digest, Sha256};
 use std::{
@@ -44,6 +45,25 @@ impl Api {
         } else {
             self.client.get(url)
         };
+        let (stage, request) = match action {
+            "installer" | "client-installer" => (
+                "checking the setup link and package catalogue",
+                request.timeout(Duration::from_secs(45)),
+            ),
+            "activate" => (
+                "activating the server license",
+                request.timeout(Duration::from_secs(45)),
+            ),
+            "license" => (
+                "getting the signed server license",
+                request.timeout(Duration::from_secs(45)),
+            ),
+            "subscription" => (
+                "getting subscription settings",
+                request.timeout(Duration::from_secs(45)),
+            ),
+            _ => ("downloading the package", request),
+        };
         let response = request
             .bearer_auth(&self.invitation.token)
             .header("Origin", &self.invitation.origin)
@@ -52,18 +72,41 @@ impl Api {
                 env!("VAULTS_INSTALLER_VERSION"),
             )
             .send()
-            .map_err(|_| "Unable to reach the private download service")?;
+            .map_err(|error| {
+                let reason = if error.is_timeout() {
+                    "The private download service timed out"
+                } else if error.is_connect() {
+                    "Could not connect to the private download service"
+                } else {
+                    "The request to the private download service failed"
+                };
+                format!("{reason} while {stage}. Check internet access and HTTPS connectivity, then rerun with the same link. If it persists, contact support with the failed step and installer version.")
+            })?;
         if !response.status().is_success() {
-            return Err(match response.status().as_u16() {
-                401 | 404 => return Err(format!("Setup link unavailable during {action} (HTTP {}). In Manage → Downloads and license, copy one new setup link for this installation, then rerun. Generating another link can invalidate the one in use.", response.status().as_u16()).into()),
-                409 => "License binding or release access changed; inspect the private trial page",
-                426 => "This installer is retired. Download the latest installer from your private trial page",
-                429 => "Download service rate limit reached; retry later",
-                _ => "Private download service is unavailable",
-            }.into());
+            return Err(service_status(
+                response.status().as_u16(),
+                stage,
+                self.invitation.client_only,
+            )
+            .into());
         }
         Ok(response)
     }
+    pub fn release(&self) -> Result<Release> {
+        const LIMIT: u64 = 1024 * 1024;
+        let mut bytes = Vec::new();
+        self.request("installer", None)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "The private download service did not finish sending the package catalogue. Check internet access and rerun with the same link. If it persists, contact support with the installer version.")?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("The package catalogue exceeds the installer's size limit. Download the latest installer and rerun with the same link. If it persists, contact support with the installer version.".into());
+        }
+        serde_json::from_slice(&bytes).map_err(|_| {
+            "The private download service returned unreadable package catalogue data. Download the latest installer and rerun with the same link. If it persists, contact support with the installer version.".into()
+        })
+    }
+
     pub fn download(&self, asset: &Artifact, path: &Path) -> Result<()> {
         asset.validate()?;
         verified_download(
@@ -72,7 +115,38 @@ impl Api {
             &asset.sha256,
             asset.size_bytes,
         )
+        .map_err(|error| format!("{error}. Check your connection, free disk space and write access to the installer directory, then rerun with the same link. If package verification fails again, contact support.").into())
     }
+}
+
+fn service_status(status: u16, stage: &str, client_only: bool) -> String {
+    let next = match status {
+        401 | 403 | 404 if client_only => {
+            "Ask your administrator for a current client download link if access expired or was revoked. If the link is current and the download still fails, contact support."
+        }
+        401 | 403 | 404 => {
+            "Check access in Manage → Downloads and license. If the link expired or was replaced, copy one current setup link for this installation and rerun. If access is current and the error persists, contact support."
+        }
+        409 => {
+            "Check the installation binding and release access in Manage → Downloads and license. For an existing server, start or update that installation. For a lost server, use Replace server in Manage before fresh setup."
+        }
+        426 if client_only => {
+            "This installer version is retired. Ask your administrator for the current installer, then rerun with your client download link."
+        }
+        426 => {
+            "This installer version is retired. Download the current installer from Manage and rerun with your setup link."
+        }
+        429 => {
+            "The service is rate limiting requests. Wait a few minutes, then rerun with the same link."
+        }
+        500..=599 => {
+            "The private download service failed. Wait a few minutes and rerun with the same link. If it persists, send support the HTTP code, failed step and installer version."
+        }
+        _ => {
+            "The service returned an unexpected response. Check your HTTPS connection or proxy, then rerun with the same link. If it persists, contact support with the HTTP code and failed step."
+        }
+    };
+    format!("Request failed while {stage} (HTTP {status}). {next}")
 }
 
 pub fn client() -> Result<Client> {
@@ -202,6 +276,23 @@ mod tests {
     }
     use super::*;
     use std::net::TcpListener;
+    #[test]
+    fn service_errors_include_the_failed_step_and_recovery_action() {
+        for (status, client_only, recovery) in [
+            (401, true, "administrator"),
+            (401, false, "Downloads and license"),
+            (409, false, "Replace server"),
+            (426, false, "Download the current installer"),
+            (429, false, "Wait a few minutes"),
+            (503, false, "same link"),
+        ] {
+            let message = service_status(status, "checking the package catalogue", client_only);
+            assert!(message.contains(&format!("HTTP {status}")));
+            assert!(message.contains("checking the package catalogue"));
+            assert!(message.contains(recovery));
+        }
+    }
+
     fn response(bytes: &'static [u8]) -> Response {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
