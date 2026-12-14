@@ -343,6 +343,12 @@ button.plan-cta:disabled { cursor: default; filter: none; }
 .setup-sidebar a[aria-current="step"] { background: var(--brand-red); color: white; }
 .setup-sidebar a span { font-weight: 700; }
 .setup-content { min-width: 0; }
+.setup-sidebar .setup-manual-link { margin-top: 14px; border-top: 1px solid var(--line); border-radius: 0; }
+.setup-prompts { margin: 24px 0; }
+.setup-prompts dt { margin-top: 16px; font-weight: 700; }
+.setup-prompts dd { margin: 6px 0 0; padding-bottom: 16px; border-bottom: 1px solid var(--line); color: var(--muted); line-height: 1.7; font-size: 14px; }
+.setup-prompts dd:last-child { border-bottom: 0; padding-bottom: 0; }
+#setup-progress:empty { display: none; }
 .setup-wizard h3 { margin: 24px 0 8px; font-size: 18px; }
 .setup-wizard pre { position: relative; padding: 18px 90px 18px 18px; margin: 14px 0; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .setup-copy { position: absolute; top: 10px; right: 10px; cursor: pointer; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }

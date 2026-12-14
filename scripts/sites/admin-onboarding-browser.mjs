@@ -52,6 +52,33 @@ try {
     const names = () => page.locator('.workspace-table tbody .record-identity strong').allTextContents();
     const rowNamed = name => page.locator('.workspace-table tbody tr').filter({ has: page.getByText(name, { exact: true }) });
 
+    const checkSetupGuide = async () => {
+      await page.goto(manage.origin + '/setup-guide');
+      await page.getByRole('heading', { name: 'Set up with the installer' }).waitFor();
+      const guideNav = page.getByRole('navigation', { name: 'Installer guide' });
+      await guideNav.getByRole('link', { name: /Choose apps and access/ }).click();
+      await page.getByText('Private IPv4 address of this server', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('heading', { name: 'Review and install' }).waitFor();
+      await page.goBack();
+      await page.getByRole('heading', { name: 'Choose apps and access' }).waitFor();
+      await page.getByRole('link', { name: /Manual setup guide/ }).click();
+      await page.getByRole('heading', { name: 'Manual server setup' }).waitFor();
+      assert.match(new URL(page.url()).pathname, /^\/setup-guide-manual(?:\.html)?$/);
+      await page.getByRole('link', { name: /Create your owner account/ }).click();
+      await page.getByRole('heading', { name: 'Trust the private HTTPS certificate' }).waitFor();
+      await page.goto(manage.origin + '/setup-guide#macos');
+      await page.getByRole('heading', { name: 'Experimental Mac setup' }).waitFor();
+      await checkWidth('Setup Guide');
+    };
+    if (process.argv.includes('--setup-guide')) {
+      await checkSetupGuide();
+      assert.deepEqual(errors, []);
+      await context.close();
+      console.log('Setup guide browser checks passed at ' + width + 'px.');
+      continue;
+    }
+
     await page.goto(admin.origin + '/access-admin');
     try { await rowNamed('Activated').waitFor(); }
     catch (error) { throw Error('Could not open Access Requests: ' + JSON.stringify({ errors, body: await page.locator('body').innerText() }), { cause: error }); }
@@ -124,15 +151,7 @@ try {
     assert.deepEqual(await names(), ['Replaced']);
     await checkWidth('Licenses');
 
-    await page.goto(manage.origin + '/setup-guide');
-    await page.getByRole('heading', { name: 'Set up with the installer' }).waitFor();
-    assert.equal(await page.locator('#manual-setup').evaluate(node => node.open), false);
-    await page.getByRole('link', { name: 'browser certificate instructions' }).click();
-    await page.getByRole('heading', { name: 'Trust the private HTTPS certificate' }).waitFor();
-    assert.equal(await page.locator('#manual-setup').evaluate(node => node.open), true);
-    await page.goto(manage.origin + '/setup-guide#macos');
-    await page.getByRole('heading', { name: 'Experimental Intel Mac setup' }).waitFor();
-    await checkWidth('Setup Guide');
+    await checkSetupGuide();
 
     await page.goto(manage.origin + '/portal?review=email');
     await page.getByRole('button', { name: 'Subscriptions & access', exact: true }).click();
@@ -214,7 +233,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log('Access Requests, Licenses, Subscriptions, Manage recovery, and replacement passed at 1440, 390 and 320 pixels.');
+  if (!process.argv.includes('--setup-guide')) console.log('Access Requests, Licenses, Subscriptions, Manage recovery, and replacement passed at 1440, 390 and 320 pixels.');
 } finally {
   await browser?.close();
   await manage?.close();

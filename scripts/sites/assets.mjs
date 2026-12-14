@@ -6,15 +6,16 @@ import { createHash } from 'node:crypto';
 
 export const repository = fileURLToPath(new URL('../../', import.meta.url));
 export const sharedAssets = ['site.css', 'theme.mjs', 'package-list.mjs', 'brand-mark.svg', 'favicon.svg', 'wordmark.svg'];
+const setupAssets = ['setup-guide.html', 'setup-guide-manual.html', 'setup-guide.mjs'];
 export const publicAssets = ['index.html', 'product.html', 'security.html', 'security-technical.html', 'deployment.html',
-  'pricing.html', 'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', 'setup-guide.html',
+  'pricing.html', 'downloads.html', 'release-notes-history.html', 'get-started.html', 'faq.html', ...setupAssets,
   'terms.html', 'privacy.html', 'refunds.html', 'support.html',
-  'tour.mjs', 'faq.mjs', 'access.mjs', 'support-safety.mjs', 'downloads.mjs', 'cloud-pricing.mjs', 'setup-guide.mjs', 'releases.json', ...sharedAssets];
+  'tour.mjs', 'faq.mjs', 'access.mjs', 'support-safety.mjs', 'downloads.mjs', 'cloud-pricing.mjs', 'releases.json', ...sharedAssets];
 export const pqcAssets = ['site-pqc-client.mjs','vaults_browser_fixture.js','vaults_browser_fixture_bg.wasm'];
 export const adminAssets = [...pqcAssets,'access-admin.html', 'access-admin.mjs', 'access-desk.mjs', 'request-data.mjs', 'invitation-status.mjs', 'billing-actions.mjs', 'workspace-ui.mjs', 'request-drawer.mjs', 'billing-admin.mjs', 'admin-shell.mjs', 'admin.css', 'subscriptions.html', 'coupons.html', 'licenses.html', 'licenses.mjs', 'releases.html', 'releases.mjs', 'customer-mail.html', 'customer-mail.mjs', 'cloud-tenants.html', 'cloud-tenants.mjs', 'trial.css', ...sharedAssets];
-export const customerAssets = [...pqcAssets,'join.html', 'join.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'trial.html', 'trial.mjs', 'billing.html', 'billing.mjs', 'trial.css', 'setup-guide.html', 'setup-guide.mjs', ...sharedAssets];
+export const customerAssets = [...pqcAssets,'join.html', 'join.mjs', 'portal.html', 'portal.mjs', 'portal.css', 'portal-client.mjs', 'manage-shell.mjs', 'manage-state.mjs', 'passkeys.mjs', 'trial.html', 'trial.mjs', 'billing.html', 'billing.mjs', 'trial.css', ...setupAssets, ...sharedAssets];
 export const siteAssets = { public: publicAssets, admin: adminAssets, customer: customerAssets };
-const common = new Set([...sharedAssets, 'trial.css', 'setup-guide.html', 'setup-guide.mjs']);
+const common = new Set([...sharedAssets, 'trial.css', ...setupAssets]);
 export function assetDirectory(surface, name) {
   if (!siteAssets[surface]?.includes(name)) throw Error('Asset does not belong to this site');
   if(name==='site-pqc-client.mjs')return join(repository,'packages/browser-auth');
@@ -81,8 +82,10 @@ export async function stageSite(surface, directory, { publicOrigin, personalBuyU
     }
   }
   if (surface === 'customer') {
-    const guide = sources.get('setup-guide.html').toString('utf8');
-    sources.set('setup-guide.html', Buffer.from(guide.replaceAll('https://manage.127vaults.com/portal', '/portal')));
+    for (const name of ['setup-guide.html', 'setup-guide-manual.html']) {
+      const guide = sources.get(name).toString('utf8');
+      sources.set(name, Buffer.from(guide.replaceAll('https://manage.127vaults.com/portal', '/portal')));
+    }
   }
   if (surface !== 'public') sources.set('index.html', sources.get(surface === 'admin' ? 'access-admin.html' : 'portal.html'));
   const digest = createHash('sha256');
