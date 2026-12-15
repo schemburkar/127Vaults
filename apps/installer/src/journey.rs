@@ -189,11 +189,19 @@ impl Connection {
         {
             return Err("A connection file path is required here. The client download link belongs in the following link prompt".into());
         }
-        fs::File::open(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => format!("Connection file not found: {}. Paste its full path or drag the downloaded .127vaults-server file here", path.display()),
-            _ => format!("Cannot open the connection file {}: {error}", path.display()),
-        })?.take(32769).read_to_end(&mut bytes)?;
-        if bytes.len() > 32768 {
+        let metadata = fs::metadata(path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "Connection file not found. Paste its full path or drag the downloaded .127vaults-server file here.".to_owned(),
+            _ => format!("Cannot inspect the connection file: {error}. Check the file is accessible to your current account or ask your administrator for another copy."),
+        })?;
+        if !metadata.is_file() {
+            return Err("The connection path must point to the downloaded .127vaults-server file. Select the file inside its download folder.".into());
+        }
+        if metadata.len() <= 32768 {
+            fs::File::open(path)
+                .and_then(|file| file.take(32769).read_to_end(&mut bytes))
+                .map_err(|error| format!("Cannot read the connection file: {error}. Check permissions or copy the file to a readable folder."))?;
+        }
+        if metadata.len() > 32768 || bytes.len() > 32768 {
             return Err("Connection file exceeds 32 KiB. Ask your server administrator for a fresh .127vaults-server file.".into());
         }
         let value: Self = serde_json::from_slice(&bytes).map_err(|_| {

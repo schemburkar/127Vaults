@@ -239,6 +239,56 @@ struct Release {
     retired_installation_ids: Vec<String>,
 }
 
+fn valid_release_metadata(release: &Release) -> bool {
+    release.protocol_version == 1
+        && matches!(release.source_revision.len(), 40 | 64)
+        && release
+            .source_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        && release
+            .installation_id
+            .iter()
+            .chain(&release.retired_installation_ids)
+            .all(|id| uuid::Uuid::parse_str(id).is_ok())
+}
+
+fn validate_package_options(args: &Args) -> Result<()> {
+    let server = args.components.contains(&Product::Server);
+    let extension = args.components.contains(&Product::Extension);
+    if !server
+        && (args.backup_dir.is_some()
+            || args.backup_key_file.is_some()
+            || args.compose_provider.is_some()
+            || args.engine.is_some()
+            || args.endpoint.is_some()
+            || args.hostname.is_some()
+            || args.tailscale
+            || args.network.is_some())
+    {
+        return Err("Engine, network and backup options require the Server component. Remove them from the client install command or its settings file.".into());
+    }
+    if !extension && (!args.extension_ids.is_empty() || args.extension_host.is_some()) {
+        return Err("Extension IDs and connector paths require the Extension component. Select extension or omit those options.".into());
+    }
+    if args.components.contains(&Product::Pwa) {
+        if let Some(value) = &args.server_url {
+            let origin = url::Url::parse(value).ok().filter(|url| {
+                url.scheme() == "https"
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            });
+            if origin.is_none() {
+                return Err("Invalid PWA URL. Copy the HTTPS vault address from the server administrator and use --server-url without credentials.".into());
+            }
+        } else if !server {
+            return Err("Client-only PWA setup requires --server-url with the HTTPS vault address or a .127vaults-server connection file from your administrator.".into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
     if let Some(hostname) = &args.hostname {
         let valid = hostname.len() <= 253
@@ -604,23 +654,28 @@ fn execute(mut args: Args) -> Result<()> {
             .interact()?;
     }
     if apple_silicon
-        && (args.intent == Some(journey::Intent::Host)
-            || args.components.contains(&Product::Server)
-            || args.components.contains(&Product::Cli))
+        && (args.components.contains(&Product::Server) || args.components.contains(&Product::Cli))
     {
         return Err("On Apple Silicon, use the installer to connect Desktop to an existing server. The server and standalone CLI require a supported host.".into());
     }
     if args.intent == Some(journey::Intent::Join) && args.components.contains(&Product::Server) {
         return Err("Joining does not install a server. Choose Set up my server instead.".into());
     }
-    let connection = if let Some(path) = &args.connection_file {
-        Some(journey::Connection::read(path)?)
-    } else if args.intent == Some(journey::Intent::Join) && interactive && !args.yes {
-        cliclack::note(
-            "Two separate inputs",
-            "First paste the full path to the downloaded .127vaults-server file or drag it here. Then paste the separate client download link.",
-        )?;
+    let connection = if interactive
+        && !args.yes
+        && (args.intent == Some(journey::Intent::Join) || args.connection_file.is_some())
+    {
+        let mut supplied = args.connection_file.take();
+        if supplied.is_none() {
+            cliclack::note(
+                "Two separate inputs",
+                "First paste the full path to the downloaded .127vaults-server file or drag it here. Then paste the separate client download link.",
+            )?;
+        }
         Some(journey::input_with_retry(|| {
+            if let Some(path) = supplied.take() {
+                return Ok(journey::Connection::read(&path));
+            }
             let path: String = cliclack::input("Connection file path (.127vaults-server)")
                 .required(false)
                 .interact()?;
@@ -628,7 +683,10 @@ fn execute(mut args: Args) -> Result<()> {
                 .and_then(|path| journey::Connection::read(&path)))
         })?)
     } else {
-        None
+        args.connection_file
+            .as_deref()
+            .map(journey::Connection::read)
+            .transpose()?
     };
     if args.intent == Some(journey::Intent::Join) && connection.is_none() {
         return Err("Joining requires --connection-file with the downloaded .127vaults-server file. Your private client download link is a separate input".into());
@@ -654,6 +712,7 @@ fn execute(mut args: Args) -> Result<()> {
     if args.keep_existing_license && !args.components.contains(&Product::Server) {
         return Err("--keep-existing-license requires an existing server selection".into());
     }
+    validate_package_options(&args)?;
     let joining = args.intent == Some(journey::Intent::Join);
     let installing_server = args.components.contains(&Product::Server);
     let prompt = if joining {
@@ -694,7 +753,7 @@ fn execute(mut args: Args) -> Result<()> {
         "Use the current installer from Manage or your administrator. If it still fails, contact support with the installer version.",
     ))?;
     let release: Release = api.release()?;
-    if release.protocol_version != 1 || release.source_revision.len() < 40 {
+    if !valid_release_metadata(&release) {
         return Err("The private download service returned incompatible release metadata. Download the current installer and rerun with the same link. If it still fails, contact support with the installer version.".into());
     }
     let root = args.directory.clone().unwrap_or(
@@ -724,6 +783,7 @@ fn execute(mut args: Args) -> Result<()> {
     if let Some(path) = &state.pending_upgrade {
         return Err(format!("Interrupted upgrade needs recovery. Inspect {} and the previous server; reconcile installation.json only after verifying identity, data, license and health", path.display()).into());
     }
+    let mut resume_running_server = false;
     if args.components.contains(&Product::Server) && args.from.is_none() {
         if fresh_link
             && !state
@@ -732,14 +792,29 @@ fn execute(mut args: Args) -> Result<()> {
                 .any(|r| r.product == Product::Server && r.complete)
         {
             let servers = discover_servers(args.engine.as_deref())?;
-            if !servers.is_empty() {
-                let conflicts = servers.iter().map(|server| format!(
-                    "{} project {} at {}. To stop it explicitly: {} compose --project-name {} --project-directory \"{}\" stop",
-                    server.engine, server.project, server.directory.display(), server.engine, server.project, server.directory.display()
-                )).collect::<Vec<_>>().join("\n");
-                return Err(format!("An existing server occupies port 12780:\n{conflicts}\nTo keep using that server, choose Local server settings or Update installed apps. If you intend to install a separate server here, stop the listed project first, then rerun with this fresh setup link.").into());
+            resume_running_server = running_staged_server(&state, &servers);
+            if resume_running_server {
+                cliclack::log::info(
+                    "The server from this interrupted setup is already running. Setup will resume with its existing identity.",
+                )?;
+            } else {
+                if !servers.is_empty() {
+                    let conflicts = servers
+                        .iter()
+                        .map(|server| {
+                            format!(
+                                "{} project {} at {}",
+                                server.engine,
+                                server.project,
+                                server.directory.display()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return Err(format!("An existing server occupies port 12780:\n{conflicts}\nTo keep using it, open Local server settings or Update installed apps. For separate setup, use the listed server's original launcher to stop it, then rerun with this fresh setup link.").into());
+                }
+                discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
             }
-            discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
         } else {
             reconcile_server(&mut args, &mut state)?;
         }
@@ -795,6 +870,18 @@ fn execute(mut args: Args) -> Result<()> {
             engine: args.engine.clone(),
             provider: args.compose_provider.clone(),
         });
+    }
+    let recorded_engine = state
+        .records
+        .iter()
+        .find(|r| r.product == Product::Server)
+        .and_then(|r| r.engine.as_ref());
+    if let (Some(old), Some(new)) = (recorded_engine, &args.engine)
+        && old != new
+    {
+        return Err(
+            "This server uses a different container engine. Omit --engine or select the original engine. Move it to a different engine through a separate migration.".into(),
+        );
     }
     // Refuse a stopped existing installation before requesting release metadata,
     // downloading packages, preparing recovery keys or recording a pending upgrade.
@@ -967,22 +1054,6 @@ fn execute(mut args: Args) -> Result<()> {
         ))?;
     }
     if args.components.contains(&Product::Pwa) {
-        if !args.components.contains(&Product::Server) && args.server_url.is_none() {
-            return Err(
-                "Client-only PWA setup requires --server-url https://your-private-server".into(),
-            );
-        }
-        if let Some(url) = &args.server_url {
-            let parsed = url::Url::parse(url).map_err(|_| {
-                "Invalid PWA address. Copy the HTTPS vault address from your server administrator and pass it with --server-url."
-            })?;
-            if parsed.scheme() != "https"
-                || !parsed.username().is_empty()
-                || parsed.password().is_some()
-            {
-                return Err("PWA requires an HTTPS server URL without credentials".into());
-            }
-        }
         cliclack::log::info(
             "PWA uses the server's web app; no separate runtime or download is needed",
         )?;
@@ -1062,13 +1133,6 @@ fn execute(mut args: Args) -> Result<()> {
     } else {
         String::new()
     };
-    if let (Some(old), Some(new)) = (&recorded_engine, &args.engine)
-        && old != new
-    {
-        return Err(
-            "Changing the engine of an existing server requires a separate migration".into(),
-        );
-    }
     if args.compose_provider.is_none() {
         args.compose_provider = prior.and_then(|r| r.provider.clone());
     }
@@ -1228,7 +1292,9 @@ fn execute(mut args: Args) -> Result<()> {
                     })?;
                     state.pending_upgrade = None;
                 } else {
-                    discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
+                    if !resume_running_server {
+                        discovery::check_fresh_port(args.endpoint.as_deref(), args.tailscale)?;
+                    }
                     let mut command = Command::new(node);
                     command
                         .current_dir(&directory)
@@ -1586,6 +1652,19 @@ fn choose_server_network(args: &mut Args) -> Result<()> {
     Ok(())
 }
 
+fn running_staged_server(state: &State, servers: &[discovery::Server]) -> bool {
+    let [server] = servers else {
+        return false;
+    };
+    state.records.iter().any(|record| {
+        record.product == Product::Server
+            && !record.complete
+            && record.engine.as_deref() == Some(server.engine.as_str())
+            && record.directory.join(".env").is_file()
+            && record.directory.canonicalize().ok().as_ref() == Some(&server.directory)
+    })
+}
+
 fn reconcile_server(args: &mut Args, state: &mut State) -> Result<()> {
     let servers = discover_servers(args.engine.as_deref())?;
     reconcile_discovered(args, state, servers)
@@ -1902,8 +1981,8 @@ fn active_installer_root(base: PathBuf) -> PathBuf {
 fn local_installer_root(args: &Args) -> Result<PathBuf> {
     args.directory
         .clone()
-        .or_else(|| dirs::data_local_dir().map(|path| path.join("127Vaults/installer")))
-        .ok_or_else(|| "Local installation directory unavailable".into())
+        .or_else(|| dirs::data_local_dir().map(|path| active_installer_root(path.join("127Vaults/installer"))))
+        .ok_or_else(|| "Cannot find the local data folder. Use --directory with the original installer state folder.".into())
 }
 
 fn resume_mac_desktop(root: &Path, state: &mut State) -> Result<()> {
@@ -2361,6 +2440,62 @@ fn replace_staged(staged: &Path, previous: &Path, root: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn occupied_port_can_resume_only_its_own_staged_server() {
+        let folder = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(".env"), "").unwrap();
+        let mut state = super::State::default();
+        state.record(super::Record {
+            product: super::Product::Server,
+            digest: String::new(),
+            directory: folder.clone(),
+            complete: false,
+            engine: Some("docker".into()),
+            provider: None,
+        });
+        let mut servers = [super::discovery::Server {
+            directory: folder.canonicalize().unwrap(),
+            engine: "docker".into(),
+            project: "fixture".into(),
+        }];
+        assert!(super::running_staged_server(&state, &servers));
+        servers[0].engine = "podman".into();
+        assert!(!super::running_staged_server(&state, &servers));
+        servers[0].engine = "docker".into();
+        servers[0].directory = folder.join("different-server");
+        assert!(!super::running_staged_server(&state, &servers));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn package_preflight_rejects_ignored_options_and_invalid_pwa_address() {
+        use clap::Parser;
+        for (command, expected) in [
+            (
+                vec!["--components", "desktop", "--backup-dir", "backup"],
+                "require the Server component",
+            ),
+            (
+                vec!["--components", "desktop", "--extension-host", "connector"],
+                "require the Extension component",
+            ),
+            (
+                vec!["--components", "pwa", "--server-url", "plain text"],
+                "Invalid PWA URL",
+            ),
+        ] {
+            let args =
+                super::Args::try_parse_from(std::iter::once("installer").chain(command)).unwrap();
+            assert!(
+                super::validate_package_options(&args)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(expected)
+            );
+        }
+    }
+
     #[test]
     fn local_state_and_lock_errors_offer_distinct_recovery() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

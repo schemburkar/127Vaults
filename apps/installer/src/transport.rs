@@ -83,10 +83,18 @@ impl Api {
                 format!("{reason} while {stage}. Check internet access and HTTPS connectivity, then rerun with the same link. If it persists, contact support with the failed step and installer version.")
             })?;
         if !response.status().is_success() {
+            let status = response.status().as_u16();
+            // Only use recognized protocol codes. Never display response bodies.
+            let code = if !action.contains("artifacts/") && matches!(status, 403 | 404 | 409) {
+                read_service_error(response)
+            } else {
+                None
+            };
             return Err(service_status(
-                response.status().as_u16(),
+                status,
                 stage,
                 self.invitation.client_only,
+                code.as_deref(),
             )
             .into());
         }
@@ -131,32 +139,76 @@ impl Api {
     }
 }
 
-fn service_status(status: u16, stage: &str, client_only: bool) -> String {
-    let next = match status {
-        401 | 403 | 404 if client_only => {
-            "Ask your administrator for a current client download link if access expired or was revoked. If the link is current and the download still fails, contact support."
+fn read_service_error(response: impl Read) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct ServiceError {
+        error: String,
+    }
+    let mut bytes = Vec::new();
+    response.take(2049).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 2048 {
+        return None;
+    }
+    serde_json::from_slice::<ServiceError>(&bytes)
+        .ok()
+        .map(|body| body.error)
+}
+
+fn service_status(status: u16, stage: &str, client_only: bool, code: Option<&str>) -> String {
+    let next = match (status, code) {
+        (403, Some("payment_required")) => {
+            "The purchase or trial is not currently eligible. Check its status in Manage, then retry with the active setup link."
         }
-        401 | 403 | 404 => {
-            "Check access in Manage → Downloads and license. If the link expired or was replaced, copy one current setup link for this installation and rerun. If access is current and the error persists, contact support."
+        (404, _) if stage == "downloading the package" => {
+            "The selected package or download access is unavailable. Rerun with the same link to refresh the selection. If it repeats, check access in Manage or with your administrator."
         }
-        409 => {
-            "Check the installation binding and release access in Manage → Downloads and license. For an existing server, start or update that installation. For a lost server, use Replace server in Manage before fresh setup."
+        (409, Some("licensed_major_unavailable")) => {
+            "The server release compatible with this license is unavailable. Check the licensed version in Manage and contact support for a compatible package. Keep the existing installation."
         }
-        426 if client_only => {
-            "This installer version is retired. Ask your administrator for the current installer, then rerun with your client download link."
+        (409, Some("license_issuer_changed")) => {
+            "The existing license was signed by an issuer this release cannot verify. Keep the current server and contact support for a compatible release or a supported license transition."
         }
-        426 => {
-            "This installer version is retired. Download the current installer from Manage and rerun with your setup link."
+        (409, Some("already_bound")) => {
+            "The license belongs to a different server. Use the original installation. If that server is lost, use Replace server in Manage before retrying."
         }
-        429 => {
-            "The service is rate limiting requests. Wait a few minutes, then rerun with the same link."
+        (409, Some("retired_installation")) => {
+            "This server identity was retired. Select the replacement installation and its new setup link. Preserve the old bundle for recovery."
         }
-        500..=599 => {
-            "The private download service failed. Wait a few minutes and rerun with the same link. If it persists, send support the HTTP code, failed step and installer version."
+        (409, Some("license_expired")) => {
+            "The license expired. Review renewal or purchase in Manage before retrying activation."
         }
-        _ => {
-            "The service returned an unexpected response. Check your HTTPS connection or proxy, then rerun with the same link. If it persists, contact support with the HTTP code and failed step."
+        (409, Some("replacement_pending" | "replacement_unavailable")) => {
+            "The replacement cannot be activated yet. Check its status in Manage and contact support if it is blocked. Keep the current server and its backups."
         }
+        (409, Some("state_changed")) => {
+            "The setup record changed during this request. Refresh Manage and rerun when the other setup or account operation has finished."
+        }
+        _ => match status {
+            401 | 403 | 404 if client_only => {
+                "Ask your administrator for a current client download link if access expired or was revoked. If the link is current and the download still fails, contact support."
+            }
+            401 | 403 | 404 => {
+                "Check access in Manage → Downloads and license. If the link expired or was replaced, copy one current setup link for this installation and rerun. If access is current and the error persists, contact support."
+            }
+            409 => {
+                "Check the installation binding and release access in Manage → Downloads and license. For an existing server, start or update that installation. For a lost server, use Replace server in Manage before fresh setup."
+            }
+            426 if client_only => {
+                "This installer version is retired. Ask your administrator for the current installer, then rerun with your client download link."
+            }
+            426 => {
+                "This installer version is retired. Download the current installer from Manage and rerun with your setup link."
+            }
+            429 => {
+                "The service is rate limiting requests. Wait a few minutes, then rerun with the same link."
+            }
+            500..=599 => {
+                "The private download service failed. Wait a few minutes and rerun with the same link. If it persists, send support the HTTP code, failed step and installer version."
+            }
+            _ => {
+                "The service returned an unexpected response. Check your HTTPS connection or proxy, then rerun with the same link. If it persists, contact support with the HTTP code and failed step."
+            }
+        },
     };
     format!("Request failed while {stage} (HTTP {status}). {next}")
 }
@@ -298,11 +350,26 @@ mod tests {
             (429, false, "Wait a few minutes"),
             (503, false, "same link"),
         ] {
-            let message = service_status(status, "checking the package catalogue", client_only);
+            let message =
+                service_status(status, "checking the package catalogue", client_only, None);
             assert!(message.contains(&format!("HTTP {status}")));
             assert!(message.contains("checking the package catalogue"));
             assert!(message.contains(recovery));
         }
+    }
+
+    #[test]
+    fn recognized_service_errors_give_specific_guidance_without_echoing_response_data() {
+        let code = read_service_error(br#"{"error":"licensed_major_unavailable"}"#.as_slice());
+        assert!(
+            service_status(409, "catalogue", false, code.as_deref()).contains("licensed version")
+        );
+        let unknown = read_service_error(br#"{"error":"untrusted response text"}"#.as_slice());
+        assert!(
+            !service_status(409, "catalogue", false, unknown.as_deref())
+                .contains("untrusted response text")
+        );
+        assert!(read_service_error(vec![b' '; 2049].as_slice()).is_none());
     }
 
     fn response(bytes: &'static [u8]) -> Response {

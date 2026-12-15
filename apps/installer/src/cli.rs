@@ -114,24 +114,39 @@ struct Settings {
     extension_host: Option<PathBuf>,
 }
 
+fn read_settings_file(path: &std::path::Path) -> Result<Vec<u8>> {
+    let metadata = fs::metadata(path).map_err(|error| {
+        format!(
+            "Could not read installer settings {}: {error}. Check --config points to a readable JSON file.",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err("Use --config with a regular JSON settings file, or omit it to enter settings interactively.".into());
+    }
+    if metadata.len() > 65536 {
+        return Err(
+            "Installer settings exceed 64 KiB. Keep only the fields shown by --help-advanced."
+                .into(),
+        );
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path).and_then(|file| file.take(65537).read_to_end(&mut bytes))
+        .map_err(|error| format!("Could not load installer settings: {error}. Check that your account can read the selected file."))?;
+    if bytes.len() > 65536 {
+        return Err(
+            "Installer settings exceed 64 KiB. Keep only the fields shown by --help-advanced."
+                .into(),
+        );
+    }
+    Ok(bytes)
+}
+
 fn apply_settings(args: &mut Args) -> Result<()> {
     let Some(path) = &args.config else {
         return Ok(());
     };
-    let metadata = fs::metadata(path).map_err(|error| {
-        format!(
-            "Could not read installer settings {}: {error}",
-            path.display()
-        )
-    })?;
-    if metadata.len() > 65536 {
-        return Err("Installer settings exceed 64 KiB".into());
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)?.take(65537).read_to_end(&mut bytes)?;
-    if bytes.len() > 65536 {
-        return Err("Installer settings exceed 64 KiB".into());
-    }
+    let bytes = read_settings_file(path)?;
     let mut settings: Settings = serde_json::from_slice(&bytes).map_err(|error| format!(
         "Invalid installer settings at line {}, column {}. Use schemaVersion 1 and the fields in --help-advanced. Secrets and confirmation flags are not allowed in this file", error.line(), error.column()))?;
     if settings.schema_version != 1 {
