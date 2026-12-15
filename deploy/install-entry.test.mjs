@@ -15,5 +15,5 @@ test('recipient installer runs through a junction or symlink instead of silently
   await copyFile(new URL('./install.mjs',import.meta.url),join(actual,'install.mjs'));
   await symlink(actual,alias,process.platform === 'win32' ? 'junction' : 'dir');
   const result = await run(process.execPath,[join(alias,'install.mjs'),'--help'],{windowsHide:true});
-  assert.match(result.stdout,/Commands: verify, doctor, setup, start, status, bootstrap, stop, upgrade/);
+  assert.match(result.stdout,/Commands: verify, doctor, setup, start, status, identify, license, bootstrap, stop, upgrade, maintain, recover/);
 });

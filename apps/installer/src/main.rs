@@ -158,22 +158,34 @@ struct Record {
 impl State {
     fn load(root: &Path) -> Result<Self> {
         let path = root.join("installation.json");
-        if !path.exists() {
-            return Ok(Self {
-                format: 1,
-                records: vec![],
-                selected_products: vec![],
-                pending_upgrade: None,
-                preserved_server_setups: vec![],
-            });
-        }
-        let state: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    format: 1,
+                    records: vec![],
+                    selected_products: vec![],
+                    pending_upgrade: None,
+                    preserved_server_setups: vec![],
+                });
+            }
+            Err(error) => return Err(format!("Cannot read {}: {error}. Use the original installer state folder and check its read permissions.", path.display()).into()),
+        };
+        let state: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            format!("Installer state in {} is unreadable: {error}. Preserve the folder and restore its matching installation.json from backup or contact support.", path.display())
+        })?;
+
         if state.format != 1 {
-            return Err("Unsupported installer state format".into());
+            return Err("Unsupported installer state format. Use the installer version that last managed this folder, or contact support before editing installation.json.".into());
         }
         Ok(state)
     }
     fn save(&self, root: &Path) -> Result<()> {
+        self.write_state(root).map_err(|error| {
+            format!("Could not save installation state in {}: {error}. Check free disk space and write permissions. If setup had already changed a server or app, check its status before rerunning.", root.display()).into()
+        })
+    }
+    fn write_state(&self, root: &Path) -> Result<()> {
         let mut file = AtomicWriteFile::open(root.join("installation.json"))?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
         file.commit()?;
@@ -303,6 +315,22 @@ fn validate_network_selection(args: &Args, state: &State) -> Result<()> {
     Ok(())
 }
 
+fn lock_installation(root: &Path) -> Result<Lock> {
+    let path = root.join("installer.lock");
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("Installer lock exists at {}. Wait for the other installer to finish. If the recorded process has exited, inspect the interrupted installation before removing the stale lock.", path.display())
+        } else {
+            format!("Cannot create the installer lock at {}: {error}. Check the state folder path and write permissions, then retry.", path.display())
+        }
+    })?;
+    let lock = Lock(path);
+    let written = writeln!(file, "{}", std::process::id());
+    drop(file);
+    written.map_err(recovery("Writing the installer lock", CHECK_STORAGE))?;
+    Ok(lock)
+}
+
 fn setup_invitation(value: &str, joining: bool, installing_server: bool) -> Result<Invitation> {
     let invitation = Invitation::parse(value.trim()).map_err(|_| {
         if joining {
@@ -319,6 +347,18 @@ fn setup_invitation(value: &str, joining: bool, installing_server: bool) -> Resu
     }
     Ok(invitation)
 }
+
+fn recovery<'a, E: std::fmt::Display>(
+    step: &'a str,
+    next: &'a str,
+) -> impl FnOnce(E) -> String + 'a {
+    move |error| format!("{step} failed: {error}. {next}")
+}
+
+const CHECK_STORAGE: &str =
+    "Check free disk space and access to the installer folder, then rerun with the same selection.";
+const RESUME_LOCAL: &str = "Open Local server settings, check the recorded server status, then choose Check local setup to resume.";
+const CHECK_ENGINE: &str = "Start the original Docker or Podman engine, check the server and database logs, then retry from Local server settings.";
 
 fn main() {
     if let Err(error) = execute(cli::parse()) {
@@ -394,7 +434,7 @@ fn execute(mut args: Args) -> Result<()> {
         }
         println!(
             "{}",
-            serde_json::to_string_pretty(&discovery::discover(args.engine.as_deref())?)?
+            serde_json::to_string_pretty(&discover_servers(args.engine.as_deref())?)?
         );
         return Ok(());
     }
@@ -649,7 +689,10 @@ fn execute(mut args: Args) -> Result<()> {
         )
         .as_bytes(),
     ));
-    let api = transport::Api::new(invitation)?;
+    let api = transport::Api::new(invitation).map_err(recovery(
+        "Initializing the secure download client",
+        "Use the current installer from Manage or your administrator. If it still fails, contact support with the installer version.",
+    ))?;
     let release: Release = api.release()?;
     if release.protocol_version != 1 || release.source_revision.len() < 40 {
         return Err("The private download service returned incompatible release metadata. Download the current installer and rerun with the same link. If it still fails, contact support with the installer version.".into());
@@ -688,7 +731,7 @@ fn execute(mut args: Args) -> Result<()> {
                 .iter()
                 .any(|r| r.product == Product::Server && r.complete)
         {
-            let servers = discovery::discover(args.engine.as_deref())?;
+            let servers = discover_servers(args.engine.as_deref())?;
             if !servers.is_empty() {
                 let conflicts = servers.iter().map(|server| format!(
                     "{} project {} at {}. To stop it explicitly: {} compose --project-name {} --project-directory \"{}\" stop",
@@ -719,7 +762,10 @@ fn execute(mut args: Args) -> Result<()> {
     cli::complete_network_address(&mut args, interactive)?;
     validate_network_selection(&args, &state)?;
     if let Some(path) = &args.compose_provider {
-        args.compose_provider = Some(fs::canonicalize(path)?);
+        args.compose_provider = Some(fs::canonicalize(path).map_err(recovery(
+            "Finding the Compose provider",
+            "Set --compose-provider to the installed Podman Compose executable, or omit it to use the default.",
+        ))?);
     }
     if let Some(from) = &args.from {
         if args.engine.is_none() {
@@ -734,7 +780,10 @@ fn execute(mut args: Args) -> Result<()> {
                 "This installer already tracks a server here. To update it, start the recorded server and rerun without --from. To manage or check it, choose Local server settings.".into(),
             );
         }
-        let from = fs::canonicalize(from)?;
+        let from = fs::canonicalize(from).map_err(recovery(
+            "Finding the source server bundle",
+            "Set --from to the original initialized bundle containing install.mjs and .env.",
+        ))?;
         if !from.join(".env").is_file() || !from.join("install.mjs").is_file() {
             return Err("--from must be an existing initialized server bundle".into());
         }
@@ -876,16 +925,20 @@ fn execute(mut args: Args) -> Result<()> {
                 .any(|r| r.product == Product::Server && r.complete && r.digest != asset.sha256)
     });
     let home = dirs::home_dir().ok_or("Cannot locate the home directory for recovery settings")?;
-    let recovery = state
+    let recovery_plan = state
         .records
         .iter()
         .find(|r| r.product == Product::Server)
         .filter(|r| {
             args.components.contains(&Product::Server) && r.directory.join(".env").is_file()
         })
-        .map(|r| backups::plan(&home, &r.directory, args.backup_key_file.as_deref()))
+        .map(|r| {
+            backups::plan(&home, &r.directory, args.backup_key_file.as_deref()).map_err(
+                recovery("Reading backup and recovery settings", "Check access to the original bundle and recovery folder. Keep the matching backup key and restore it from a safe copy if needed."),
+            )
+        })
         .transpose()?;
-    if let Some(record) = &recovery {
+    if let Some(record) = &recovery_plan {
         args.backup_key_file = Some(record.key_file.clone());
         if upgrade {
             if args.backup_dir.is_none() {
@@ -896,7 +949,7 @@ fn execute(mut args: Args) -> Result<()> {
                 );
             }
             if args.backup_dir.as_ref().is_some_and(|p| p.exists()) {
-                return Err("Upgrade backup directory must be new".into());
+                return Err("The upgrade backup directory already exists. Choose a new path with --backup-dir and keep the existing backup intact.".into());
             }
         }
         cliclack::log::info(format!(
@@ -920,7 +973,9 @@ fn execute(mut args: Args) -> Result<()> {
             );
         }
         if let Some(url) = &args.server_url {
-            let parsed = url::Url::parse(url)?;
+            let parsed = url::Url::parse(url).map_err(|_| {
+                "Invalid PWA address. Copy the HTTPS vault address from your server administrator and pass it with --server-url."
+            })?;
             if parsed.scheme() != "https"
                 || !parsed.username().is_empty()
                 || parsed.password().is_some()
@@ -962,11 +1017,9 @@ fn execute(mut args: Args) -> Result<()> {
             "Installation cancelled; use --yes with explicit components for automation".into(),
         );
     }
-    fs::create_dir_all(&root)?;
-    let lock = root.join("installer.lock");
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&lock).map_err(|_| "Installer lock exists. If no installer is running, inspect the interrupted installation before removing installer.lock")?;
-    let _lock = Lock(lock);
-    writeln!(file, "{}", std::process::id())?;
+    fs::create_dir_all(&root)
+        .map_err(recovery("Creating the installer directory", CHECK_STORAGE))?;
+    let _lock = lock_installation(&root)?;
     if fs::read(root.join("installation.json")).ok() != initial_state {
         return Err("Installation state changed while preparing the plan; rerun to inspect the updated installation".into());
     }
@@ -974,7 +1027,9 @@ fn execute(mut args: Args) -> Result<()> {
     // The unchanged on-disk snapshot was checked above. Keep the read-only
     // discovery/adoption decisions prepared before confirmation.
     if let Some(value) = &connection {
-        value.save(&root)?;
+        value
+            .save(&root)
+            .map_err(recovery("Saving the server connection file", CHECK_STORAGE))?;
     }
     state.selected_products = args.components.clone();
     state.save(&root)?;
@@ -983,13 +1038,20 @@ fn execute(mut args: Args) -> Result<()> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or("Invalid selected setup directory")?;
-        let mut pointer = AtomicWriteFile::open(base_root.join("active-setup"))?;
-        pointer.write_all(selected.as_bytes())?;
-        pointer.commit()?;
+        let save_pointer = || -> Result<()> {
+            let mut pointer = AtomicWriteFile::open(base_root.join("active-setup"))?;
+            pointer.write_all(selected.as_bytes())?;
+            pointer.commit()?;
+            Ok(())
+        };
+        save_pointer().map_err(recovery("Recording the active setup folder", CHECK_STORAGE))?;
     }
     let has_server = args.components.contains(&Product::Server);
     let node = if has_server {
-        Some(prerequisites::node(&root, !args.no_install_prerequisites)?)
+        Some(prerequisites::node(&root, !args.no_install_prerequisites).map_err(recovery(
+            "Preparing Node.js 24",
+            "Check HTTPS access to nodejs.org and write access to the installer folder, or install Node.js 24 on PATH and rerun.",
+        ))?)
     } else {
         None
     };
@@ -1016,14 +1078,14 @@ fn execute(mut args: Args) -> Result<()> {
             &mut args.compose_provider,
             &root,
             !args.no_install_prerequisites,
-        )?;
-        if let Some(record) = &recovery {
+        ).map_err(recovery("Preparing the server container engine", "Check the package manager output, start the selected Docker or Podman engine, and verify Compose works from this account before retrying."))?;
+        if let Some(record) = &recovery_plan {
             let directory = state
                 .records
                 .iter()
                 .find(|r| r.product == Product::Server)
                 .ok_or("Missing server")?;
-            backups::prepare(record, node.as_ref().unwrap(), &directory.directory)?;
+            prepare_recovery(record, node.as_ref().unwrap(), &directory.directory)?;
         }
     }
     let mut server_directory = None;
@@ -1075,7 +1137,8 @@ fn execute(mut args: Args) -> Result<()> {
             path
         } else {
             let work = root.join(format!("{}-{}", product.name(), uuid::Uuid::new_v4()));
-            fs::create_dir(&work)?;
+            fs::create_dir(&work)
+                .map_err(recovery("Creating a package staging folder", CHECK_STORAGE))?;
             let download = work.join(&asset.filename);
             let spinner = cliclack::spinner();
             spinner.start(format!("Downloading and verifying {}", asset.filename));
@@ -1092,7 +1155,10 @@ fn execute(mut args: Args) -> Result<()> {
                     || asset.filename.ends_with(".tar.gz")
                     || asset.filename.ends_with(".tar"))
             {
-                archive::extract(&download, &extracted, false)?;
+                archive::extract(&download, &extracted, false).map_err(recovery(
+                    "Extracting the verified package",
+                    "Check free disk space and folder permissions. If the verified archive is still rejected, contact support with its package name.",
+                ))?;
                 archive::find(
                     &extracted,
                     match product {
@@ -1107,7 +1173,7 @@ fn execute(mut args: Args) -> Result<()> {
                         }
                         _ => return Err("Unexpected archive format".into()),
                     },
-                )?
+                ).map_err(recovery("Finding the package entry point", "Download the current installer. If the verified package is still missing its entry point, contact support with the package name."))?
             } else {
                 work
             }
@@ -1194,43 +1260,59 @@ fn execute(mut args: Args) -> Result<()> {
                     provider: args.compose_provider.clone(),
                 });
                 state.save(&root)?;
-                if recovery.is_none() {
+                if recovery_plan.is_none() {
                     let record = backups::plan(&home, &directory, args.backup_key_file.as_deref())?;
-                    backups::prepare(&record, node, &directory)?;
+                    prepare_recovery(&record, node, &directory)?;
                 }
                 finish_license(&api, &release, node, &directory, &args, &engine)
                     .map_err(|error| format!("Could not finish server license setup: {error}"))?;
                 server_directory = Some(directory.clone());
             }
             Product::Desktop => {
-                prerequisites::desktop(!args.no_install_prerequisites)?;
+                prerequisites::desktop(!args.no_install_prerequisites).map_err(recovery(
+                    "Preparing Desktop prerequisites",
+                    "Check the package manager output, install the missing Desktop dependencies for your platform, then rerun.",
+                ))?;
                 let package = directory.join(&asset.filename);
                 if transport::file_hash(&package)? != asset.sha256 {
                     return Err(
-                        "Desktop package changed since download; refusing to execute it".into(),
+                        "Desktop package changed since download. Keep your installed apps and contact support with the package name so you can resume with a verified copy.".into(),
                     );
                 }
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&package, fs::Permissions::from_mode(0o700))?;
+                    fs::set_permissions(&package, fs::Permissions::from_mode(0o700)).map_err(
+                        recovery(
+                            "Making the verified Desktop package executable",
+                            CHECK_STORAGE,
+                        ),
+                    )?;
                 }
                 if cfg!(windows) {
-                    prerequisites::run(Command::new(&package).arg("/S"))?;
+                    prerequisites::run(Command::new(&package).arg("/S")).map_err(recovery(
+                        "Installing Desktop",
+                        "Close running Desktop instances, complete any pending Windows restart, and rerun from the same account.",
+                    ))?;
                 } else if cfg!(target_os = "macos") {
                     if !mac_package_ready(&package, &asset.sha256)? {
                         continue;
                     }
                 } else {
                     let launcher = root.join("127vaults-desktop.AppImage");
-                    let mut output = AtomicWriteFile::open(&launcher)?;
-                    std::io::copy(&mut fs::File::open(&package)?, &mut output)?;
-                    output.commit()?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
-                    }
+                    let install_launcher = || -> Result<()> {
+                        let mut output = AtomicWriteFile::open(&launcher)?;
+                        std::io::copy(&mut fs::File::open(&package)?, &mut output)?;
+                        output.commit()?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+                        }
+                        Ok(())
+                    };
+                    install_launcher()
+                        .map_err(recovery("Installing the Desktop launcher", CHECK_STORAGE))?;
                     cliclack::log::info(format!(
                         "Stable Desktop launcher: {}",
                         launcher.display()
@@ -1277,7 +1359,8 @@ fn execute(mut args: Args) -> Result<()> {
             &args,
             &engine,
             interactive && !args.yes,
-        )?;
+        )
+        .map_err(recovery("Finishing local server setup", RESUME_LOCAL))?;
     }
     if args.components.contains(&Product::Extension) {
         let index = state
@@ -1323,21 +1406,24 @@ fn execute(mut args: Args) -> Result<()> {
         ))?;
     }
     if let Some(connection) = &connection {
-        let (ca, fingerprint) = connection.save_public_ca(&root)?;
-        let ca = browser_trust::export_public_ca(
-            &ca,
-            &browser_trust::export_directory()?,
-            &fingerprint,
-        )?;
-        if let Err(error) = browser_trust::guide(
-            &root,
-            &ca,
-            &connection.server_url,
-            &fingerprint,
-            interactive && !args.yes,
-        ) {
+        let browser_setup = || -> Result<()> {
+            let (ca, fingerprint) = connection.save_public_ca(&root)?;
+            let ca = browser_trust::export_public_ca(
+                &ca,
+                &browser_trust::export_directory()?,
+                &fingerprint,
+            )?;
+            browser_trust::guide(
+                &root,
+                &ca,
+                &connection.server_url,
+                &fingerprint,
+                interactive && !args.yes,
+            )
+        };
+        if let Err(error) = browser_setup() {
             cliclack::log::warning(format!(
-                "Browser trust needs attention: {error}. Follow setup-guide.html#browser-trust; installed apps are preserved."
+                "Browser trust needs attention: {error}. Check write access to Downloads or ask your administrator for a verified public CA. Follow setup-guide.html#browser-trust. You can still import the connection file in Desktop."
             ))?;
         }
     }
@@ -1367,6 +1453,12 @@ fn mac_package_ready(package: &Path, digest: &str) -> Result<bool> {
         package.with_file_name(journey::MAC_APP).display()
     ))?;
     Ok(true)
+}
+
+fn prepare_recovery(record: &backups::Recovery, node: &Path, directory: &Path) -> Result<()> {
+    backups::prepare(record, node, directory).map_err(|error| {
+        format!("Preparing backup and recovery failed: {error}. Check write access to {} and access to the existing backup key. Restore the matching key from your safe copy if it is missing, then resume setup.", record.backup_root.display()).into()
+    })
 }
 
 fn checked_server(state: &State) -> Option<journey::NextStep> {
@@ -1414,7 +1506,10 @@ fn finish_setup(root: &Path, state: &State, products: &[Product]) -> Result<()> 
         cliclack::outro(format!("{}\n{}", step.state, step.action))?;
         steps.push(step);
     }
-    journey::save_progress(root, &steps)?;
+    journey::save_progress(root, &steps).map_err(recovery(
+        "Saving the setup checklist",
+        "Check write access to the state folder. To view current setup status, reopen the installer with --review-setup.",
+    ))?;
     if !products.contains(&Product::Server) {
         cliclack::outro("Use the steps above to connect your apps.")?;
     }
@@ -1473,17 +1568,34 @@ fn choose_server_network(args: &mut Args) -> Result<()> {
         .interact()?;
     args.tailscale = mode == "tailscale";
     if mode == "lan" {
-        args.endpoint = Some(cliclack::input("Private IPv4 address of this server")
-            .validate(|value: &String| value.parse::<std::net::Ipv4Addr>().ok()
-                .filter(std::net::Ipv4Addr::is_private).map(|_| ()).ok_or("Enter this computer’s private LAN IPv4 address, for example 192.168.1.20."))
-            .interact()?);
+        args.endpoint = Some(crate::journey::prompt_text(
+            "Private IPv4 address of this server",
+            "",
+            |value| {
+                value
+                    .parse::<std::net::Ipv4Addr>()
+                    .ok()
+                    .filter(std::net::Ipv4Addr::is_private)
+                    .map(|_| ())
+                    .ok_or(
+                        "Enter this computer’s private LAN IPv4 address, for example 192.168.1.20.",
+                    )
+            },
+        )?);
     }
     Ok(())
 }
 
 fn reconcile_server(args: &mut Args, state: &mut State) -> Result<()> {
-    let servers = discovery::discover(args.engine.as_deref())?;
+    let servers = discover_servers(args.engine.as_deref())?;
     reconcile_discovered(args, state, servers)
+}
+
+fn discover_servers(engine: Option<&str>) -> Result<Vec<discovery::Server>> {
+    Ok(discovery::discover(engine).map_err(recovery(
+        "Inspecting published local servers",
+        "Check the original Docker or Podman connection and run server list again. If the intended server has no publication, locate its original bundle before selecting an installation.",
+    ))?)
 }
 
 fn reconcile_discovered(
@@ -1632,9 +1744,9 @@ fn finish_license(
         .args(["server.mjs", "install", "identify"]);
     add_options(&mut identify, args, engine, false);
     existing_identity_options(&mut identify, directory)?;
-    let output = identify.output().map_err(|error| {
+    let output = identify.bounded_output().map_err(|error| {
         format!(
-            "Could not run server identity check with {} in {}: {error}",
+            "Could not run the server identity check with {} in {}: {error}. {CHECK_ENGINE}",
             node.display(),
             directory.display()
         )
@@ -1642,21 +1754,22 @@ fn finish_license(
     if !output.status.success() {
         return Err("Cannot read the running installation identity; restore server health before binding a license".into());
     }
-    let text = String::from_utf8(output.stdout)?;
+    let text = String::from_utf8(output.stdout).map_err(recovery(
+        "Reading the server identity response",
+        CHECK_ENGINE,
+    ))?;
     let id = text
         .lines()
         .find_map(|line| line.strip_prefix("Installation ID: "))
-        .ok_or("Missing installation ID")?;
-    uuid::Uuid::parse_str(id)?;
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .ok_or("The running server returned a missing or invalid installation ID. Check the original bundle and server status before retrying license setup.")?;
     api.request("activate", Some(&license_request(release, id)?))?;
-    let license = api.request("license", None)?.bytes()?;
-    if license.len() > 65536 {
-        return Err("Unexpected license size".into());
-    }
+    let license = api.entitlement_file("license", "signed server license", 65536)?;
     // Complete entitlement downloads before changing the local license.
     let subscription = download_subscription_settings(api, release.subscription)?;
     let path = directory.join(format!("trial-license-{}.json", uuid::Uuid::new_v4()));
-    fs::write(&path, license)?;
+    fs::write(&path, license)
+        .map_err(recovery("Staging the signed server license", CHECK_STORAGE))?;
     let result = (|| -> Result<()> {
         let mut install = Command::new(node);
         install
@@ -1675,6 +1788,8 @@ fn finish_license(
         add_options(&mut start, args, engine, false);
         existing_identity_options(&mut start, directory)?;
         prerequisites::stage("Server startup", &mut start)
+            .map_err(recovery("Starting the licensed server", CHECK_ENGINE))?;
+        Ok(())
     })();
     let _ = fs::remove_file(path);
     result
@@ -1699,7 +1814,9 @@ fn configure_subscription(
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(&subscription_path)?;
+        let mut file = options
+            .open(&subscription_path)
+            .map_err(recovery("Staging subscription settings", CHECK_STORAGE))?;
         let written = file.write_all(&settings);
         drop(file);
         let mut configure = Command::new(node);
@@ -1715,9 +1832,9 @@ fn configure_subscription(
             .arg(directory)
             .arg(&subscription_path);
         let result = (|| -> Result<()> {
-            written?;
+            written.map_err(recovery("Writing subscription settings", CHECK_STORAGE))?;
             prerequisites::stage("Subscription renewal setup", &mut configure).map_err(|error| {
-                format!("Could not configure automatic subscription renewal: {error}").into()
+                format!("Could not configure automatic subscription renewal: {error}. Check write access to the original server bundle and rerun with the same setup link. If it persists, contact support with the installer version.").into()
             })
         })();
         let _ = fs::remove_file(subscription_path);
@@ -1731,11 +1848,8 @@ fn download_subscription_settings(api: &transport::Api, needed: bool) -> Result<
     if !needed {
         return Ok(None);
     }
-    let settings = api.request("subscription", None)?.bytes()?;
-    if settings.len() > 4096 {
-        return Err("Unexpected subscription settings size".into());
-    }
-    Ok(Some(settings.to_vec()))
+    api.entitlement_file("subscription", "subscription settings", 4096)
+        .map(Some)
 }
 
 fn existing_identity_options(command: &mut Command, directory: &Path) -> Result<()> {
@@ -1834,14 +1948,7 @@ fn manage_local_server(
         return Err("Local setup requires an interactive terminal".into());
     }
     let root = local_installer_root(args)?;
-    let path = root.join("installer.lock");
-    let mut lock = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|error| format!("Could not lock the existing installation: {error}"))?;
-    let _lock = Lock(path);
-    writeln!(lock, "{}", std::process::id())?;
+    let _lock = lock_installation(&root)?;
     let mut state = State::load(&root)?;
     if state.pending_upgrade.is_some() {
         return Err("An interrupted upgrade needs recovery before local server maintenance".into());
@@ -1898,7 +2005,11 @@ fn manage_local_server(
         if let Some(provider) = &record.provider {
             command.arg(provider);
         }
-        return prerequisites::run(&mut command);
+        prerequisites::run(&mut command).map_err(recovery(
+            "Changing server network access",
+            "Check the launcher output and server status. For LAN, confirm this host owns the selected private address. For Tailscale, verify this host is signed in before retrying.",
+        ))?;
+        return Ok(());
     }
     if matches!(action, LocalServerAction::Setup) {
         let directory = record.directory.clone();
@@ -1906,7 +2017,8 @@ fn manage_local_server(
         if cfg!(target_os = "macos") {
             resume_mac_desktop(&root, &mut state)?;
         }
-        guide_server_owner(&state, &root, &node, &directory, args, &engine, true)?;
+        guide_server_owner(&state, &root, &node, &directory, args, &engine, true)
+            .map_err(recovery("Finishing local server setup", RESUME_LOCAL))?;
         return finish_setup(
             &root,
             &state,
@@ -1926,6 +2038,8 @@ fn manage_local_server(
     add_options(&mut command, args, engine, false);
     existing_identity_options(&mut command, &record.directory)?;
     prerequisites::run(&mut command)
+        .map_err(recovery("Running local server maintenance", CHECK_ENGINE))?;
+    Ok(())
 }
 
 fn guide_server_owner(
@@ -2154,9 +2268,8 @@ fn guide_local_admin(
     {
         return Ok(());
     }
-    let username: String = cliclack::input("Local operator username")
-        .default_input("localowner")
-        .validate(|value: &String| {
+    let username: String =
+        crate::journey::prompt_text("Local operator username", "localowner", |value| {
             if (3..=40).contains(&value.len())
                 && value
                     .bytes()
@@ -2166,27 +2279,25 @@ fn guide_local_admin(
             } else {
                 Err("Use 3–40 letters, digits, hyphens or underscores.")
             }
-        })
-        .interact()?;
-    let password =
-        cliclack::password("Choose a separate local operator password (16–256 characters)")
-            .validate(|value: &String| {
-                if (16..=256).contains(&value.encode_utf16().count()) {
-                    Ok(())
-                } else {
-                    Err("Use 16–256 characters.")
-                }
-            })
-            .interact()?;
-    let confirmed_password = cliclack::password("Confirm the local operator password")
-        .validate(move |value: &String| {
-            if value == &password {
+        })?;
+    let password = crate::journey::prompt_password(
+        "Choose a separate local operator password (16–256 characters)",
+        |value| {
+            if (16..=256).contains(&value.encode_utf16().count()) {
+                Ok(())
+            } else {
+                Err("Use 16–256 characters.")
+            }
+        },
+    )?;
+    let confirmed_password =
+        crate::journey::prompt_password("Confirm the local operator password", move |value| {
+            if value == password {
                 Ok(())
             } else {
                 Err("The passwords do not match.")
             }
-        })
-        .interact()?;
+        })?;
     prerequisites::stage(
         "Server Admin operator setup",
         Command::new(node)
@@ -2250,6 +2361,26 @@ fn replace_staged(staged: &Path, previous: &Path, root: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_state_and_lock_errors_offer_distinct_recovery() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let lock = super::lock_installation(&root).unwrap();
+        let busy = super::lock_installation(&root).err().unwrap().to_string();
+        assert!(busy.contains("Wait for the other installer to finish"));
+        drop(lock);
+        let missing = super::lock_installation(&root.join("missing"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(missing.contains("Check the state folder path and write permissions"));
+        assert!(!missing.contains("Installer lock exists"));
+        std::fs::write(root.join("installation.json"), b"{").unwrap();
+        let corrupt = super::State::load(&root).err().unwrap().to_string();
+        assert!(corrupt.contains("restore its matching installation.json from backup"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     use super::*;
     #[test]
     fn fresh_grants_preserve_stopped_old_state_and_resume_separate_setups() {

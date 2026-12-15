@@ -308,7 +308,11 @@ test('failed initialization or start stops the setup sequence', async () => {
         calls.push(args[2]);
         if (args[2] === failure) throw Error('simulated operator failure');
       } });
-      await assert.rejects(main(['setup'], dependencies), /simulated operator failure/);
+      await assert.rejects(main(['setup'], dependencies), error => {
+        assert.match(error.message, new RegExp(`Server ${failure} failed: simulated operator failure`));
+        assert.match(error.message, failure === 'init' ? /Next: Run doctor/ : /Next: Check the original container engine/);
+        return true;
+      });
       assert.deepEqual(calls, failure === 'init' ? ['init'] : ['init', 'start']);
     }
   } finally { await rm(directory, { recursive: true, force: true }); }

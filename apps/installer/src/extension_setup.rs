@@ -261,10 +261,12 @@ pub fn setup(
         if !interactive {
             return Err("Extension files are installed, but connector setup is unfinished. Rerun interactively or provide --extension-ids ID (and --extension-host PATH if needed)".into());
         }
-        let input: String = cliclack::input("Extension ID shown in your browser")
-            .validate(|value: &String| parse_ids(value).map(|_| ()))
-            .interact()?;
-        parse_ids(&input)?
+        crate::journey::input_with_retry(|| {
+            let input: String = cliclack::input("Extension ID shown in your browser")
+                .required(false)
+                .interact()?;
+            Ok(parse_ids(&input).map_err(|error| format!("{error} Copy the ID under 127Vaults in chrome://extensions or edge://extensions.").into()))
+        })?
     } else {
         supplied_ids
             .iter()
@@ -277,15 +279,13 @@ pub fn setup(
     let host = match host {
         Some(path) => path,
         None if interactive => {
-            let value: String =
-                cliclack::input("Path to the 127Vaults browser connector executable")
-                    .validate(|value: &String| {
-                        pasted_host_path(value)
-                            .map(|_| ())
-                            .map_err(|error| error.to_string())
-                    })
-                    .interact()?;
-            pasted_host_path(&value)?
+            crate::journey::input_with_retry(|| {
+                let value: String =
+                    cliclack::input("Path to the 127Vaults browser connector executable")
+                        .required(false)
+                        .interact()?;
+                Ok(pasted_host_path(&value).map_err(|error| format!("{error} Use the connector executable from your Desktop or CLI installation.").into()))
+            })?
         }
         None => {
             return Err(
@@ -294,7 +294,10 @@ pub fn setup(
             );
         }
     };
-    verify_connector(directory, &host)?;
+    verify_connector(directory, &host).map_err(crate::recovery(
+        "Checking extension connector compatibility",
+        "Update Desktop or CLI and rerun with its native connector executable.",
+    ))?;
     let host = fs::canonicalize(host)?;
     #[cfg(windows)]
     let host = PathBuf::from(
@@ -302,18 +305,25 @@ pub fn setup(
             .strip_prefix(r"\\?\")
             .unwrap_or(&host.to_string_lossy()),
     );
-    if cfg!(windows) {
-        let script = root.join("setup-extension-connector.ps1");
-        fs::write(&script, windows_registration_script())?;
-        register_windows_outside_caller(&script, &ids, &host, root)?;
-    } else {
-        let script = root.join("setup-extension-connector.sh");
-        fs::write(
-            &script,
-            include_str!("../../extension/install-native-host.sh"),
-        )?;
-        crate::prerequisites::run(Command::new("bash").arg(script).arg(&host).args(&ids))?;
-    }
+    let register = || -> Result<()> {
+        if cfg!(windows) {
+            let script = root.join("setup-extension-connector.ps1");
+            fs::write(&script, windows_registration_script())?;
+            register_windows_outside_caller(&script, &ids, &host, root)?;
+        } else {
+            let script = root.join("setup-extension-connector.sh");
+            fs::write(
+                &script,
+                include_str!("../../extension/install-native-host.sh"),
+            )?;
+            crate::prerequisites::run(Command::new("bash").arg(script).arg(&host).args(&ids))?;
+        }
+        Ok(())
+    };
+    register().map_err(crate::recovery(
+        "Registering the browser connector",
+        "Check write access for the current browser profile and that managed-browser policy permits native messaging. Rerun under the same account as the browser.",
+    ))?;
     cliclack::log::success("Extension IDs registered with the local connector")?;
     if interactive && !cliclack::confirm("Unlock Desktop or CLI, reopen the browser popup, and check that it detects your client. Is it connected?").interact()? {
         return Err("Extension setup is unfinished. Correct the connection and rerun the installer; installed files are preserved".into());

@@ -271,7 +271,7 @@ fn running_service(directory: &Path, engine: &str, service: &str) -> Result<Stri
         .bounded_output()
         .map_err(|error| format!("Could not inspect the {service} container for the existing installation using {engine}: {error}. Check that {engine} and its original connection are running, then retry."))?;
     if !output.status.success() {
-        return Err("Cannot inspect the existing server engine; use the same Windows account and engine connection as the original installation".into());
+        return Err("Cannot inspect the existing server engine. Start its original connection from the same user account, then retry.".into());
     }
     require_single_running(&String::from_utf8(output.stdout)?, service, directory)
 }

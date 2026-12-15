@@ -34,34 +34,26 @@ pub fn guide(
     {
         return Ok(());
     }
-    let host: String = cliclack::input("SMTP server hostname")
-        .validate(|value: &String| {
-            host_valid(value)
-                .then_some(())
-                .ok_or("Enter a hostname such as smtp.example.com.")
-        })
-        .interact()?;
-    let username: String = cliclack::input("SMTP username")
-        .validate(|value: &String| {
-            atom(value)
-                .then_some(())
-                .ok_or("Use letters, digits or @ . _ + - characters.")
-        })
-        .interact()?;
-    let from: String = cliclack::input("Verified sender email address")
-        .validate(|value: &String| {
-            sender_valid(value)
-                .then_some(())
-                .ok_or("Enter a sender address such as vaults@example.com.")
-        })
-        .interact()?;
-    let password = cliclack::password("SMTP password or app password")
-        .validate(|value: &String| {
-            password_valid(value)
-                .then_some(())
-                .ok_or("Use 1–512 printable ASCII characters without spaces.")
-        })
-        .interact()?;
+    let host: String = crate::journey::prompt_text("SMTP server hostname", "", |value| {
+        host_valid(value)
+            .then_some(())
+            .ok_or("Enter a hostname such as smtp.example.com.")
+    })?;
+    let username: String = crate::journey::prompt_text("SMTP username", "", |value| {
+        atom(value)
+            .then_some(())
+            .ok_or("Use letters, digits or @ . _ + - characters.")
+    })?;
+    let from: String = crate::journey::prompt_text("Verified sender email address", "", |value| {
+        sender_valid(value)
+            .then_some(())
+            .ok_or("Enter a sender address such as vaults@example.com.")
+    })?;
+    let password = crate::journey::prompt_password("SMTP password or app password", |value| {
+        password_valid(value)
+            .then_some(())
+            .ok_or("Use 1–512 printable ASCII characters without spaces.")
+    })?;
     if apply(
         config_path,
         password_path,

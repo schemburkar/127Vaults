@@ -107,6 +107,18 @@ impl Api {
         })
     }
 
+    pub fn entitlement_file(&self, action: &str, name: &str, limit: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.request(action, None)?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| format!("The private download service did not finish sending the {name}. Check internet access and rerun using the same setup link."))?;
+        if bytes.is_empty() || bytes.len() as u64 > limit {
+            return Err(format!("The private download service returned an invalid size for the {name}. Contact support with the failed step and installer version before changing the existing license.").into());
+        }
+        Ok(bytes)
+    }
+
     pub fn download(&self, asset: &Artifact, path: &Path) -> Result<()> {
         asset.validate()?;
         verified_download(

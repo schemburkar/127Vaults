@@ -31,6 +31,30 @@ pub(crate) fn input_with_retry<T>(read: impl FnMut() -> Result<Result<T>>) -> Re
     })
 }
 
+pub(crate) fn prompt_text(
+    prompt: &str,
+    default: &str,
+    validate: impl Fn(&str) -> std::result::Result<(), &'static str>,
+) -> Result<String> {
+    input_with_retry(|| {
+        let value: String = cliclack::input(prompt)
+            .default_input(default)
+            .required(false)
+            .interact()?;
+        Ok(validate(&value).map(|()| value).map_err(Into::into))
+    })
+}
+
+pub(crate) fn prompt_password(
+    prompt: &str,
+    validate: impl Fn(&str) -> std::result::Result<(), &'static str>,
+) -> Result<String> {
+    input_with_retry(|| {
+        let value = cliclack::password(prompt).allow_empty().interact()?;
+        Ok(validate(&value).map(|()| value).map_err(Into::into))
+    })
+}
+
 fn input_with_retry_notice<T>(
     mut read: impl FnMut() -> Result<Result<T>>,
     notice: impl FnOnce(&dyn std::error::Error) -> Result<()>,

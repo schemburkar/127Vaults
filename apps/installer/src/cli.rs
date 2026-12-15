@@ -373,15 +373,15 @@ pub fn complete_network_address(args: &mut Args, interactive: bool) -> Result<()
                 "LAN networking requires --address with this server's private IPv4 address".into(),
             );
         }
-        args.endpoint = Some(
-            cliclack::input("Private IPv4 address of this server (for example 192.168.1.20)")
-                .validate(|value: &String| {
-                    private_address(value)
-                        .then_some(())
-                        .ok_or("Enter this computer's private LAN IPv4 address")
-                })
-                .interact()?,
-        );
+        args.endpoint = Some(crate::journey::prompt_text(
+            "Private IPv4 address of this server (for example 192.168.1.20)",
+            "",
+            |value| {
+                private_address(value)
+                    .then_some(())
+                    .ok_or("Enter this computer's private LAN IPv4 address")
+            },
+        )?);
     }
     if !args.endpoint.as_deref().is_some_and(private_address) {
         return Err("LAN --address must be this computer's private IPv4 address".into());

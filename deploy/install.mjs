@@ -209,8 +209,26 @@ export async function prerequisites(args, dependencies) {
 async function run(program, args, cwd) {
   const child = spawn(program, args, { cwd, windowsHide: true, stdio: 'inherit' });
   const code = await new Promise((done, reject) => { child.on('error', reject); child.on('close', done); });
-  if (code !== 0) throw Error('Operator command failed; inspect the diagnostic above. Installation data was preserved.');
+  if (code !== 0) throw Error(code === null ? 'Operator command was interrupted.' : `Operator command exited with code ${code}.`);
 }
+
+async function installStep(step, next, execute) {
+  try {
+    return await execute();
+  } catch (error) {
+    throw Error(`${step} failed: ${error.message}\nNext: ${next}`, { cause: error });
+  }
+}
+
+const operatorRecovery = {
+  init: 'Run doctor from this bundle. If an identity was created, preserve it and .env before retrying setup.',
+  start: 'Check the original container engine is running and review the server and database container logs. Fix the startup issue, then run start again.',
+  status: 'Check the original container engine connection and run status again. If the server is stopped, run start from this bundle.',
+  identify: 'Start the recorded installation and check status before trying to read its identity again.',
+  license: 'Check that the signed license belongs to this installation and use the original bundle while its server is running.',
+  bootstrap: 'Check server status and license validation. If the owner already exists, sign in with that account.',
+  stop: 'Check the original container engine connection, then retry stop for this bundle.',
+};
 
 export async function main(args, dependencies = {}) {
   const directory = dependencies.directory ?? import.meta.dirname;
@@ -248,7 +266,8 @@ export async function main(args, dependencies = {}) {
     await prerequisites(rest, {...dependencies, directory, inspectState: null});
     const module = existsSync(resolve(directory, 'lib/upgrade.mjs')) ? new URL('./lib/upgrade.mjs', import.meta.url) : new URL('./upgrade.mjs', import.meta.url);
     const {upgradeInstallation} = await import(module);
-    await upgradeInstallation({directory,from:values['--from'],backupDirectory:values['--backup-dir'],keyFile:values['--backup-key-file'],options:rest,verify,inspect:inspectInstallation});
+    await installStep('Server upgrade', 'Keep both bundles and any backups. Check the original server status and verify the recorded identity and database before retrying an upgrade.', () =>
+      upgradeInstallation({directory,from:values['--from'],backupDirectory:values['--backup-dir'],keyFile:values['--backup-key-file'],options:rest,verify,inspect:inspectInstallation}));
     log('Upgrade verified. Existing identity, users, license and database volume preserved. Verify an authenticated client sync before removing the prior bundle.');
     return 0;
   }
@@ -269,14 +288,15 @@ export async function main(args, dependencies = {}) {
     return report.ready ? 0 : 1;
   }
   if (action === 'verify') {
-    await (dependencies.verifyBundle ?? verify)(directory);
+    await installStep('Bundle verification', 'Download and extract a fresh copy of the authorized bundle into a separate folder. Keep the existing .env, private identity and database volume.', () => (dependencies.verifyBundle ?? verify)(directory));
     log('Bundle checksums verified.');
     return 0;
   }
   const resolvedOptions = await prerequisites(options, { ...dependencies, directory,
     ...(!['setup', 'start'].includes(action) ? { inspectState: null } : {}) });
   log('Bundle checksums and prerequisites verified.');
-  const operator = command => (dependencies.runOperator ?? run)(process.execPath, ['server.mjs', 'install', command, ...resolvedOptions, ...(licenseFile ? ['--file', licenseFile] : [])], directory);
+  const operator = command => installStep(`Server ${command}`, operatorRecovery[command], () =>
+    (dependencies.runOperator ?? run)(process.execPath, ['server.mjs', 'install', command, ...resolvedOptions, ...(licenseFile ? ['--file', licenseFile] : [])], directory));
   if (action === 'setup') {
     if (!existsSync(resolve(directory, '.env'))) {
       const check = dependencies.checkPublication ?? (await import(existsSync(new URL('./lib/private-network.mjs', import.meta.url))
@@ -286,7 +306,7 @@ export async function main(args, dependencies = {}) {
     }
     const recovery = dependencies.ensureRecovery ?? (await import(existsSync(new URL('./lib/recovery.mjs',import.meta.url))
       ? './lib/recovery.mjs' : './recovery.mjs')).ensureRecovery;
-    await recovery(directory,{log});
+    await installStep('Backup and recovery settings', 'Check access to the recovery folder and preserve the matching backup key. Restore it from your safe copy if missing, then rerun setup.', () => recovery(directory,{log}));
     await operator('start');
     await operator('status');
     log('Import the verified connection file in native Desktop/CLI. Fresh default certificates support browsers after verified CA trust. Native clients do not need browser trust. Use install bootstrap for the native first-owner code.');
