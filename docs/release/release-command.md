@@ -137,18 +137,15 @@ publishes Cloudflare and GitHub through the existing scripts, retains private
 receipts, and verifies that the exact package source remains on pushed main. See
 [self-hosted runner and workflow setup](self-hosted-runner.md).
 
-Build and verify Intel Desktop and installer on the local Intel Mac at the
-exact source commit. Before dispatch, copy the output over a private channel
-into `C:\Projects\127Vaults-Releases\intel-mac-packages\SOURCE_COMMIT`
-on the Windows workstation. Keep the staging directory writable only by
-trusted release operators. The workstation verifies these packages before
-building Windows and Linux. Only after those stages pass does the hosted
-`macos-15` runner build Apple Silicon Desktop and installer. That job runs
-package architecture, signature, version and checksum checks, with full ARM
-tests available in the separate Mac check workflow. The hosted release job
-runs the standalone installer only with `--version`. Desktop, its sidecars
-and the vault server stay stopped. Windows imports the
-encrypted ARM handoff and seals the twelve-package set for acceptance.
+GitHub Actions builds Intel Desktop and installer on `macos-15-intel` and Apple
+Silicon Desktop and installer on `macos-15`. Both jobs start after owner
+authorization, in parallel with Windows/Linux packaging. Each Mac job verifies
+version, architecture, signature and checksums and uploads only its encrypted
+handoff. The hosted Apple Silicon release job runs the standalone installer only
+with `--version`; full ARM checks are available in the separate Mac check
+workflow. Windows imports and verifies both handoffs for the dispatched commit,
+then seals the twelve-package set for acceptance. No Mac packages need to be
+staged manually before dispatch.
 The Windows packaging, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
 to prepare the Rust WASM target and check or install the pinned checkout-local
 `wasm-bindgen` generator. Site publication uses the same preflight.

@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$Revision,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[1-9][0-9]{0,19}$')][string]$RunId,
+    [Parameter(Mandatory)][ValidateSet('macos-x64','macos-arm64')][string]$Platform,
     [Parameter(Mandatory)][string]$EncryptedBundle
 )
 $ErrorActionPreference = 'Stop'
@@ -13,13 +14,13 @@ Set-Location -LiteralPath $repo
 Assert-RunnerCheckout $Revision $paths.Isolated
 $root = Join-Path $paths.Output "actions/actions-release-$RunId"
 if (-not (Test-Path -LiteralPath (Join-Path $root 'request.json') -PathType Leaf)) { throw 'Prepare the protected release run with the source stage first.' }
-$destination = Join-Path $root 'mac-packages'
+$destination = Join-Path $root ('mac-packages-' + $Platform)
 $verifier = Join-Path $PSScriptRoot 'experimental-mac.mjs'
 $transfer = Join-Path $env:LOCALAPPDATA '127Vaults-ReleaseTransfer'
 $identity = Join-Path $transfer 'mac-identity.txt'
 $age = Join-Path $transfer 'age/age.exe'
 if (Test-Path -LiteralPath $destination -PathType Container) {
-    & node $verifier verify $destination $Version $Revision macos-arm64
+    & node $verifier verify $destination $Version $Revision $Platform
     if ($LASTEXITCODE) { throw 'Existing Mac import failed verification.' }
     return
 }
@@ -40,9 +41,9 @@ try {
     if ($LASTEXITCODE -or $types.Count -ne $entries.Count -or ($types | Where-Object { $_ -notmatch '^[-d]' })) {
         throw 'Mac handoff must contain only regular files and directories.'
     }
-    $releaseFolder = '^(desktop|installer)/' + [regex]::Escape($Version) + '/macos-arm64/'
+    $releaseFolder = '^(desktop|installer)/' + [regex]::Escape($Version) + '/' + $Platform + '/'
     foreach ($entry in $entries) {
-        if ($entry -notmatch ('^(desktop|installer)/(' + [regex]::Escape($Version) + '/(macos-arm64/)?)?$') -and
+        if ($entry -notmatch ('^(desktop|installer)/(' + [regex]::Escape($Version) + '/(' + $Platform + '/)?)?$') -and
             $entry -notmatch ($releaseFolder + '[A-Za-z0-9][A-Za-z0-9_.-]*$')) {
             throw 'Unexpected Mac handoff path.'
         }
@@ -50,7 +51,7 @@ try {
     if (($entries | Sort-Object -Unique).Count -ne $entries.Count) { throw 'Duplicate Mac handoff path.' }
     & tar.exe -xf $archive -C $packages
     if ($LASTEXITCODE) { throw 'Mac handoff unpacking failed.' }
-    & node $verifier verify $packages $Version $Revision macos-arm64
+    & node $verifier verify $packages $Version $Revision $Platform
     if ($LASTEXITCODE) { throw 'Mac import version, source or checksum verification failed.' }
     Move-Item -LiteralPath $packages -Destination $destination
 } finally {

@@ -73,9 +73,6 @@ try {
     if($Plan) {
         Invoke-ReleaseStep 'Coordinated release plan' 'pwsh' @('-NoProfile','-File','./release-set.ps1','build','-Config',$configPath,'-Ref',$Revision,'-Label',$Label,'-Plan')
     } elseif ($Stage -eq 'Preflight') {
-        $intelRoot = if ($IntelMacPackages) { $IntelMacPackages } else { $MacPackages }
-        if (-not $intelRoot -or -not (Test-Path -LiteralPath $intelRoot -PathType Container)) { throw 'Stage the verified Intel Mac packages on the workstation before dispatch.' }
-        Invoke-ReleaseStep 'Local Intel Mac package source and checksum verification' 'node' @('scripts/release/experimental-mac.mjs','verify',$intelRoot,$Version,$Revision,'macos-x64')
         Invoke-ReleaseStep 'Provision and build reviewed browser cryptography' 'node' @('scripts/build-fixture.mjs','--provision')
     } elseif ($Stage -eq 'Source') {
         Invoke-ReleaseStep 'Fetch remote main' 'git' @('fetch','origin',$mainRefspec)

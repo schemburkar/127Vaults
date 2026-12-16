@@ -128,9 +128,16 @@ test('isolated release jobs prepare their dependencies before checks and publish
   const install = 'pnpm install --frozen-lockfile';
   const wasm = 'node scripts/build-fixture.mjs --provision';
   inOrder(steps('package'), install, stage('Preflight'), stage('WorkspaceCheck'), stage('WorkspaceTest'), stage('PackageInstaller'));
-  assert.ok(steps('experimental-mac').includes('needs: package'));
-  assert.ok(steps('experimental-mac').includes('runs-on: macos-15'));
-  assert.ok(steps('seal').includes('needs: experimental-mac'));
+  for (const [job, runner, platform] of [['mac-x64', 'macos-15-intel', 'macos-x64'], ['mac-arm64', 'macos-15', 'macos-arm64']]) {
+    const mac = steps(job);
+    assert.ok(mac.includes('needs: authorize-build'));
+    assert.ok(mac.includes('runs-on: ' + runner));
+    assert.ok(mac.some(line => line.startsWith('run: node scripts/release/experimental-mac.mjs verify ') && line.endsWith(platform)));
+    assert.ok(mac.some(line => line.includes('name='+job+'-handoff-')));
+    assert.ok(steps('seal').some(line => line.includes('-Platform '+platform+' -EncryptedBundle')));
+  }
+  assert.ok(steps('package').includes('needs: authorize-build'));
+  assert.ok(steps('seal').includes('needs: [package, mac-x64, mac-arm64]'));
   inOrder(steps('seal'), install, stage('PackageSeal'));
   assert.ok(!steps('seal').includes('run: ' + stage('Source')), 'Source receipt is created once per attempt');
   assert.ok(steps('acceptance').includes('needs: seal'));
