@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.31",
+    "date": "2026-12-16",
+    "summary": "Clearer installer recovery, expanded Server Admin, and encrypted cloud backup and restore.",
+    "changes": [
+      "The installer validates setup inputs earlier, explains how to recover from failures, and can resume a matching installation.",
+      "The public setup guide leads with the installer; manual Node.js and container setup is documented separately.",
+      "Desktop and Web support vault credential changes.",
+      "Server Admin reorganizes navigation and adds server insights, maintenance guidance, and a dedicated local licence and seats view. Subscription billing remains in Manage.",
+      "Self-hosted operators can back up and restore encrypted database and identity snapshots with Amazon S3 or Azure Blob Storage through rclone.",
+      "Experimental macOS packages include native Apple Silicon Desktop and an installer for connecting to an existing server. Use a supported AMD64 host to run the server."
+    ]
+  },
+  {
     "version": "0.1.30",
     "date": "2026-12-12",
     "summary": "Clearer setup in Manage, better onboarding visibility, and easier browser extension setup.",
