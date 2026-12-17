@@ -138,7 +138,7 @@ test('isolated release jobs prepare their dependencies before checks and publish
   }
   assert.ok(steps('package').includes('needs: authorize-build'));
   assert.ok(steps('seal').includes('needs: [package, mac-x64, mac-arm64]'));
-  inOrder(steps('seal'), install, stage('PackageSeal'));
+  inOrder(steps('seal'), install, wasm, stage('PackageSeal'));
   assert.ok(!steps('seal').includes('run: ' + stage('Source')), 'Source receipt is created once per attempt');
   assert.ok(steps('acceptance').includes('needs: seal'));
   inOrder(steps('acceptance'), install, wasm, stage('Accept'), stage('RunnerSignIn'));

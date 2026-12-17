@@ -146,7 +146,7 @@ with `--version`; full ARM checks are available in the separate Mac check
 workflow. Windows imports and verifies both handoffs for the dispatched commit,
 then seals the twelve-package set for acceptance. No Mac packages need to be
 staged manually before dispatch.
-The Windows packaging, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
+The Windows packaging, seal, acceptance and deployment jobs run `scripts/build-fixture.mjs --provision`
 to prepare the Rust WASM target and check or install the pinned checkout-local
 `wasm-bindgen` generator. Site publication uses the same preflight.
 The Intel and Apple Silicon archives and each architecture’s checksum list are also attached to GitHub.

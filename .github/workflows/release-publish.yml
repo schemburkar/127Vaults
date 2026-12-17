@@ -219,6 +219,8 @@ jobs:
         run: |
           $handoff = Join-Path $env:RUNNER_TEMP "mac-arm64-handoff-$env:RELEASE_RUN-$env:RELEASE_ATTEMPT/mac-packages.tar.age"
           ./scripts/release/actions-mac-import.ps1 -Revision $env:RELEASE_SOURCE -Version $env:RELEASE_VERSION -RunId $env:RELEASE_RUN -Platform macos-arm64 -EncryptedBundle $handoff
+      - name: Prepare browser cryptography for package seal
+        run: node scripts/build-fixture.mjs --provision
       - name: Verify embedded agreements and seal the checksummed package set
         run: ./scripts/release/actions-stage.ps1 -Stage PackageSeal
   acceptance:
